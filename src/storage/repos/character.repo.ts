@@ -21,6 +21,12 @@ export class CharacterRepository {
                                skill_proficiencies, save_proficiencies, expertise,
                                armor_proficiencies, weapon_proficiencies, tool_proficiencies, languages,
                                background, alignment, origin,
+                               main_stats_json, sub_stats_json, primary_race, ancestry, unit_tier,
+                               spirit_core, exp, stored_exp, skybound_completed, mana, max_mana,
+                               temp_hp, temp_mana, interlude_points, errand_points,
+                               skills_json, expertises_json, elemental_masteries_json, injuries_json,
+                               starvation_level, has_eaten_for_mana, astra_corruption_level, burden_limit,
+                               clim, creation_breakthrough_exp,
                               created_at, updated_at)
       VALUES (@id, @name, @stats, @hp, @maxHp, @ac, @level, @xp, @factionId, @behavior, @characterType,
                @characterClass, @race, @spellSlots, @pactMagicSlots, @knownSpells, @preparedSpells,
@@ -32,17 +38,26 @@ export class CharacterRepository {
                @skillProficiencies, @saveProficiencies, @expertise,
                @armorProficiencies, @weaponProficiencies, @toolProficiencies, @languages,
                @background, @alignment, @origin,
+               @mainStatsJson, @subStatsJson, @primaryRace, @ancestry, @unitTier,
+               @spiritCore, @exp, @storedExp, @skyboundCompleted, @mana, @maxMana,
+               @tempHp, @tempMana, @interludePoints, @errandPoints,
+               @skillsJson, @expertisesJson, @elementalMasteriesJson, @injuriesJson,
+               @starvationLevel, @hasEatenForMana, @astraCorruptionLevel, @burdenLimit,
+               @clim, @creationBreakthroughExp,
               @createdAt, @updatedAt)
     `);
 
         stmt.run({
             id: validChar.id,
             name: validChar.name,
-            stats: JSON.stringify(validChar.stats),
+            // Pure Lyrian characters carry no 5e legacy fields; stats/ac/level
+            // are NOT NULL columns, so store sentinels ('{}' / -1 / 0) for
+            // absent values and map them back to undefined in rowToCharacter.
+            stats: validChar.stats ? JSON.stringify(validChar.stats) : '{}',
             hp: validChar.hp,
             maxHp: validChar.maxHp,
-            ac: validChar.ac,
-            level: validChar.level,
+            ac: validChar.ac ?? -1,
+            level: validChar.level ?? 0,
             xp: validChar.xp ?? 0,
             factionId: (validChar as NPC).factionId || null,
             behavior: (validChar as NPC).behavior || null,
@@ -86,6 +101,32 @@ export class CharacterRepository {
             background: validChar.background ?? null,
             alignment: validChar.alignment ?? null,
             origin: validChar.origin ? JSON.stringify(validChar.origin) : null,
+            // P3.6: Lyrian Chronicles v0.13.3 character data (ADR-006)
+            mainStatsJson: validChar.mainStats ? JSON.stringify(validChar.mainStats) : null,
+            subStatsJson: validChar.subStats ? JSON.stringify(validChar.subStats) : null,
+            primaryRace: validChar.primaryRace ?? null,
+            ancestry: validChar.ancestry ?? null,
+            unitTier: validChar.unitTier ?? 'pc',
+            spiritCore: validChar.spiritCore ?? 0,
+            exp: validChar.exp ?? 0,
+            storedExp: validChar.storedExp ?? 0,
+            skyboundCompleted: validChar.skyboundCompleted ? 1 : 0,
+            mana: validChar.mana ?? 0,
+            maxMana: validChar.maxMana ?? 0,
+            tempHp: validChar.tempHp ?? 0,
+            tempMana: validChar.tempMana ?? 0,
+            interludePoints: validChar.interludePoints ?? 0,
+            errandPoints: validChar.errandPoints ?? 0,
+            skillsJson: JSON.stringify(validChar.skills ?? {}),
+            expertisesJson: JSON.stringify(validChar.expertises ?? []),
+            elementalMasteriesJson: JSON.stringify(validChar.elementalMasteries ?? []),
+            injuriesJson: JSON.stringify(validChar.injuries ?? []),
+            starvationLevel: validChar.starvationLevel ?? 0,
+            hasEatenForMana: validChar.hasEatenForMana ? 1 : 0,
+            astraCorruptionLevel: validChar.astraCorruptionLevel ?? 0,
+            burdenLimit: validChar.burdenLimit ?? 10,
+            clim: validChar.clim ?? 0,
+            creationBreakthroughExp: validChar.creationBreakthroughExp ?? 0,
             createdAt: validChar.createdAt,
             updatedAt: validChar.updatedAt,
         });
@@ -149,17 +190,24 @@ export class CharacterRepository {
                  skill_proficiencies = ?, save_proficiencies = ?, expertise = ?,
                  armor_proficiencies = ?, weapon_proficiencies = ?, tool_proficiencies = ?, languages = ?,
                  background = ?, alignment = ?, origin = ?,
+                 main_stats_json = ?, sub_stats_json = ?, primary_race = ?, ancestry = ?, unit_tier = ?,
+                 spirit_core = ?, exp = ?, stored_exp = ?, skybound_completed = ?, mana = ?, max_mana = ?,
+                 temp_hp = ?, temp_mana = ?, interlude_points = ?, errand_points = ?,
+                 skills_json = ?, expertises_json = ?, elemental_masteries_json = ?, injuries_json = ?,
+                 starvation_level = ?, has_eaten_for_mana = ?, astra_corruption_level = ?, burden_limit = ?,
+                 clim = ?, creation_breakthrough_exp = ?,
                 updated_at = ?
             WHERE id = ?
         `);
 
         stmt.run(
             validChar.name,
-            JSON.stringify(validChar.stats),
+            // Sentinels mirror create(): '{}' / -1 / 0 for absent 5e fields.
+            validChar.stats ? JSON.stringify(validChar.stats) : '{}',
             validChar.hp,
             validChar.maxHp,
-            validChar.ac,
-            validChar.level,
+            validChar.ac ?? -1,
+            validChar.level ?? 0,
             validChar.xp ?? 0,
             (validChar as NPC).factionId || null,
             (validChar as NPC).behavior || null,
@@ -203,6 +251,32 @@ export class CharacterRepository {
             validChar.background ?? null,
             validChar.alignment ?? null,
             validChar.origin ? JSON.stringify(validChar.origin) : null,
+            // P3.6: Lyrian Chronicles v0.13.3 character data (ADR-006)
+            validChar.mainStats ? JSON.stringify(validChar.mainStats) : null,
+            validChar.subStats ? JSON.stringify(validChar.subStats) : null,
+            validChar.primaryRace ?? null,
+            validChar.ancestry ?? null,
+            validChar.unitTier ?? 'pc',
+            validChar.spiritCore ?? 0,
+            validChar.exp ?? 0,
+            validChar.storedExp ?? 0,
+            validChar.skyboundCompleted ? 1 : 0,
+            validChar.mana ?? 0,
+            validChar.maxMana ?? 0,
+            validChar.tempHp ?? 0,
+            validChar.tempMana ?? 0,
+            validChar.interludePoints ?? 0,
+            validChar.errandPoints ?? 0,
+            JSON.stringify(validChar.skills ?? {}),
+            JSON.stringify(validChar.expertises ?? []),
+            JSON.stringify(validChar.elementalMasteries ?? []),
+            JSON.stringify(validChar.injuries ?? []),
+            validChar.starvationLevel ?? 0,
+            validChar.hasEatenForMana ? 1 : 0,
+            validChar.astraCorruptionLevel ?? 0,
+            validChar.burdenLimit ?? 10,
+            validChar.clim ?? 0,
+            validChar.creationBreakthroughExp ?? 0,
             validChar.updatedAt,
             id
         );
@@ -215,8 +289,9 @@ export class CharacterRepository {
      * UPDATE against `characters`; routing it here keeps one writer per table.
      */
     updateCurrency(id: string, currency: { clim: number }): void {
-        this.db.prepare('UPDATE characters SET currency = ? WHERE id = ?')
-            .run(JSON.stringify(currency), id);
+        // Keep the scalar clim mirror (P3.6) in sync with currency.clim.
+        this.db.prepare('UPDATE characters SET currency = ?, clim = ? WHERE id = ?')
+            .run(JSON.stringify(currency), currency.clim ?? 0, id);
     }
 
     delete(id: string): boolean {
@@ -226,14 +301,18 @@ export class CharacterRepository {
     }
 
     private rowToCharacter(row: CharacterRow): Character | NPC {
+        // P3.6 sentinels: pure Lyrian characters store '{}' / -1 / 0 for the
+        // NOT NULL legacy 5e columns (stats/ac/level) — map them back to
+        // undefined so a pure Lyrian character round-trips with zero 5e data.
+        const legacyStats = row.stats ? JSON.parse(row.stats) : null;
         const base = {
             id: row.id,
             name: row.name,
-            stats: JSON.parse(row.stats),
+            stats: legacyStats && legacyStats.str !== undefined ? legacyStats : undefined,
             hp: row.hp,
             maxHp: row.max_hp,
-            ac: row.ac,
-            level: row.level,
+            ac: row.ac >= 0 ? row.ac : undefined,
+            level: row.level >= 1 ? row.level : undefined,
             xp: row.xp ?? 0,
             characterType: (row.character_type as CharacterType) || 'pc',
             // CRIT-002/006: Spellcasting fields
@@ -274,6 +353,32 @@ export class CharacterRepository {
             background: row.background || undefined,
             alignment: row.alignment || undefined,
             origin: row.origin ? JSON.parse(row.origin) : undefined,
+            // P3.6: Lyrian Chronicles v0.13.3 character data (ADR-006)
+            mainStats: row.main_stats_json ? JSON.parse(row.main_stats_json) : undefined,
+            subStats: row.sub_stats_json ? JSON.parse(row.sub_stats_json) : undefined,
+            primaryRace: row.primary_race || undefined,
+            ancestry: row.ancestry || undefined,
+            unitTier: row.unit_tier || 'pc',
+            spiritCore: row.spirit_core ?? 0,
+            exp: row.exp ?? 0,
+            storedExp: row.stored_exp ?? 0,
+            skyboundCompleted: row.skybound_completed === 1,
+            mana: row.mana ?? 0,
+            maxMana: row.max_mana ?? 0,
+            tempHp: row.temp_hp ?? 0,
+            tempMana: row.temp_mana ?? 0,
+            interludePoints: row.interlude_points ?? 0,
+            errandPoints: row.errand_points ?? 0,
+            skills: row.skills_json ? JSON.parse(row.skills_json) : undefined,
+            expertises: row.expertises_json ? JSON.parse(row.expertises_json) : undefined,
+            elementalMasteries: row.elemental_masteries_json ? JSON.parse(row.elemental_masteries_json) : [],
+            injuries: row.injuries_json ? JSON.parse(row.injuries_json) : [],
+            starvationLevel: row.starvation_level ?? 0,
+            hasEatenForMana: row.has_eaten_for_mana === 1,
+            astraCorruptionLevel: row.astra_corruption_level ?? 0,
+            burdenLimit: row.burden_limit ?? 10,
+            clim: row.clim ?? 0,
+            creationBreakthroughExp: row.creation_breakthrough_exp ?? 0,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
         };
@@ -340,6 +445,32 @@ interface CharacterRow {
     background: string | null;
     alignment: string | null;
     origin: string | null;
+    // P3.6: Lyrian Chronicles v0.13.3 columns (src/storage/migrations.ts)
+    main_stats_json: string | null;
+    sub_stats_json: string | null;
+    primary_race: string | null;
+    ancestry: string | null;
+    unit_tier: string | null;
+    spirit_core: number | null;
+    exp: number | null;
+    stored_exp: number | null;
+    skybound_completed: number | null;
+    mana: number | null;
+    max_mana: number | null;
+    temp_hp: number | null;
+    temp_mana: number | null;
+    interlude_points: number | null;
+    errand_points: number | null;
+    skills_json: string | null;
+    expertises_json: string | null;
+    elemental_masteries_json: string | null;
+    injuries_json: string | null;
+    starvation_level: number | null;
+    has_eaten_for_mana: number | null;
+    astra_corruption_level: number | null;
+    burden_limit: number | null;
+    clim: number | null;
+    creation_breakthrough_exp: number | null;
     created_at: string;
     updated_at: string;
 }

@@ -207,4 +207,235 @@ describe('CharacterRepository', () => {
             expect(retrieved?.xp).toBe(1200);
         });
     });
+
+    // ==========================================================================
+    // P3.6 (ADR-006): Lyrian Chronicles v0.13.3 character persistence.
+    // Pure Lyrian characters carry zero 5e legacy fields; legacy Phase 5-11
+    // characters must keep hydrating exactly as before.
+    // ==========================================================================
+    describe('Lyrian Chronicles persistence (P3.6)', () => {
+        const INJURY_ID = '3fa85f64-5717-4562-b3fc-2c963f66afa6';
+        const MUSCLE_INJURY = {
+            id: INJURY_ID,
+            type: 'muscle' as const,
+            name: 'Muscle Injury',
+            effect: 'You have 2 less RP.',
+            severity: 1,
+        };
+
+        // A pure Lyrian character: creation-chosen stats, race/ancestry,
+        // progression, resources, skills/expertises and condition tracking —
+        // and NO stats/ac/level/spellSlots/pactMagicSlots/legendaryActions.
+        const lyrianCharacter = (id: string, overrides: Partial<Character> = {}): Character => ({
+            id,
+            name: 'Lyrian Adventurer',
+            hp: 24,
+            maxHp: 24,
+            characterType: 'pc',
+            mainStats: { power: 5, focus: 4, agility: 4, toughness: 3 },
+            subStats: { fitness: 5, cunning: 4, reason: 3, awareness: 2, presence: 1 },
+            primaryRace: 'youkai',
+            ancestry: 'Kitsune',
+            unitTier: 'pc',
+            spiritCore: 300,
+            exp: 1250,
+            storedExp: 0,
+            skyboundCompleted: false,
+            mana: 11,
+            maxMana: 11,
+            tempHp: 4,
+            tempMana: 2,
+            interludePoints: 3,
+            errandPoints: 3,
+            skills: { athletics: 3, survival: 2, perception: 1 },
+            expertises: [{ skill: 'survival', topic: 'Forests', points: 2 }],
+            elementalMasteries: ['fire', 'wind'],
+            injuries: [MUSCLE_INJURY],
+            starvationLevel: 1,
+            hasEatenForMana: true,
+            astraCorruptionLevel: 2,
+            burdenLimit: 5,
+            clim: 42,
+            creationBreakthroughExp: 0,
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+            ...overrides,
+        } as Character);
+
+        it('round-trips a pure Lyrian PC through create/findById', () => {
+            repo.create(lyrianCharacter('lyric-pc'));
+
+            const retrieved = repo.findById('lyric-pc') as Character;
+
+            expect(retrieved).toMatchObject({
+                id: 'lyric-pc',
+                name: 'Lyrian Adventurer',
+                hp: 24,
+                maxHp: 24,
+                mainStats: { power: 5, focus: 4, agility: 4, toughness: 3 },
+                subStats: { fitness: 5, cunning: 4, reason: 3, awareness: 2, presence: 1 },
+                primaryRace: 'youkai',
+                ancestry: 'Kitsune',
+                unitTier: 'pc',
+                spiritCore: 300,
+                exp: 1250,
+                storedExp: 0,
+                skyboundCompleted: false,
+                mana: 11,
+                maxMana: 11,
+                tempHp: 4,
+                tempMana: 2,
+                interludePoints: 3,
+                errandPoints: 3,
+                skills: { athletics: 3, survival: 2, perception: 1 },
+                expertises: [{ skill: 'survival', topic: 'Forests', points: 2 }],
+                elementalMasteries: ['fire', 'wind'],
+                injuries: [MUSCLE_INJURY],
+                starvationLevel: 1,
+                hasEatenForMana: true,
+                astraCorruptionLevel: 2,
+                burdenLimit: 5,
+                clim: 42,
+                creationBreakthroughExp: 0,
+            });
+
+            // Zero 5e legacy data: those fields must hydrate as undefined.
+            expect(retrieved.stats).toBeUndefined();
+            expect(retrieved.ac).toBeUndefined();
+            expect(retrieved.level).toBeUndefined();
+            expect(retrieved.spellSlots).toBeUndefined();
+            expect(retrieved.pactMagicSlots).toBeUndefined();
+            expect(retrieved.legendaryActions).toBeUndefined();
+        });
+
+        it('supports every unit tier: pc, heroic, boss, grunt', () => {
+            const tiers = ['pc', 'heroic', 'boss', 'grunt'] as const;
+            for (const tier of tiers) {
+                repo.create(lyrianCharacter(`tier-${tier}`, {
+                    unitTier: tier,
+                    // Grunts read as enemies in the legacy character_type column.
+                    characterType: tier === 'grunt' ? 'enemy' : 'pc',
+                }));
+            }
+
+            for (const tier of tiers) {
+                expect((repo.findById(`tier-${tier}`) as Character).unitTier).toBe(tier);
+            }
+        });
+
+        it('findAll returns all tiers with unit_tier intact and the legacy filter working', () => {
+            repo.create(lyrianCharacter('all-pc', { unitTier: 'pc' }));
+            repo.create(lyrianCharacter('all-heroic', { unitTier: 'heroic' }));
+            repo.create(lyrianCharacter('all-boss', { unitTier: 'boss' }));
+            repo.create(lyrianCharacter('all-grunt', { unitTier: 'grunt', characterType: 'enemy' }));
+
+            const all = repo.findAll();
+            expect(all).toHaveLength(4);
+            expect(Object.fromEntries(all.map(c => [c.id, c.unitTier]))).toEqual({
+                'all-pc': 'pc',
+                'all-heroic': 'heroic',
+                'all-boss': 'boss',
+                'all-grunt': 'grunt',
+            });
+
+            // The legacy characterType filter keeps working alongside unit_tier.
+            expect(repo.findAll({ characterType: 'pc' })).toHaveLength(3);
+            expect(repo.findAll({ characterType: 'enemy' })).toHaveLength(1);
+        });
+
+        it('round-trips Lyrian fields through update()', () => {
+            repo.create(lyrianCharacter('lyric-update'));
+
+            const returned = repo.update('lyric-update', {
+                exp: 5000,
+                storedExp: 250,
+                mana: 3,
+                skyboundCompleted: true,
+                hasEatenForMana: false,
+                interludePoints: 0,
+                errandPoints: 5,
+                injuries: [{
+                    id: '9c5b94b0-9134-4e89-b6cb-aa96db988051',
+                    type: 'head' as const,
+                    name: 'Head Injury',
+                    effect: 'You receive 1 less AP on your turn.',
+                }],
+            });
+
+            expect(returned?.exp).toBe(5000);
+            expect(returned?.storedExp).toBe(250);
+            expect(returned?.skyboundCompleted).toBe(true);
+
+            const retrieved = repo.findById('lyric-update') as Character;
+            expect(retrieved.exp).toBe(5000);
+            expect(retrieved.storedExp).toBe(250);
+            expect(retrieved.mana).toBe(3);
+            expect(retrieved.skyboundCompleted).toBe(true);
+            expect(retrieved.hasEatenForMana).toBe(false);
+            expect(retrieved.interludePoints).toBe(0);
+            expect(retrieved.errandPoints).toBe(5);
+            expect(retrieved.injuries).toHaveLength(1);
+            expect(retrieved.injuries[0].type).toBe('head');
+
+            // Untouched Lyrian fields survive the update (one writer per table:
+            // update() re-persists the merged character, they must not drift).
+            expect(retrieved.mainStats).toEqual({ power: 5, focus: 4, agility: 4, toughness: 3 });
+            expect(retrieved.primaryRace).toBe('youkai');
+            expect(retrieved.ancestry).toBe('Kitsune');
+            expect(retrieved.skills).toEqual({ athletics: 3, survival: 2, perception: 1 });
+            expect(retrieved.expertises).toEqual([{ skill: 'survival', topic: 'Forests', points: 2 }]);
+        });
+
+        it('persists Lyrian fields when an unrelated field is updated', () => {
+            repo.create(lyrianCharacter('lyric-untouched', { exp: 800 }));
+
+            repo.update('lyric-untouched', { hp: 12 });
+
+            const retrieved = repo.findById('lyric-untouched') as Character;
+            expect(retrieved.hp).toBe(12);
+            expect(retrieved.exp).toBe(800);
+            expect(retrieved.mainStats).toEqual({ power: 5, focus: 4, agility: 4, toughness: 3 });
+            expect(retrieved.mana).toBe(11);
+        });
+
+        it('keeps legacy 5e hydration intact for Phase 5-11 characters', () => {
+            const legacy: Character = {
+                id: 'legacy-5e',
+                name: 'Old Guard',
+                stats: { str: 16, dex: 12, con: 14, int: 10, wis: 11, cha: 9 },
+                hp: 30,
+                maxHp: 30,
+                ac: 17,
+                level: 3,
+                characterType: 'pc',
+                createdAt: FIXED_TIMESTAMP,
+                updatedAt: FIXED_TIMESTAMP,
+            };
+            repo.create(legacy);
+
+            const retrieved = repo.findById('legacy-5e') as Character;
+            expect(retrieved.stats).toEqual({ str: 16, dex: 12, con: 14, int: 10, wis: 11, cha: 9 });
+            expect(retrieved.ac).toBe(17);
+            expect(retrieved.level).toBe(3);
+
+            // Lyrian columns fall back to canon defaults for legacy rows.
+            expect(retrieved.unitTier).toBe('pc');
+            expect(retrieved.mainStats).toBeUndefined();
+            expect(retrieved.subStats).toBeUndefined();
+            expect(retrieved.primaryRace).toBeUndefined();
+            expect(retrieved.ancestry).toBeUndefined();
+            expect(retrieved.exp).toBe(0);
+            expect(retrieved.burdenLimit).toBe(10);
+        });
+
+        it('updateCurrency keeps the scalar clim mirror in sync', () => {
+            repo.create(lyrianCharacter('lyric-clim', { clim: 10 }));
+
+            repo.updateCurrency('lyric-clim', { clim: 25 });
+
+            const retrieved = repo.findById('lyric-clim') as Character;
+            expect(retrieved.currency).toEqual({ clim: 25 });
+            expect(retrieved.clim).toBe(25);
+        });
+    });
 });
