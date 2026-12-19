@@ -45,6 +45,7 @@ const TOOL_DESCRIPTORS: Readonly<Record<string, ToolDescriptor>> = {
     agent_manage: { category: 'agent', keywords: ['agent', 'llm', 'npc', 'ai', 'persona', 'invoke', 'prompt', 'memory', 'autonomous'], capabilities: ['LLM-driven NPC minds', 'Modular prompt slices', 'Plain-text intent declarations', 'Auto-invoke on initiative'] },
     perception_manage: { category: 'meta', keywords: ['perception', 'hazard', 'control', 'safety', 'sight', 'blind-spot', 'attention', 'operator'], capabilities: ['Hierarchy-of-Controls hazard scanning', 'Attentional-capacity metering', 'Blind-spot detection (§3.5)', 'Disposition discipline'] },
     scene_manage: { category: 'narrative', keywords: ['scene', 'set_scene', 'frame', 'dm', 'narration', 'shared', 'state', 'context'], capabilities: ['DM-committed shared scenes', 'Auto-injected into agent prompts', 'Engine-side source of truth for "what is happening now"'] },
+    compendium_lookup: { category: 'meta', keywords: ['compendium', 'rules', 'lyrian', 'lore', 'lookup', 'reference', 'class', 'ability', 'breakthrough', 'keyword', 'race', 'item', 'search', 'rulebook'], capabilities: ['Read-only Lyrian Chronicles v0.13.3 rules reference', 'Scored search across all catalog collections', 'Class progression & key-ability resolution', 'Setting lore & rulebook sections', 'Not-found close-match suggestions'] },
 };
 
 type ToolShape = {
