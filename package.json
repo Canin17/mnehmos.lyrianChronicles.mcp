@@ -23,6 +23,7 @@
     "start": "node dist/server/index.js",
     "build:binaries": "npm run build && node esbuild.config.mjs",
     "open5e:sync-runtime": "node scripts/generate-open5e-runtime-catalog.mjs",
+    "lyrian:sync-runtime": "node scripts/generate-lyrian-runtime-catalog.mjs",
     "dev": "ts-node src/index.ts"
   },
   "repository": {
@@ -32,7 +33,7 @@
   "keywords": [
     "mcp",
     "rpg",
-    "dnd",
+    "lyrian-chronicles",
     "tabletop",
     "game-engine",
     "ai-game",
@@ -49,7 +50,7 @@
     "url": "https://github.com/Mnehmos/mnehmos.rpg.mcp/issues"
   },
   "homepage": "https://github.com/Mnehmos/mnehmos.rpg.mcp#readme",
-  "description": "Complete tabletop RPG game engine via MCP - D&D 5e combat, procedural worldgen, NPC memory, 36 tools (31 consolidated + 5 meta/event)",
+  "description": "Complete tabletop RPG game engine via MCP - Lyrian Chronicles (v0.13.3) rules, procedural worldgen, NPC memory, 36 tools (31 consolidated + 5 meta/event)",
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",

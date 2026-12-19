@@ -5,6 +5,7 @@
 The reference backend game engine. **36 MCP tools** (31 consolidated action-routed + 5 meta/event) for complete RPG mechanics, including LLM-driven NPCs via `agent_manage` and the Operator's constraint-perception lens via `perception_manage`.
 **Philosophy:** "LLM describes, engine validates" - Database is source of truth.
 **Status:** Alpha - 2425 tests passing (7 skipped), 167 test files, MCP Protocol fully integrated
+**Migration:** this fork (`lyrianChronicles.mcp`) is migrating from the D&D 5e SRD to **Lyrian Chronicles v0.13.3** — a clean break per `docs/ADR-006-lyrian-chronicles-ruleset.md`. Engine-only modules (`worldgen`, `spatial`, `strategy`, `agent`, `perception`, `secret`, `quest`, `narrative`) stay intact; their hooks get adapted in later phases.
 
 ## Who consumes this engine
 
@@ -33,7 +34,17 @@ npm test -- tests/specific.test.ts   # Single test file
 npm test -- --watch               # Watch mode
 npm run build                     # Compile TypeScript
 npm run build:binaries            # Create standalone executables
+npm run lyrian:sync-runtime       # Ingest Lyrian v0.13.3 JSON -> config/lyrian-v0.13.3-runtime.json
 ```
+
+## Lyrian data sources
+
+Canonical Lyrian Chronicles v0.13.3 data lives in the wiki checkout next to this repo:
+
+- Rules JSON: `../Lyrian chronicals wiki/raw/Website Data/RPG v0.13.3` — override with the `LYRIAN_SOURCE_DIR` env var.
+- Extracted wiki sheets: `../Lyrian chronicals wiki/raw/extracted` (`sheet-*-0.13.3.md`, `rulebook-0.13.3.md`).
+
+`npm run lyrian:sync-runtime` (`scripts/generate-lyrian-runtime-catalog.mjs`) ingests those JSON files into `config/lyrian-v0.13.3-runtime.json`. The legacy `npm run open5e:sync-runtime` stays until the Phase 12 cleanup.
 
 ## Key Directories
 
@@ -93,7 +104,7 @@ Do NOT ask permission for local commits. Just save the state.
 
 ## Shell note
 
-`bash` in this environment fails on startup (`fnm env` is not evaluated in the shell profile). Use **PowerShell** for git and npm work; the Bash tool errors out before running the command.
+This repo runs on Linux bash/Node as well as Windows — use plain `bash` and `npm` for git, tests, and builds. The old Windows-only note (`fnm env` breaking bash startup, PowerShell required) is obsolete.
 
 ## Deploy
 
