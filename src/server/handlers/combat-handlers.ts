@@ -882,10 +882,11 @@ Think: ladders, wagons, trees, buildings, towers, cliffs, chandeliers, etc.
 - stairs: Stepped access to elevation
 - pit: Below-ground areas (negative Y)
 
-Cover Types (D&D 5e):
-- half: +2 AC (waist-high wall, thick furniture)
-- three_quarter: +5 AC (arrow slit, portcullis)
-- full: Total cover (complete obstruction)
+Cover Types (P6.6 Lyrian + legacy 5e aliases):
+- low: +4 Evasion (chest-high wall, tree, peeking around corner)
+- high: +6 Evasion, +1 Guard (arrow slits, magic)
+- full: blocks Line of Sight — cannot be targeted (complete obstruction)
+- half (legacy): normalized to low; three_quarter (legacy): normalized to high
 
 Example - Climbable cliff with slopes adjacent:
 {
@@ -906,8 +907,10 @@ Example - Climbable cliff with slopes adjacent:
             propType: z.enum(['structure', 'cover', 'climbable', 'hazard', 'interactive', 'decoration'])
                 .describe('General category of prop'),
             heightFeet: z.number().int().min(0).optional().describe('Height in feet for elevated props'),
-            cover: z.enum(['none', 'half', 'three_quarter', 'full']).optional().default('none')
-                .describe('Cover provided by this prop'),
+            // P6.6: Lyrian cover tiers; legacy half/three_quarter kept as
+            // transitional aliases for old map fixtures (remove in Phase 12.4).
+            cover: z.enum(['none', 'low', 'high', 'full', 'half', 'three_quarter']).optional().default('none')
+                .describe('Cover provided by this prop (Lyrian low/high/full; legacy half/three_quarter aliases)'),
             climbable: z.boolean().optional().default(false).describe('Can this be climbed?'),
             climbDC: z.number().int().min(0).max(30).optional().describe('Athletics DC to climb (if climbable)'),
             breakable: z.boolean().optional().default(false).describe('Can this be destroyed?'),
@@ -3186,7 +3189,10 @@ export async function handlePlaceProp(args: unknown, ctx: SessionContext) {
     
     const coverIcon = {
         'none': '○',
+        // P6.6 Lyrian tiers; legacy half/three_quarter aliases (P12.4).
+        'low': '◐',
         'half': '◐',
+        'high': '◕',
         'three_quarter': '◕',
         'full': '●'
     }[prop.cover || 'none'];

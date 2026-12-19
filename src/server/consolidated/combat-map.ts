@@ -67,7 +67,10 @@ const PlacePropSchema = z.object({
     label: z.string(),
     propType: z.enum(['structure', 'cover', 'climbable', 'hazard', 'interactive', 'decoration']),
     heightFeet: z.number().int().min(0).optional(),
-    cover: z.enum(['none', 'half', 'three_quarter', 'full']).optional().default('none'),
+    // P6.6: Lyrian cover tiers (low +4 Evasion / high +6 Evasion +1 Guard /
+    // full blocks LoS). Legacy 5e half/three_quarter kept as transitional
+    // aliases for old map fixtures — remove in Phase 12.4.
+    cover: z.enum(['none', 'low', 'high', 'full', 'half', 'three_quarter']).optional().default('none'),
     climbable: z.boolean().optional().default(false),
     climbDC: z.number().int().min(0).max(30).optional(),
     breakable: z.boolean().optional().default(false),
@@ -252,7 +255,7 @@ export const CombatMapTool = {
 
 🏔️ TERRAIN:
 - update_terrain - Add/remove obstacles, difficult terrain, water
-- place_prop - Add props (structures, cover, climbables, hazards)
+- place_prop - Add props (structures, cover, climbables, hazards). Lyrian cover tiers (P6.6): low (+4 Evasion), high (+6 Evasion, +1 Guard), full (blocks Line of Sight); legacy half/three_quarter still accepted.
 
 🎲 GENERATION:
 - generate_patch - Procedural terrain by biome (forest, cave, dungeon, etc.)
@@ -287,7 +290,8 @@ Use combat_action for combat actions (attack, move, cast).`,
         label: z.string().optional(),
         propType: z.enum(['structure', 'cover', 'climbable', 'hazard', 'interactive', 'decoration']).optional(),
         heightFeet: z.number().optional(),
-        cover: z.enum(['none', 'half', 'three_quarter', 'full']).optional(),
+        // P6.6: Lyrian cover tiers + transitional legacy 5e aliases (P12.4).
+        cover: z.enum(['none', 'low', 'high', 'full', 'half', 'three_quarter']).optional(),
         climbable: z.boolean().optional(),
         climbDC: z.number().optional(),
         breakable: z.boolean().optional(),

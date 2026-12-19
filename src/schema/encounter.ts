@@ -186,6 +186,8 @@ export const LyrianParticipantStateShape = {
         .describe('Armor initiative penalty subtracted from the Agility initiative bonus (Light 1 / Medium 2 / Heavy 3 / Greatshield 1)'),
     potency: z.number().optional().describe('Potency (canon: 11 + Focus)'),
     speed: z.number().optional().describe('Lyrian movement speed in ft (canon base 20)'),
+    draggingAllyId: z.string().nullable().optional()
+        .describe('Downed ally being dragged — P6.6 Grab Ally: 1 AP to grab (L834), movement speed halved while held (L550), release 0 AP (L834)'),
     isDowned: z.boolean().optional().describe('Downed at 0 HP (prone; downed-keyword actions only)'),
     isMortallyWounded: z.boolean().optional().describe('Mortally Wounded at -maxHp HP (no actions; dies at encounter end)'),
     isSurprised: z.boolean().optional()
@@ -220,7 +222,8 @@ export type LyrianParticipantState = z.infer<typeof LyrianParticipantStateSchema
 export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'unitTier', 'mainStats', 'ap', 'maxAp', 'rp', 'maxRp', 'mana', 'maxMana',
     'tempHp', 'evasion', 'dodgeEvasion', 'guard', 'blockGuard', 'armorBlockValue',
-    'shieldBlockBonus', 'armorInitPenalty', 'potency', 'speed', 'isDowned',
+    'shieldBlockBonus', 'armorInitPenalty', 'potency', 'speed', 'draggingAllyId',
+    'isDowned',
     'isMortallyWounded', 'isSurprised', 'winsInitiativeTies',
     'downedCountThisCombat', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
     'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'activeStance',
@@ -291,6 +294,7 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         armorInitPenalty: p.armorInitPenalty ?? 0,
         potency: p.potency ?? derived.potency,
         speed: p.speed ?? derived.speed,
+        draggingAllyId: p.draggingAllyId ?? null,
         isDowned: p.isDowned ?? false,
         isMortallyWounded: p.isMortallyWounded ?? false,
         isSurprised: p.isSurprised ?? false,
@@ -366,13 +370,32 @@ export const TerrainSchema = z.object({
 
 export type Terrain = z.infer<typeof TerrainSchema>;
 
+/**
+ * P6.6: Lyrian cover tiers (rulebook-0.13.3.md L680-686): Low (+4 Evasion),
+ * High (+6 Evasion, +1 Guard), Full (blocks Line of Sight — "cannot be
+ * targeted"). `none` is the no-cover state, not one of the three categories.
+ */
+export const LyrianCoverTierSchema = z.enum(['none', 'low', 'high', 'full']);
+
+export type LyrianCoverTier = z.infer<typeof LyrianCoverTierSchema>;
+
+/**
+ * Cover values accepted on props: the Lyrian tiers plus the transitional
+ * legacy 5e aliases (`half`/`three_quarter`) that old map fixtures still
+ * carry — normalized by lyrian-movement.ts (half → low, three_quarter →
+ * high). Remove the aliases in Phase 12.4.
+ */
+export const PropCoverTierSchema = z.enum([
+    'none', 'low', 'high', 'full', 'half', 'three_quarter'
+]);
+
 export const PropSchema = z.object({
     id: z.string(),
     position: z.string(), // "x,y" format
     label: z.string(),
     propType: z.enum(['structure', 'cover', 'climbable', 'hazard', 'interactive', 'decoration']),
     heightFeet: z.number().optional(),
-    cover: z.enum(['none', 'half', 'three_quarter', 'full']).optional(),
+    cover: PropCoverTierSchema.optional(),
     climbable: z.boolean().optional(),
     climbDC: z.number().optional(),
     breakable: z.boolean().optional(),

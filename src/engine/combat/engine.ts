@@ -25,6 +25,24 @@ import {
     type LyrianConditionTickResourceModifiers,
     type LyrianConditionTickResult
 } from './lyrian-conditions.js';
+import {
+    LYRIAN_DEFAULT_SPEED_FT,
+    LYRIAN_RELEASE_ALLY_AP_COST,
+    LYRIAN_STAND_AP_COST,
+    computeLyrianDraggedSpeed,
+    getLyrianCoverDefense,
+    resolveLyrianFall,
+    resolveLyrianGrabAlly,
+    resolveLyrianJump,
+    resolveLyrianMove,
+    resolveLyrianWallSlam,
+    type LyrianCoverDefenseResult,
+    type LyrianFallResult,
+    type LyrianGrabAllyRejection,
+    type LyrianMoveOccupant,
+    type LyrianMoveRejection,
+    type LyrianWallSlamResult
+} from './lyrian-movement.js';
 import { findLyrianAbility } from '../../content/lyrian-catalog.js';
 
 /**
@@ -170,7 +188,9 @@ export interface CombatState {
         label: string;     // Free-text label
         propType: 'structure' | 'cover' | 'climbable' | 'hazard' | 'interactive' | 'decoration';
         heightFeet?: number;
-        cover?: 'none' | 'half' | 'three_quarter' | 'full';
+        // P6.6: Lyrian cover tiers (low/high/full) — legacy 5e half/
+        // three_quarter kept as transitional aliases (remove in Phase 12.4).
+        cover?: 'none' | 'low' | 'high' | 'full' | 'half' | 'three_quarter';
         climbable?: boolean;
         climbDC?: number;
         breakable?: boolean;
@@ -276,6 +296,131 @@ export interface LyrianEncounterSetupInput {
     };
     /** "In such a standoff ... that character does automatically get placed at the top of the initiative order." */
     firstShotActorId?: string;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P6.6 — Lyrian tactical movement: action options + engine results
+// (rules live in lyrian-movement.ts; these are the engine-side wiring)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface LyrianMoveActionOptions {
+    /** Declared movement distance in ft. */
+    distanceFt: number;
+    /** Difficult-terrain portion of the distance — counts double (L532). */
+    difficultTerrainFt?: number;
+    /**
+     * Squares traversed (start square excluded, destination LAST). Occupancy
+     * is derived from engine state per square: non-tiny enemies block the
+     * path and the destination (L536; tiny sharing P2.3).
+     */
+    pathSquares?: Array<{ x: number; y: number }>;
+    /** Destination — updates the actor position (and drags a held ally along, L834). */
+    targetPosition?: { x: number; y: number };
+}
+
+export interface LyrianMoveActionResult {
+    ok: boolean;
+    /** Rejection details (pure resolver) or a lookup failure. */
+    error?: string;
+    reason?: LyrianMoveRejection;
+    /** AP spent (0 when rejected). */
+    apSpent: number;
+    apRemaining: number | null;
+    effectiveDistanceFt: number;
+    effectiveSpeedFt: number;
+    /** True when a prone mover may still reposition via Crawl (2 AP, 5ft, L824). */
+    crawlAvailable: boolean;
+    /** True when targetPosition was applied. */
+    moved: boolean;
+    position?: { x: number; y: number };
+    draggedAllyId: string | null;
+    /** Enemy ids that may make opportunity attacks off the new position (L538). */
+    opportunityAttackers: string[];
+}
+
+export interface LyrianJumpActionOptions {
+    /** Athletics skill-check value — the jump distance in ft (L542). */
+    athleticsFt: number;
+    /** Distance moved before the jump — ≥5ft earns the +10ft run-up bonus (L542). */
+    movedBeforeJumpFt?: number;
+    /** Destination — updates the actor position. */
+    targetPosition?: { x: number; y: number };
+}
+
+export interface LyrianJumpActionResult {
+    ok: boolean;
+    error?: string;
+    jumpDistanceFt: number;
+    runUpBonusFt: number;
+    hasRunUp: boolean;
+    apSpent: number;
+    apRemaining: number | null;
+    moved: boolean;
+    position?: { x: number; y: number };
+    opportunityAttackers: string[];
+}
+
+export interface LyrianFallActionOptions {
+    /** Fall distance in ft. */
+    fallFt: number;
+    /** "they treat the fall as being 30ft lower than it actually is" (L546). */
+    intentionalJump?: boolean;
+    rollDie?: () => number;
+    seed?: string;
+}
+
+export interface LyrianFallActionResult {
+    ok: boolean;
+    error?: string;
+    /** The resolved fall (null on a lookup failure). */
+    fall: LyrianFallResult | null;
+    hpBefore: number;
+    hpAfter: number;
+    prone: boolean;
+}
+
+export interface LyrianWallSlamActionOptions {
+    /** Distance the ability pushes/knocks the target back, in ft. */
+    knockbackFt: number;
+    /** Space available before the wall/obstacle/creature, in ft. */
+    spaceAvailableFt: number;
+    /** Position after the moved portion — min(knockback, space). */
+    toPosition?: { x: number; y: number };
+    rollDie?: () => number;
+    seed?: string;
+}
+
+export interface LyrianWallSlamActionResult {
+    ok: boolean;
+    error?: string;
+    /** The resolved slam (null on a lookup failure). */
+    slam: LyrianWallSlamResult | null;
+    hpBefore: number;
+    hpAfter: number;
+    prone: boolean;
+    moved: boolean;
+    position?: { x: number; y: number };
+}
+
+export interface LyrianGrabAllyActionResult {
+    ok: boolean;
+    error?: string;
+    reason?: LyrianGrabAllyRejection;
+    apSpent: number;
+    apRemaining: number | null;
+    draggingAllyId: string | null;
+    /** Movement speed while dragging — halved, round down (L550). */
+    draggedSpeedFt: number;
+    /** True on a release ("Letting go can be done for 0 AP", L834). */
+    released: boolean;
+}
+
+export interface LyrianStandActionResult {
+    ok: boolean;
+    error?: string;
+    apSpent: number;
+    /** True when a Prone condition (5e or Lyrian) was removed. */
+    proneRemoved: boolean;
 }
 
 /**
@@ -2200,6 +2345,507 @@ export class CombatEngine {
         return participant.conditions.some(c => {
             const effects = CONDITION_EFFECTS[c.type];
             return effects.attackDisadvantage === true;
+        });
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // P6.6 — LYRIAN TACTICAL MOVEMENT, COVER, JUMPING, FALLING & DRAGGING
+    //
+    // The rules live in the pure lyrian-movement.ts module (canon quoted
+    // there); these methods are the engine-side wiring: AP pools, positions,
+    // the Prone condition, and pubsub announcements. "LLM describes, engine
+    // validates."
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * P6.6: Occupants of a square from engine state — every other positioned
+     * participant. Enemies block movement, allies pass (L536); tiny occupants
+     * share the space and block no one (P2.3).
+     */
+    private lyrianOccupantsAt(
+        square: { x: number; y: number },
+        moverId: string
+    ): LyrianMoveOccupant[] {
+        if (!this.state) return [];
+        return this.state.participants
+            .filter(p =>
+                p.id !== moverId &&
+                p.position !== undefined &&
+                p.position.x === square.x &&
+                p.position.y === square.y)
+            .map(p => ({ isEnemy: p.isEnemy === true, size: p.size ?? 'medium' }));
+    }
+
+    /**
+     * P6.6: Lyrian Move action — "Every character may on their turn spend
+     * 1 AP to move up to their movement speed" (L528), repeatable "each time
+     * spending 1 AP again" (L530). Difficult terrain doubles the crossed
+     * distance (L532); prone cannot Move (L534 — Stand/Crawl instead);
+     * dragging an ally halves speed (L550); enemies block the path and a
+     * mover may not end in another character's space (L536, tiny sharing
+     * P2.3). Voluntary movement may provoke opportunity attacks (L538).
+     */
+    lyrianMoveAction(
+        participantId: string,
+        options: LyrianMoveActionOptions
+    ): LyrianMoveActionResult {
+        const empty: LyrianMoveActionResult = {
+            ok: false, apSpent: 0, apRemaining: null,
+            effectiveDistanceFt: 0, effectiveSpeedFt: 0,
+            crawlAvailable: false, moved: false,
+            draggedAllyId: null, opportunityAttackers: []
+        };
+        if (!this.state) return { ...empty, error: 'No active combat' };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return { ...empty, error: `Participant ${participantId} not found` };
+        }
+
+        const result = resolveLyrianMove({
+            actorAp: actor.ap ?? 0,
+            speedFt: actor.speed ?? LYRIAN_DEFAULT_SPEED_FT,
+            distanceFt: options.distanceFt,
+            difficultTerrainFt: options.difficultTerrainFt,
+            isProne: this.hasCondition(participantId, ConditionType.PRONE) || actor.isDowned === true,
+            isDraggingAlly: actor.draggingAllyId != null,
+            moverSize: actor.size ?? 'medium',
+            pathSquareOccupants: (options.pathSquares ?? []).map(sq =>
+                this.lyrianOccupantsAt(sq, participantId))
+        });
+
+        if (!result.resolved) {
+            return {
+                ...empty,
+                error: result.details ?? `Move rejected: ${result.reason}`,
+                reason: result.reason ?? undefined,
+                effectiveDistanceFt: result.effectiveDistanceFt,
+                effectiveSpeedFt: result.effectiveSpeedFt,
+                crawlAvailable: result.crawlAvailable,
+                draggedAllyId: actor.draggingAllyId ?? null
+            };
+        }
+
+        // Spend the AP and move — the movement "has to be done in 1 go"
+        // (L528) and is repeatable while AP remains (L530).
+        actor.ap = (actor.ap ?? 0) - result.apCost;
+        let moved = false;
+        let opportunityAttackers: string[] = [];
+        if (options.targetPosition) {
+            const fromPos = actor.position
+                ? { x: actor.position.x, y: actor.position.y }
+                : undefined;
+            actor.position = {
+                x: options.targetPosition.x,
+                y: options.targetPosition.y,
+                ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
+            };
+            moved = true;
+            // "A character leaving the threatened range of an enemy by moving
+            // may provoke an Attack of Opportunity" (L538).
+            if (fromPos) {
+                opportunityAttackers = this.getOpportunityAttackers(
+                    participantId, fromPos, actor.position
+                ).map(p => p.id);
+            }
+            // Grab Ally: "allowing you to move them with you" (L834) — the
+            // dragged ally travels with the actor.
+            const allyId = actor.draggingAllyId;
+            const ally = allyId
+                ? this.state.participants.find(p => p.id === allyId)
+                : undefined;
+            if (ally?.position) {
+                ally.position = { ...actor.position };
+            }
+        }
+
+        this.emit('combat', {
+            type: 'lyrian_move',
+            participantId,
+            apSpent: result.apCost,
+            distanceFt: options.distanceFt,
+            effectiveDistanceFt: result.effectiveDistanceFt,
+            effectiveSpeedFt: result.effectiveSpeedFt,
+            moved,
+            position: actor.position ?? null,
+            draggedAllyId: actor.draggingAllyId ?? null
+        });
+
+        return {
+            ok: true,
+            apSpent: result.apCost,
+            apRemaining: result.apRemaining,
+            effectiveDistanceFt: result.effectiveDistanceFt,
+            effectiveSpeedFt: result.effectiveSpeedFt,
+            crawlAvailable: false,
+            moved,
+            position: actor.position
+                ? { x: actor.position.x, y: actor.position.y }
+                : undefined,
+            draggedAllyId: actor.draggingAllyId ?? null,
+            opportunityAttackers
+        };
+    }
+
+    /**
+     * P6.6: Stand — "Stand: 1 AP: Removes the Prone condition." (L860). The
+     * prone alternative when the move action is blocked (L534); Crawl
+     * (2 AP, 5ft, L824) is the other.
+     */
+    useLyrianStand(participantId: string): LyrianStandActionResult {
+        if (!this.state) return { ok: false, error: 'No active combat', apSpent: 0, proneRemoved: false };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return { ok: false, error: `Participant ${participantId} not found`, apSpent: 0, proneRemoved: false };
+        }
+        const ap = actor.ap ?? 0;
+        if (ap < LYRIAN_STAND_AP_COST) {
+            return {
+                ok: false,
+                error: `Stand costs ${LYRIAN_STAND_AP_COST} AP (L860) — actor has ${ap} AP`,
+                apSpent: 0,
+                proneRemoved: false
+            };
+        }
+        actor.ap = ap - LYRIAN_STAND_AP_COST;
+        let proneRemoved = this.removeConditionsByType(participantId, ConditionType.PRONE) > 0;
+        // Also clear a Lyrian 'prone' condition instance (P6.9 catalog).
+        const lyrian = actor.lyrianConditions ?? [];
+        if (lyrian.some(c => c.id === 'prone')) {
+            actor.lyrianConditions = lyrian.filter(c => c.id !== 'prone');
+            proneRemoved = true;
+        }
+        this.emit('combat', {
+            type: 'lyrian_stand',
+            participantId,
+            apSpent: LYRIAN_STAND_AP_COST,
+            proneRemoved
+        });
+        return { ok: true, apSpent: LYRIAN_STAND_AP_COST, proneRemoved };
+    }
+
+    /**
+     * P6.6: Jump — "As part of a movement, a character may jump by using
+     * their athletics skill. The jump distance is equal to the value of the
+     * skill check. If you moved 5 or more feet before jumping, it increases
+     * by 10." (L542). A jump is part of a movement, so it rides the same
+     * AP-per-Speed-increment economy (L542's own example: a 40ft jump at
+     * 20ft speed costs 2 AP).
+     */
+    lyrianJumpAction(
+        participantId: string,
+        options: LyrianJumpActionOptions
+    ): LyrianJumpActionResult {
+        const empty: LyrianJumpActionResult = {
+            ok: false, jumpDistanceFt: 0, runUpBonusFt: 0, hasRunUp: false,
+            apSpent: 0, apRemaining: null, moved: false, opportunityAttackers: []
+        };
+        if (!this.state) return { ...empty, error: 'No active combat' };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return { ...empty, error: `Participant ${participantId} not found` };
+        }
+
+        const result = resolveLyrianJump({
+            actorAp: actor.ap ?? 0,
+            athleticsFt: options.athleticsFt,
+            movedBeforeJumpFt: options.movedBeforeJumpFt,
+            speedFt: actor.speed ?? LYRIAN_DEFAULT_SPEED_FT
+        });
+        if (!result.resolved) {
+            return {
+                ...empty,
+                error: result.details ?? 'Jump rejected',
+                jumpDistanceFt: result.jumpDistanceFt,
+                runUpBonusFt: result.runUpBonusFt,
+                hasRunUp: result.hasRunUp
+            };
+        }
+
+        actor.ap = (actor.ap ?? 0) - result.apCost;
+        let moved = false;
+        let opportunityAttackers: string[] = [];
+        if (options.targetPosition) {
+            const fromPos = actor.position
+                ? { x: actor.position.x, y: actor.position.y }
+                : undefined;
+            actor.position = {
+                x: options.targetPosition.x,
+                y: options.targetPosition.y,
+                ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
+            };
+            moved = true;
+            if (fromPos) {
+                opportunityAttackers = this.getOpportunityAttackers(
+                    participantId, fromPos, actor.position
+                ).map(p => p.id);
+            }
+        }
+
+        this.emit('combat', {
+            type: 'lyrian_jump',
+            participantId,
+            jumpDistanceFt: result.jumpDistanceFt,
+            runUpBonusFt: result.runUpBonusFt,
+            apSpent: result.apCost,
+            moved,
+            position: actor.position ?? null
+        });
+
+        return {
+            ok: true,
+            jumpDistanceFt: result.jumpDistanceFt,
+            runUpBonusFt: result.runUpBonusFt,
+            hasRunUp: result.hasRunUp,
+            apSpent: result.apCost,
+            apRemaining: result.apRemaining,
+            moved,
+            position: actor.position
+                ? { x: actor.position.x, y: actor.position.y }
+                : undefined,
+            opportunityAttackers
+        };
+    }
+
+    /**
+     * P6.6: Falling — "For every 10 feet fallen, a character takes 1d6 true
+     * damage. If they took 30ft or more of fall damage, they also fall
+     * prone." (L544; reuses the P6.10 computeLyrianFallDamage). An
+     * intentional jump off a high place treats the fall as 30ft lower
+     * before damage (L546).
+     */
+    applyLyrianFallDamage(
+        participantId: string,
+        options: LyrianFallActionOptions
+    ): LyrianFallActionResult {
+        const empty: LyrianFallActionResult = {
+            ok: false, fall: null, hpBefore: 0, hpAfter: 0, prone: false
+        };
+        if (!this.state) return { ...empty, error: 'No active combat' };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return { ...empty, error: `Participant ${participantId} not found` };
+        }
+
+        const result = resolveLyrianFall({
+            fallFt: options.fallFt,
+            intentionalJump: options.intentionalJump,
+            rollDie: options.rollDie,
+            seed: options.seed
+        });
+        const hpBefore = actor.hp;
+        // Fall damage is true damage (L544) — applied raw.
+        if (result.damage.total > 0) this.applyDamage(participantId, result.damage.total);
+        // "If they took 30ft or more of fall damage, they also fall prone" (L544).
+        if (result.prone) {
+            this.applyCondition(participantId, {
+                type: ConditionType.PRONE,
+                durationType: DurationType.PERMANENT,
+                sourceId: 'fall-damage',
+                metadata: {
+                    effectiveFallFt: result.effectiveFallFt,
+                    intentionalJump: options.intentionalJump === true
+                }
+            });
+        }
+
+        this.emit('combat', {
+            type: 'lyrian_fall',
+            participantId,
+            fallFt: result.fallFt,
+            effectiveFallFt: result.effectiveFallFt,
+            damage: result.damage.total,
+            prone: result.prone
+        });
+
+        return {
+            ok: true,
+            fall: result,
+            hpBefore,
+            hpAfter: actor.hp,
+            prone: result.prone
+        };
+    }
+
+    /**
+     * P6.6: Wall-slam knockback — "When a character is knocked back through
+     * an ability, but is unable to move back the full distance, they also
+     * take fall damage. The fall distance in this case is equal to the
+     * distance they were unable to move." (L544). Knockbacks and other
+     * forced movements do not provoke (L538).
+     */
+    applyLyrianWallSlam(
+        participantId: string,
+        options: LyrianWallSlamActionOptions
+    ): LyrianWallSlamActionResult {
+        const empty: LyrianWallSlamActionResult = {
+            ok: false, slam: null, hpBefore: 0, hpAfter: 0, prone: false, moved: false
+        };
+        if (!this.state) return { ...empty, error: 'No active combat' };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return { ...empty, error: `Participant ${participantId} not found` };
+        }
+
+        const result = resolveLyrianWallSlam({
+            knockbackFt: options.knockbackFt,
+            spaceAvailableFt: options.spaceAvailableFt,
+            rollDie: options.rollDie,
+            seed: options.seed
+        });
+        const hpBefore = actor.hp;
+        if (result.fall && result.fall.total > 0) {
+            this.applyDamage(participantId, result.fall.total);
+        }
+        if (result.prone) {
+            this.applyCondition(participantId, {
+                type: ConditionType.PRONE,
+                durationType: DurationType.PERMANENT,
+                sourceId: 'wall-slam',
+                metadata: { blockedFt: result.blockedFt }
+            });
+        }
+        let moved = false;
+        if (options.toPosition && result.movedFt > 0) {
+            actor.position = {
+                x: options.toPosition.x,
+                y: options.toPosition.y,
+                ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
+            };
+            moved = true;
+        }
+
+        this.emit('combat', {
+            type: 'lyrian_wall_slam',
+            participantId,
+            movedFt: result.movedFt,
+            blockedFt: result.blockedFt,
+            damage: result.fall?.total ?? 0,
+            prone: result.prone,
+            moved
+        });
+
+        return {
+            ok: true,
+            slam: result,
+            hpBefore,
+            hpAfter: actor.hp,
+            prone: result.prone,
+            moved,
+            position: moved && actor.position
+                ? { x: actor.position.x, y: actor.position.y }
+                : undefined
+        };
+    }
+
+    /**
+     * P6.6: Grab Ally — "1 AP: You grab hold of a downed ally, allowing you
+     * to move them with you. Your movement speed is halved while holding on
+     * to an ally. Requires at least 1 hand free and does not work on allies
+     * that are not Downed. Letting go can be done for 0 AP." (L834; L550).
+     * Pass `null` as the allyId to let go.
+     */
+    grabLyrianAlly(
+        participantId: string,
+        allyId: string | null
+    ): LyrianGrabAllyActionResult {
+        const speedFt = this.state?.participants.find(p => p.id === participantId)?.speed
+            ?? LYRIAN_DEFAULT_SPEED_FT;
+        const empty: LyrianGrabAllyActionResult = {
+            ok: false, apSpent: 0, apRemaining: null,
+            draggingAllyId: null, draggedSpeedFt: speedFt, released: false
+        };
+        if (!this.state) return { ...empty, error: 'No active combat' };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return { ...empty, error: `Participant ${participantId} not found` };
+        }
+
+        // "Letting go can be done for 0 AP." (L834)
+        if (allyId === null) {
+            const released = actor.draggingAllyId != null;
+            actor.draggingAllyId = null;
+            this.emit('combat', {
+                type: 'lyrian_release_ally',
+                participantId,
+                released
+            });
+            return {
+                ok: true,
+                apSpent: LYRIAN_RELEASE_ALLY_AP_COST,
+                apRemaining: actor.ap ?? 0,
+                draggingAllyId: null,
+                draggedSpeedFt: actor.speed ?? LYRIAN_DEFAULT_SPEED_FT,
+                released
+            };
+        }
+
+        const ally = this.state.participants.find(p => p.id === allyId);
+        if (!ally) {
+            return {
+                ...empty,
+                error: `Ally ${allyId} not found`,
+                draggingAllyId: actor.draggingAllyId ?? null
+            };
+        }
+
+        const result = resolveLyrianGrabAlly({
+            actorAp: actor.ap ?? 0,
+            // "does not work on allies that are not Downed" (L834) —
+            // Downed is the 0-HP band (P6.1).
+            allyIsDowned: ally.isDowned === true || ally.hp <= 0,
+            allyIsEnemy: ally.isEnemy === true,
+            alreadyDragging: actor.draggingAllyId != null
+        });
+        if (!result.grabbed) {
+            return {
+                ...empty,
+                error: result.details ?? `Grab rejected: ${result.reason}`,
+                reason: result.reason ?? undefined,
+                draggingAllyId: actor.draggingAllyId ?? null
+            };
+        }
+
+        actor.ap = (actor.ap ?? 0) - result.apCost;
+        actor.draggingAllyId = allyId;
+        this.emit('combat', {
+            type: 'lyrian_grab_ally',
+            participantId,
+            allyId,
+            apSpent: result.apCost,
+            draggedSpeedFt: computeLyrianDraggedSpeed(actor.speed ?? LYRIAN_DEFAULT_SPEED_FT)
+        });
+
+        return {
+            ok: true,
+            apSpent: result.apCost,
+            apRemaining: actor.ap,
+            draggingAllyId: allyId,
+            draggedSpeedFt: computeLyrianDraggedSpeed(
+                actor.speed ?? LYRIAN_DEFAULT_SPEED_FT
+            ),
+            released: false
+        };
+    }
+
+    /**
+     * P6.6: Cover defense for a participant — the pure getLyrianCoverDefense
+     * (lyrian-movement.ts) with the participant's current evasion/guard as
+     * the base. Feed effectiveEvasion/effectiveGuard/blocksLineOfSight into
+     * the P6.5 attack resolver (`inFullCover`).
+     */
+    resolveLyrianCoverDefense(
+        participantId: string,
+        options: { coverTier: string; peeking?: boolean; coverDestroyed?: boolean }
+    ): LyrianCoverDefenseResult {
+        if (!this.state) throw new Error('No active combat');
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) throw new Error(`Participant ${participantId} not found`);
+        return getLyrianCoverDefense({
+            coverTier: options.coverTier,
+            peeking: options.peeking,
+            coverDestroyed: options.coverDestroyed,
+            baseEvasion: actor.evasion,
+            baseGuard: actor.guard
         });
     }
 }

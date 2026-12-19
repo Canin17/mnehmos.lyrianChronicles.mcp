@@ -52,6 +52,7 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     armorBlockValue: 8, shieldBlockBonus: 4, potency: 13,
     armorInitPenalty: 2,
     speed: 25,
+    draggingAllyId: 'ally-1',
     isDowned: true, isMortallyWounded: false, downedCountThisCombat: 2,
     isSurprised: true, winsInitiativeTies: true,
     usedAbilitiesThisRound: ['Throw Rock'],
@@ -142,6 +143,8 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.overwatchCone).toBeNull();
         expect(p.freeDefenseActive).toBe(false);
         expect(p.dualWieldUsedThisTurn).toBe(false);
+        // P6.6 static defaults.
+        expect(p.draggingAllyId).toBeNull();
         // P6.2 static defaults.
         expect(p.armorInitPenalty).toBe(0);
         expect(p.isSurprised).toBe(false);
@@ -493,6 +496,8 @@ describe('EncounterRepository — Lyrian persistence & hydration (P6.1)', () => 
         expect(grunt.armorInitPenalty).toBe(0);
         expect(grunt.isSurprised).toBe(false);
         expect(grunt.winsInitiativeTies).toBe(false);
+        // P6.6 static default hydrates too.
+        expect(grunt.draggingAllyId).toBeNull();
     });
 
     it('deprecated 5e fields (ac, hasLairActions) still round-trip and hydrate', () => {
