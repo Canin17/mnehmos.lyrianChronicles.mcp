@@ -5,9 +5,19 @@
  * - Volume (WHISPER, TALK, SHOUT)
  * - Environment/Biome (urban tavern vs quiet forest)
  * - Atmospheric effects (SILENCE, etc.)
+ *
+ * P5.5 adds the eavesdropping check: a Perception check (rulebook:
+ * "Perception: ... even when not paying full attention. Examples of
+ * expertise: Urban, Forest, Snow, Hearing.") against a DC derived from how
+ * clearly the sound should be heard, resolved through the Lyrian skill
+ * resolver (P5.1) with the legacy 5e WIS-mod fallback until Phase 12.4.
  */
 
 import { BiomeType, Atmospheric } from '../../schema/spatial.js';
+import { Character, NPC } from '../../schema/character.js';
+import { getEnvironmentModifier, resolveSocialSkillCheck } from './stealth-perception.js';
+import { LYRIAN_RANK_DC } from '../lyrian/skill-check.js';
+import type { LyrianSkillCheckResult } from '../lyrian/skill-check.js';
 
 export type VolumeLevel = 'WHISPER' | 'TALK' | 'SHOUT';
 
@@ -150,4 +160,84 @@ export function getHearingQuality(distance: number, hearingRadius: number): stri
     } else {
         return 'barely';
     }
+}
+
+// ---------------------------------------------------------------------------
+// P5.5 — Eavesdropping check (Lyrian Awareness + Perception)
+// ---------------------------------------------------------------------------
+
+/**
+ * Challenge rating for an eavesdropping check, mapped from the existing
+ * hearing-quality bands onto the canon rank list (rulebook: "10 = Initiate
+ * Task ... 15 = Professional Task ... 20 = Expert Task ... 25 = Specialist
+ * Task"). shortcut: engine convention, not canon text — the GM may override
+ * via `dc`; upgrade if the wiki gains an explicit hearing DC table.
+ */
+export function getHearingDC(distance: number, hearingRadius: number): number {
+    const ratio = distance / hearingRadius;
+
+    if (ratio <= 0.25) {
+        return LYRIAN_RANK_DC.initiate;      // clearly
+    } else if (ratio <= 0.5) {
+        return LYRIAN_RANK_DC.professional;  // distinctly
+    } else if (ratio <= 0.75) {
+        return LYRIAN_RANK_DC.expert;        // faintly
+    } else {
+        return LYRIAN_RANK_DC.specialist;    // barely
+    }
+}
+
+export interface EavesdroppingCheckConfig extends HearingRangeConfig {
+    /** The listener trying to hear the conversation. */
+    listener: Character | NPC;
+    /** Distance in feet between listener and speaker. */
+    distance: number;
+    /** GM-set challenge rating; defaults to getHearingDC(distance, radius). */
+    dc?: number;
+    /** Extra flat modifiers stacked on the SILENCE environment bonus. */
+    situationalModifiers?: number;
+    /** Deterministic RNG seed (seedrandom); ignored when rollD20 is given. */
+    seed?: string;
+    /** Injectable d20 roller (1-20) for reproducible tests; overrides seed. */
+    rollD20?: () => number;
+}
+
+export interface EavesdroppingCheckResult {
+    hearingRadius: number;
+    dc: number;
+    quality: string;
+    /** The full Perception check breakdown (P5.1 resolver). */
+    check: LyrianSkillCheckResult;
+    /** True when the check meets or exceeds the DC (and is not auto-failed). */
+    heard: boolean;
+}
+
+/**
+ * Resolve whether a listener eavesdrops on a conversation (P5.5).
+ *
+ * The listener rolls a Perception check (Lyrian: Awareness + Perception
+ * points + highest matching expertise — "Hearing" is a canon Perception
+ * expertise topic; legacy 5e: WIS mod + perceptionBonus) against the DC
+ * derived from the hearing quality at that distance. The SILENCE
+ * environment bonus (+5, via getEnvironmentModifier) is applied to the
+ * check automatically.
+ */
+export function resolveEavesdroppingCheck(config: EavesdroppingCheckConfig): EavesdroppingCheckResult {
+    const hearingRadius = calculateHearingRadius(config);
+    const dc = config.dc ?? getHearingDC(config.distance, hearingRadius);
+
+    const check = resolveSocialSkillCheck(config.listener, 'perception', {
+        dc,
+        situationalModifiers: (config.situationalModifiers ?? 0) + getEnvironmentModifier(config.atmospherics),
+        seed: config.seed,
+        rollD20: config.rollD20,
+    });
+
+    return {
+        hearingRadius,
+        dc,
+        quality: getHearingQuality(config.distance, hearingRadius),
+        check,
+        heard: check.success,
+    };
 }
