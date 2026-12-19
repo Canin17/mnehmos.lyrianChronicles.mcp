@@ -56,6 +56,7 @@ import { getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.
 import { validateSkillAllocation } from '../../engine/lyrian/skill-caps.js';
 import {
     LyrianProgressionService,
+    LyrianBreakthroughNotFoundError,
     LyrianClassNotFoundError,
 } from '../../services/lyrian-progression.service.js';
 import { provisionStartingEquipment } from '../../services/starting-equipment.service.js';
@@ -73,7 +74,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -337,6 +338,19 @@ const UnlockClassAbilitySchema = z.object({
         .describe('Ladder ability ids/slugs/names the character literally cannot use — full EXP refund'),
     partialAbilities: z.array(z.string()).optional()
         .describe('Ladder ability ids/slugs/names the character has everything of but not exactly — half EXP refund'),
+});
+
+const BuyBreakthroughSchema = z.object({
+    action: z.literal('buy_breakthrough'),
+    characterId: z.string().describe('Character ID buying the breakthrough'),
+    breakthrough: z.string().describe('Lyrian breakthrough to buy (name, slug, or id; catalog-resolved — close matches are suggested on a miss)'),
+    useCreationPool: z.boolean().optional()
+        .describe('Spend from the 300 EXP character-creation breakthrough pool instead of normal EXP (pool EXP does NOT add to Spirit Core; leftover pool EXP is removed by finalize_creation)'),
+});
+
+const FinalizeCreationSchema = z.object({
+    action: z.literal('finalize_creation'),
+    characterId: z.string().describe('Character ID finalizing character creation'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1363,6 +1377,73 @@ async function handleUnlockClassAbility(args: z.infer<typeof UnlockClassAbilityS
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN BREAKTHROUGHS + CREATION FINALIZATION (P4.4)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon: rulebook-0.13.3.md § Breakthroughs + § Character Creation step 3.
+// The service owns the rules (creation pool vs normal EXP, once-only/
+// repeatable ranks, escalating Primary Stat Training cost, linked ability
+// grants, Spirit Core cap); this handler wires the actions and renders the
+// sheet. All persistence runs inside the call's Unit-of-Work.
+
+async function handleBuyBreakthrough(args: z.infer<typeof BuyBreakthroughSchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    try {
+        const result = service.buyBreakthrough(args.characterId, args.breakthrough, {
+            useCreationPool: args.useCreationPool,
+        });
+
+        const response: Record<string, unknown> = {
+            success: true,
+            characterId: result.characterId,
+            character: result.character,
+            breakthrough: {
+                id: result.breakthroughId,
+                name: result.name,
+                repeatable: result.repeatable,
+                rank: result.rank,
+            },
+            ability: result.ability,
+            costs: result.costs,
+            breakthroughProgress: result.breakthroughProgress,
+            message: result.message,
+        };
+        // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+        if (result.character.mainStats) {
+            response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+        }
+        return response;
+    } catch (error) {
+        if (error instanceof LyrianBreakthroughNotFoundError) {
+            // Structured close matches — the rich-text error branch below
+            // renders data.suggestions.
+            return { error: true, message: error.message, suggestions: error.suggestions };
+        }
+        throw error;
+    }
+}
+
+async function handleFinalizeCreation(args: z.infer<typeof FinalizeCreationSchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    const result = service.finalizeCreation(args.characterId);
+    const response: Record<string, unknown> = {
+        success: true,
+        characterId: result.characterId,
+        character: result.character,
+        discardedExp: result.discardedExp,
+        message: result.message,
+    };
+    // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+    if (result.character.mainStats) {
+        response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+    }
+    return response;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1475,6 +1556,18 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleUnlockClassAbility,
         aliases: ['unlock_ability', 'class_ability'],
         description: 'Learn the next ordered step of an owned class ladder (100 EXP, 0 IP, rest/interlude only; step 7 masters the class)'
+    },
+    buy_breakthrough: {
+        schema: BuyBreakthroughSchema,
+        handler: handleBuyBreakthrough,
+        aliases: ['breakthrough'],
+        description: 'Buy a breakthrough (EXP purchase, 0 IP; useCreationPool: true spends the 300 EXP creation pool; repeatables stack ranks)'
+    },
+    finalize_creation: {
+        schema: FinalizeCreationSchema,
+        handler: handleFinalizeCreation,
+        aliases: ['finalize'],
+        description: 'Finalize character creation: leftover creation breakthrough EXP is removed'
     }
 };
 
@@ -1548,8 +1641,18 @@ export const CharacterManageTool = {
   overrideRequirements: true waives the check (GM).
 - Spirit Core = total EXP spent; spending past 9999 EXP requires completing the Skybound Trial.
 
+🧬 LYRIAN BREAKTHROUGHS (v0.13.3):
+- buy_breakthrough — Buy a breakthrough: an EXP purchase with NO Interlude Point. Cost = the
+  catalog cost (Primary Stat Training escalates +100 per acquisition, capped at 700). Taken
+  once unless the catalog marks it repeatable — repeatables stack a rank. Pass
+  useCreationPool: true to spend the 300 EXP character-creation breakthrough pool (pool EXP
+  does NOT add to Spirit Core); the default spends normal EXP, growing Spirit Core by the cost
+  under the 9999 Skybound cap. A catalog-linked True Ability (abilityId) is granted.
+- finalize_creation — End character creation: leftover creation breakthrough EXP is removed
+  (canon creation step 3), after which normal EXP is the default breakthrough spending mode.
+
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1629,6 +1732,10 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         soulChoice: z.string().optional(),
         unusableAbilities: z.array(z.string()).optional(),
         partialAbilities: z.array(z.string()).optional(),
+        // Lyrian breakthrough fields (P4.4) — declared here too for the same
+        // withSession stripping reason as the fields above.
+        breakthrough: z.string().optional(),
+        useCreationPool: z.boolean().optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -1874,6 +1981,30 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 output += RichFormatter.alert(`${data.className} MASTERED — all 7 ladder steps learned`, 'success');
             }
             output += RichFormatter.alert(data.message || 'Ability learned', 'success');
+        } else if (action === 'buy_breakthrough' || action === 'breakthrough') {
+            output = RichFormatter.header(`Breakthrough: ${data.breakthrough?.name ?? 'Unknown'}`, '📜');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Breakthrough': `${data.breakthrough?.name ?? 'Unknown'}${data.breakthrough?.repeatable ? ' (repeatable)' : ''}`,
+                'Rank': data.breakthrough?.rank ?? 1,
+                'Pool': data.costs?.pool === 'creation' ? 'Creation breakthrough pool' : 'Normal EXP',
+                'EXP spent': data.costs?.expSpent ?? 0,
+                ...(data.ability ? {
+                    'Ability': `${data.ability.name}${data.ability.alreadyKnown ? ' (already known)' : ''}`,
+                } : {}),
+                'Spirit Core': data.character?.spiritCore,
+                'EXP remaining': data.character?.exp,
+            });
+            output += RichFormatter.alert(data.message || 'Breakthrough acquired', 'success');
+        } else if (action === 'finalize_creation' || action === 'finalize') {
+            output = RichFormatter.header(`Creation Finalized: ${data.character?.name ?? 'Character'}`, '📜');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Creation pool discarded': data.discardedExp ?? 0,
+                'Spirit Core': data.character?.spiritCore,
+                'EXP remaining': data.character?.exp,
+            });
+            output += RichFormatter.alert(data.message || 'Character creation finalized', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

@@ -1,10 +1,12 @@
 /**
- * Lyrian Chronicles v0.13.3 progression service (P4.2/P4.3) — class unlocking
- * and the ordered 7-step class ladder.
+ * Lyrian Chronicles v0.13.3 progression service (P4.2/P4.3/P4.4) — class
+ * unlocking, the ordered 7-step class ladder, breakthrough purchases
+ * (creation pool vs normal EXP), and character-creation finalization.
  *
  * Canon: rulebook-0.13.3.md § Classes ("Unlocking new classes",
  * "Unlocking more abilities"), § Interlude Actions ("Mentor Class",
- * "Learning from a Mentor"), § Skybound Trial, and
+ * "Learning from a Mentor"), § Breakthroughs, § Character Creation
+ * (step 3: the 300 EXP breakthrough pool), § Skybound Trial, and
  * config/lyrian-v0.13.3-runtime.json (catalog).
  *
  * - Unlock a class during an interlude: 1 Interlude Point + tier × 100 EXP
@@ -40,6 +42,7 @@ import {
     CLASS_STEPS,
     ClassProgressionRepo,
     EXP_PER_CLASS_TIER,
+    type LyrianBreakthroughProgress,
     type LyrianClassProgress,
 } from '../storage/repos/class-progression.repo.js';
 import { halve } from '../engine/lyrian/rules-math.js';
@@ -55,6 +58,13 @@ export const LYRIAN_SPIRIT_CORE_EXP_CAP = 9999;
 /** Rulebook: "You may spend 100 EXP in a class that is not yet maxed to learn
  *  the next ability in that class." Every ladder step costs the same 100 EXP. */
 export const LYRIAN_CLASS_STEP_EXP_COST = 100;
+
+/** Catalog (Primary Stat Training): "Each time you take this breakthrough the
+ *  cost increases by 100, up to a maximum of 700." The only escalating cost in
+ *  the v0.13.3 corpus (the other 89 breakthroughs charge their listed cost). */
+const PRIMARY_STAT_TRAINING_SLUG = 'primary-stat-training';
+const PRIMARY_STAT_TRAINING_COST_STEP = 100;
+const PRIMARY_STAT_TRAINING_MAX_COST = 700;
 
 /** The stat names the step 4/6 passive texts pick from (rulebook: "passive
  *  increases to your stats or skills" — Heart steps raise SUB stats, Soul
@@ -588,6 +598,84 @@ export class LyrianClassNotFoundError extends Error {
     }
 }
 
+// ----------------------------------------------------------------------------
+// BUY BREAKTHROUGH (P4.4) + FINALIZE CREATION
+// ----------------------------------------------------------------------------
+
+export interface BuyBreakthroughOptions {
+    /** Spend from the 300 EXP character-creation breakthrough pool instead of
+     *  normal EXP. Pool EXP "is not added to your spirit core" (rulebook
+     *  § Character Creation step 3); leftover pool EXP is removed by
+     *  finalizeCreation. */
+    useCreationPool?: boolean;
+}
+
+export interface BuyBreakthroughCosts {
+    /** What the purchase costs: the catalog cost, escalated for Primary Stat
+     *  Training (+100 per acquisition, capped at 700). */
+    expGross: number;
+    /** Which pool paid: 'creation' = the creation breakthrough pool,
+     *  'exp' = normal EXP (the default once creation is finalized). */
+    pool: 'creation' | 'exp';
+    /** EXP deducted from the paying pool. */
+    expSpent: number;
+    /** Spirit Core gained: the cost in normal-EXP mode ("Any EXP you spend is
+     *  added to your Spirit Core"), 0 from the creation pool. */
+    spiritCoreGained: number;
+}
+
+export interface BuyBreakthroughAbility {
+    /** Catalog indexId of the linked True Ability (breakthrough.abilityId). */
+    id: string;
+    slug: string;
+    name: string;
+    /** True when the character already knew the ability before this purchase. */
+    alreadyKnown: boolean;
+}
+
+export interface BuyBreakthroughResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the spend (CharacterRepository.update). */
+    character: Character | NPC;
+    breakthroughId: string;
+    name: string;
+    repeatable: boolean;
+    /** Acquisition number after this purchase (repeatables stack ranks). */
+    rank: number;
+    /** Linked True Ability granted by this breakthrough, when the catalog
+     *  links one (5 of 90: Flight ×2, the summon contracts ×3). */
+    ability?: BuyBreakthroughAbility;
+    costs: BuyBreakthroughCosts;
+    /** The character_breakthroughs row recorded for this purchase. */
+    breakthroughProgress: LyrianBreakthroughProgress;
+    message: string;
+}
+
+export interface FinalizeCreationResult {
+    success: true;
+    characterId: string;
+    /** Full character record after finalization (creation pool zeroed). */
+    character: Character | NPC;
+    /** Leftover creation breakthrough EXP removed by finalization. */
+    discardedExp: number;
+    message: string;
+}
+
+/** Unknown breakthrough lookup; carries close-match suggestions for the caller. */
+export class LyrianBreakthroughNotFoundError extends Error {
+    readonly suggestions: string[];
+
+    constructor(query: string, suggestions: string[]) {
+        super(
+            `'${query}' is not a canon Lyrian breakthrough`
+            + (suggestions.length > 0 ? `. Did you mean: ${suggestions.join(', ')}?` : ''),
+        );
+        this.name = 'LyrianBreakthroughNotFoundError';
+        this.suggestions = suggestions;
+    }
+}
+
 export class LyrianProgressionService {
     private readonly db: Database.Database;
     private readonly characterRepo: CharacterRepository;
@@ -942,6 +1030,174 @@ export class LyrianProgressionService {
     }
 
     /**
+     * Buy a breakthrough (rulebook § Breakthroughs):
+     *  - cost = the catalog cost (Primary Stat Training escalates +100 per
+     *    acquisition, capped at 700 — its description, verbatim);
+     *    "Breakthroughs do not cost an interlude point" (0 IP);
+     *  - taken ONCE unless the catalog marks it repeatable — repeatables
+     *    stack a rank (ClassProgressionRepo.recordBreakthrough);
+     *  - spending modes: `useCreationPool: true` spends the 300 EXP
+     *    character-creation breakthrough pool, which "is not added to your
+     *    spirit core"; the default spends normal EXP, which adds the cost to
+     *    Spirit Core under the 9999 pre-Skybound cap;
+     *  - a catalog-linked `abilityId` True Ability joins known abilities.
+     */
+    buyBreakthrough(
+        characterId: string,
+        breakthroughQuery: string,
+        options: BuyBreakthroughOptions = {},
+    ): BuyBreakthroughResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+
+        // ── Breakthrough lookup (close-match suggestions on a miss) ───────
+        const record = findLyrianBreakthrough(breakthroughQuery);
+        if (!record) {
+            const suggestions = searchLyrianCatalog(breakthroughQuery, { types: ['breakthroughs'], limit: 5 })
+                .map((result) => `${result.name} (${findLyrianBreakthrough(result.slug)?.cost ?? 0} EXP)`);
+            throw new LyrianBreakthroughNotFoundError(breakthroughQuery, suggestions);
+        }
+
+        // ── Once-only rule (rulebook: "You can only take each Breakthrough
+        //    once unless it is specified in the description"); repeatables
+        //    stack a rank instead.
+        const existing = this.classRepo.getBreakthrough(characterId, record.slug);
+        const acquisitions = existing?.rank ?? 0;
+        if (existing && !record.repeatable) {
+            throw new Error(
+                `'${record.name}' can only be taken once — it is not marked repeatable `
+                + `(rank ${existing.rank} already recorded)`,
+            );
+        }
+
+        // ── Cost: catalog cost; Primary Stat Training escalates per its
+        //    description ("increases by 100, up to a maximum of 700").
+        const expGross = record.slug === PRIMARY_STAT_TRAINING_SLUG
+            ? Math.min(
+                record.cost + PRIMARY_STAT_TRAINING_COST_STEP * acquisitions,
+                PRIMARY_STAT_TRAINING_MAX_COST,
+            )
+            : record.cost;
+
+        // ── Linked ability: the catalog links 5 breakthroughs to a True
+        //    Ability (abilityId); it joins the character's known abilities.
+        //    Judged BEFORE recording this purchase, so a repeat grant (e.g.
+        //    Racial Flight then Celestial Dragon, both granting Flight) is a
+        //    duplicate.
+        let ability: BuyBreakthroughAbility | undefined;
+        if (record.abilityId) {
+            const linked = findLyrianAbility(record.abilityId);
+            if (!linked) {
+                throw new Error(
+                    `Breakthrough '${record.name}' references an unknown ability (${record.abilityId})`,
+                );
+            }
+            ability = {
+                id: linked.indexId,
+                slug: linked.slug,
+                name: linked.name,
+                alreadyKnown: this.knownAbilityIds(characterId).has(linked.indexId),
+            };
+        }
+
+        // ── Spending modes ─────────────────────────────────────────────────
+        const useCreationPool = options.useCreationPool ?? false;
+        const poolBalance = useCreationPool
+            ? (character.creationBreakthroughExp ?? 0)
+            : (character.exp ?? 0);
+        if (poolBalance < expGross) {
+            throw new Error(useCreationPool
+                ? `Not enough creation breakthrough EXP to buy '${record.name}': `
+                    + `costs ${expGross}, the creation pool has ${poolBalance}`
+                : `Not enough EXP to buy '${record.name}': `
+                    + `costs ${expGross} EXP, the character has ${poolBalance}`);
+        }
+
+        // ── Spirit Core 9999 spend gate (Skybound Trial), normal EXP only:
+        //    pool EXP "is not added to your spirit core".
+        const spiritCore = character.spiritCore ?? 0;
+        if (!useCreationPool && !character.skyboundCompleted
+            && spiritCore + expGross > LYRIAN_SPIRIT_CORE_EXP_CAP) {
+            throw new Error(
+                `Spirit Core spend cap: ${spiritCore} + ${expGross} EXP = ${spiritCore + expGross} exceeds `
+                + `the ${LYRIAN_SPIRIT_CORE_EXP_CAP} EXP cap — "Until the trial is completed, EXP cannot be `
+                + `spent past 9999 exp" (complete the Skybound Trial)`,
+            );
+        }
+        const spiritCoreGained = useCreationPool ? 0 : expGross;
+
+        // ── Persist: breakthrough row + character row (one writer per table) ──
+        const breakthroughProgress = this.classRepo.recordBreakthrough({
+            characterId,
+            breakthroughId: record.slug,
+            expSpent: expGross,
+            fromCreationPool: useCreationPool,
+        });
+        const updates: Partial<Character | NPC> = useCreationPool
+            ? { creationBreakthroughExp: poolBalance - expGross }
+            : { exp: poolBalance - expGross, spiritCore: spiritCore + spiritCoreGained };
+        const updated = this.characterRepo.update(characterId, updates);
+        if (!updated) {
+            throw new Error(`Failed to persist breakthrough purchase for character ${characterId}`);
+        }
+
+        const abilityNote = ability
+            ? `; ${ability.alreadyKnown ? `${ability.name} already known` : `granted ${ability.name}`}`
+            : '';
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            breakthroughId: record.slug,
+            name: record.name,
+            repeatable: record.repeatable,
+            rank: breakthroughProgress.rank,
+            ability,
+            costs: {
+                expGross,
+                pool: useCreationPool ? 'creation' : 'exp',
+                expSpent: expGross,
+                spiritCoreGained,
+            },
+            breakthroughProgress,
+            message: `Bought ${record.name} (rank ${breakthroughProgress.rank})`
+                + (useCreationPool
+                    ? ` from the creation breakthrough pool: spent ${expGross} pool EXP (Spirit Core unchanged)`
+                    : ` — spent ${expGross} EXP; Spirit Core ${spiritCore + spiritCoreGained}`)
+                + abilityNote,
+        };
+    }
+
+    /**
+     * Finalize character creation (rulebook § Character Creation step 3):
+     * "any exp not spent during this time is removed after the character
+     * creation process" — leftover creation breakthrough EXP is discarded so
+     * the pool cannot be abused post-creation. Idempotent.
+     */
+    finalizeCreation(characterId: string): FinalizeCreationResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+        const leftover = character.creationBreakthroughExp ?? 0;
+        const updated = this.characterRepo.update(characterId, { creationBreakthroughExp: 0 });
+        if (!updated) {
+            throw new Error(`Failed to finalize creation for character ${characterId}`);
+        }
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            discardedExp: leftover,
+            message: leftover > 0
+                ? `Character creation finalized — ${leftover} leftover creation breakthrough EXP removed`
+                : 'Character creation finalized — creation breakthrough pool already empty',
+        };
+    }
+
+    /**
      * Abilities the character already knows: the key abilities of every owned
      * class (learned on unlock) plus the ladder steps already purchased on
      * each one — the rulebook refunds a duplicate obtained "by spending EXP
@@ -958,6 +1214,13 @@ export class LyrianProgressionService {
             if (entry.unlockedStep >= 3 && progression.step3AbilityId) known.add(progression.step3AbilityId);
             if (entry.unlockedStep >= 5 && progression.step5AbilityId) known.add(progression.step5AbilityId);
             if (entry.unlockedStep >= 7 && progression.step7UltimateAbilityId) known.add(progression.step7UltimateAbilityId);
+        }
+        // P4.4: breakthrough-linked True Abilities (catalog abilityId) are
+        // known too — a repeat grant or a ladder step duplicating them is a
+        // duplicate, exactly like class-taught abilities.
+        for (const entry of this.classRepo.getBreakthroughs(characterId)) {
+            const breakthrough = findLyrianBreakthrough(entry.breakthroughId);
+            if (breakthrough?.abilityId) known.add(breakthrough.abilityId);
         }
         return known;
     }
