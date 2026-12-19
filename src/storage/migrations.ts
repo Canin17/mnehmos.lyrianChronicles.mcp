@@ -885,6 +885,15 @@ function runMigrations(db: Database.Database) {
     db.exec(`ALTER TABLE corpses ADD COLUMN currency_looted INTEGER NOT NULL DEFAULT 0;`);
   }
 
+  // P11.3 (Lyrian Gather Parts): once-per-monster harvest lock —
+  // "Each monster can only be gathered from once, unless stated otherwise."
+  const hasCorpseGathered = (db.prepare("PRAGMA table_info(corpses)").all() as { name: string }[])
+    .some(col => col.name === 'gathered');
+  if (!hasCorpseGathered) {
+    console.error('[Migration] Adding gathered column to corpses table');
+    db.exec(`ALTER TABLE corpses ADD COLUMN gathered INTEGER NOT NULL DEFAULT 0;`);
+  }
+
   // P2.2 (ADR-006 Decision #2): legacy 5e currency { gold, silver, copper } -> Lyrian { clim }.
   // Canon conversion (docs/fort-caen Conversion Notes): 1 Clim = 1 gold; silver/copper convert
   // at the 5e rates (10 sp / 100 cp per gp), rounded down per the Lyrian round-down rule.

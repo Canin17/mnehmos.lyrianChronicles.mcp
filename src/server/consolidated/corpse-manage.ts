@@ -7,9 +7,13 @@ import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { CorpseRepository } from '../../storage/repos/corpse.repo.js';
+import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { getDb } from '../../storage/index.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
+import { resolveSkillCheck } from '../../engine/lyrian/skill-check.js';
+import { LYRIAN_CONCLUSION_ACTIONS } from '../../engine/combat/encounter-conclusion.js';
+import type { Character } from '../../schema/character.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -18,7 +22,7 @@ import { RichFormatter } from '../utils/formatter.js';
 const ACTIONS = [
     'create', 'get', 'get_by_character',
     'list_in_encounter', 'list_nearby', 'get_inventory',
-    'loot', 'harvest', 'generate_loot',
+    'loot', 'loot_currency', 'harvest', 'scavenge', 'generate_loot',
     'advance_decay', 'cleanup',
     'loot_table_create', 'loot_table_get', 'loot_table_list'
 ] as const;
@@ -91,9 +95,26 @@ const HarvestSchema = z.object({
     action: z.literal('harvest'),
     characterId: z.string().describe('Character doing the harvesting'),
     corpseId: z.string().describe('Corpse to harvest from'),
-    resourceType: z.string().describe('Type of resource to harvest'),
+    resourceType: z.string().optional().describe('Type of resource to harvest (legacy 5e path; Lyrian Gather Parts gathers ALL materials)'),
     skillRoll: z.number().int().optional().describe('Result of skill check if required'),
-    skillDC: z.number().int().optional().describe('DC of the skill check')
+    skillDC: z.number().int().optional().describe('DC of the skill check'),
+    // P11.3 Lyrian Gather Parts — ignored by the legacy 5e path below.
+    unitTier: z.enum(['grunt', 'heroic', 'boss']).optional()
+        .describe("Slain monster's tier — sets the Survival DC (grunt 15, heroic 20, boss 25); falls back to the corpse's character record when omitted"),
+    seed: z.string().optional().describe('Deterministic Survival roll seed'),
+    rollOverride: z.number().int().min(1).max(20).optional().describe('Injectable d20 result (overrides seed) for deterministic tests')
+});
+
+const ScavengeSchema = z.object({
+    action: z.literal('scavenge'),
+    characterId: z.string().describe('Character scavenging the corpse'),
+    corpseId: z.string().describe('Corpse to scavenge')
+});
+
+const LootCurrencySchema = z.object({
+    action: z.literal('loot_currency'),
+    characterId: z.string().describe('Character looting the currency'),
+    corpseId: z.string().describe('Corpse to loot currency from')
 });
 
 const GenerateLootSchema = z.object({
@@ -154,6 +175,97 @@ const LootTableGetSchema = z.object({
 const LootTableListSchema = z.object({
     action: z.literal('loot_table_list')
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN GATHER PARTS (P11.3)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** "Average DC is 15 for grunts, 20 for heroics and 25 for bosses" (P6.8 canon). */
+const GATHER_DC_BY_TIER = LYRIAN_CONCLUSION_ACTIONS.gather_parts.dcByTargetTier;
+
+/**
+ * Lyrian Gather Parts: the Survival check runs through the P5.1 resolver
+ * (1d20 + Awareness + Survival points + the single highest matching
+ * expertise, with the character's Starvation and Astra Corruption applied)
+ * against the slain monster's tier DC. The repo then owns the yield math
+ * (100% on success, roundDown(100 * total / DC) on failure), the
+ * once-per-monster lock and the material transfer.
+ */
+function gatherPartsLyrian(
+    repo: CorpseRepository,
+    params: z.infer<typeof HarvestSchema>,
+    character: Character,
+): object {
+    const corpse = repo.findById(params.corpseId);
+    if (!corpse) {
+        throw new Error(`Corpse not found: ${params.corpseId}`);
+    }
+
+    // The GM declares the monster's tier, or it falls back to the corpse
+    // character's record ('pc' is not a gather target tier).
+    let tier = params.unitTier;
+    if (!tier) {
+        const monsterTier = new CharacterRepository(getDb()).findById(corpse.characterId)?.unitTier;
+        if (monsterTier === 'grunt' || monsterTier === 'heroic' || monsterTier === 'boss') {
+            tier = monsterTier;
+        }
+    }
+    if (!tier) {
+        throw new Error(
+            "Gather Parts requires the slain monster's tier (grunt/heroic/boss) to set the survival DC — pass unitTier",
+        );
+    }
+
+    const dc = GATHER_DC_BY_TIER[tier];
+    const rollOverride = params.rollOverride;
+    const check = resolveSkillCheck({
+        skill: 'survival',
+        skillPoints: character.skills?.survival ?? 0,
+        subStats: character.subStats ?? {},
+        expertises: character.expertises ?? [],
+        starvationLevel: character.starvationLevel ?? 0,
+        astraCorruptionLevel: character.astraCorruptionLevel ?? 0,
+        dc,
+        seed: params.seed,
+        rollD20: rollOverride !== undefined ? () => rollOverride : undefined,
+    });
+
+    const result = repo.gatherParts(params.corpseId, params.characterId, {
+        rollTotal: check.total,
+        dc,
+        tier,
+    });
+    if (!result.success) {
+        throw new Error(result.reason ?? 'Gather Parts failed');
+    }
+
+    return {
+        success: true,
+        actionType: 'gather_parts',
+        corpseId: params.corpseId,
+        gatheredBy: params.characterId,
+        unitTier: tier,
+        dc,
+        rollTotal: check.total,
+        yieldPercent: result.yieldPercent,
+        skillCheck: {
+            roll: check.roll,
+            subStatBonus: check.subStatBonus,
+            skillPoints: check.skillPoints,
+            appliedExpertise: check.appliedExpertise,
+            ignoredExpertises: check.ignoredExpertises,
+            total: check.total,
+            dc,
+            passed: check.success,
+            autoFailedReason: check.autoFailedReason,
+        },
+        materials: result.materials,
+        gathered: true,
+        message: check.success
+            ? `Gather Parts: survival ${check.total} vs DC ${dc} (${tier}) — full gatherable materials obtained.`
+            : `Gather Parts: survival ${check.total} vs DC ${dc} (${tier}) — failure, ${result.yieldPercent}% yield ("a % based of how close your roll was to the DC").`,
+    };
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION DEFINITIONS
@@ -303,12 +415,16 @@ const definitions: Record<CorpseAction, ActionDefinition> = {
 
             if (params.lootAll) {
                 const looted = repo.lootAll(params.corpseId, params.characterId);
+                // The corpse's Clim travels with the strip (P2.2 currency
+                // shape; transferred via CharacterRepository.updateCurrency).
+                const currency = repo.lootCurrency(params.corpseId, params.characterId, true);
                 return {
                     success: true,
                     lootedBy: params.characterId,
                     corpseId: params.corpseId,
                     itemsLooted: looted,
                     totalItems: looted.length,
+                    currencyLooted: currency.success ? currency.currency : null,
                     lootAll: true
                 };
             }
@@ -334,6 +450,19 @@ const definitions: Record<CorpseAction, ActionDefinition> = {
         schema: HarvestSchema,
         handler: async (params: z.infer<typeof HarvestSchema>) => {
             const repo = getRepo();
+            const character = new CharacterRepository(getDb()).findById(params.characterId);
+
+            // P11.3: Lyrian characters route through Gather Parts (canon
+            // Encounter Conclusion action). Legacy 5e fixtures carry no
+            // Lyrian fields and keep the old roll/DC behavior below.
+            if (character?.mainStats !== undefined) {
+                return gatherPartsLyrian(repo, params, character);
+            }
+
+            /** @deprecated Legacy 5e harvest — Remove in Phase 12.4. */
+            if (params.resourceType === undefined) {
+                throw new Error('harvest requires resourceType (the Lyrian gather_parts path gathers all materials)');
+            }
             const skillCheck = params.skillRoll !== undefined && params.skillDC !== undefined
                 ? { roll: params.skillRoll, dc: params.skillDC }
                 : undefined;
@@ -359,7 +488,51 @@ const definitions: Record<CorpseAction, ActionDefinition> = {
                 reason: result.reason
             };
         },
-        aliases: ['skin', 'gather', 'extract']
+        aliases: ['skin', 'gather', 'extract', 'gather_parts'],
+    },
+
+    scavenge: {
+        schema: ScavengeSchema,
+        handler: async (params: z.infer<typeof ScavengeSchema>) => {
+            const repo = getRepo();
+            const result = repo.scavengeCorpse(params.corpseId, params.characterId);
+            if (!result.success) {
+                throw new Error(result.reason ?? 'Scavenge failed');
+            }
+            return {
+                success: true,
+                actionType: 'scavenge',
+                corpseId: params.corpseId,
+                scavengerId: params.characterId,
+                // "automatically finding any hidden loot they might have
+                // carried without having to roll" — no roll, everything found.
+                hiddenLootFound: true,
+                items: result.items,
+                clim: result.clim,
+                message: `Scavenged ${result.items.length} hidden item(s) and ${result.clim} Clim from the corpse.`,
+            };
+        },
+        aliases: ['search_corpse'],
+    },
+
+    loot_currency: {
+        schema: LootCurrencySchema,
+        handler: async (params: z.infer<typeof LootCurrencySchema>) => {
+            const repo = getRepo();
+            // transferToLooter: the found Clim lands on the looter through
+            // InventoryRepository.addCurrency -> CharacterRepository.updateCurrency.
+            const result = repo.lootCurrency(params.corpseId, params.characterId, true);
+            return {
+                success: result.success,
+                actionType: 'loot_currency',
+                corpseId: params.corpseId,
+                lootedBy: params.characterId,
+                currency: result.currency,
+                transferred: result.transferred,
+                reason: result.reason
+            };
+        },
+        aliases: ['loot_clim'],
     },
 
     generate_loot: {
@@ -504,8 +677,13 @@ export const CorpseManageTool = {
 
 💀 POST-COMBAT WORKFLOW:
 1. create - Corpse appears when enemy dies (characterId optional for ephemeral enemies)
-2. loot - Take items/Clim from corpse
+2. loot - Take items/Clim from corpse (lootAll also takes the Clim)
 3. harvest - Extract monster parts (alchemical components)
+
+🩸 LYRIAN ENCOUNTER CONCLUSION (P11.3):
+- harvest / gather_parts - Lyrian Gather Parts: Survival check vs the slain monster's tier (grunt DC 15, heroic DC 20, boss DC 25); once per monster; partial yield on failure
+- scavenge - Automatically find hidden loot + Clim on a corpse (no roll)
+- loot_currency - Take the corpse's Clim
 
 📋 LOOT TABLES:
 - loot_table_create: Define drop tables for creature types
@@ -516,7 +694,7 @@ export const CorpseManageTool = {
 - Corpses disappear after decay timer
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: spawn→create, take→loot, skin→harvest`,
+Aliases: spawn→create, take→loot, skin/gather/gather_parts→harvest, search_corpse→scavenge`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action to perform: ${ACTIONS.join(', ')}`),
@@ -539,6 +717,10 @@ Aliases: spawn→create, take→loot, skin→harvest`,
         resourceType: z.string().optional().describe('Resource type (for harvest)'),
         skillRoll: z.number().optional().describe('Skill roll result'),
         skillDC: z.number().optional().describe('Skill DC'),
+        // P11.3 Lyrian Gather Parts (harvest/gather_parts)
+        unitTier: z.enum(['grunt', 'heroic', 'boss']).optional().describe("Slain monster's tier for Gather Parts (Survival DC 15/20/25)"),
+        seed: z.string().optional().describe('Deterministic roll seed'),
+        rollOverride: z.number().optional().describe('Injectable d20 result for deterministic tests'),
         hoursAdvanced: z.number().optional().describe('Hours for decay'),
         // Loot table fields
         id: z.string().optional().describe('Loot table ID'),
@@ -641,7 +823,53 @@ export async function handleCorpseManage(args: unknown, _ctx: SessionContext): P
                 output += `  • ${item.itemId} (x${item.quantity})\n`;
             });
         }
+        if (parsed.currencyLooted) {
+            output += '\n**Currency Looted:** ' + parsed.currencyLooted.clim + ' Clim\n';
+        }
         output += RichFormatter.success('Items looted successfully');
+    } else if (parsed.actionType === 'gather_parts') {
+        output = RichFormatter.header('Gather Parts', '🩸');
+        output += RichFormatter.keyValue({
+            'Gathered By': parsed.gatheredBy,
+            'Monster Tier': parsed.unitTier,
+            'Survival Check': `${parsed.skillCheck?.total} vs DC ${parsed.dc} (${parsed.skillCheck?.passed ? 'Passed' : 'Failed'})`,
+            'Yield': `${parsed.yieldPercent}%`
+        });
+        if (parsed.materials?.length > 0) {
+            output += '\n**Materials Gathered:**\n';
+            parsed.materials.forEach((m: { resourceType: string; quantity: number }) => {
+                output += `  • ${m.resourceType} (x${m.quantity})\n`;
+            });
+        }
+        output += parsed.success
+            ? RichFormatter.success(parsed.message || 'Materials gathered')
+            : RichFormatter.alert(parsed.reason || 'Gather failed', 'error');
+    } else if (parsed.actionType === 'scavenge') {
+        output = RichFormatter.header('Scavenge Result', '🔍');
+        output += RichFormatter.keyValue({
+            'Scavenger': parsed.scavengerId,
+            'Hidden Items': parsed.items?.length || 0,
+            'Clim Found': parsed.clim
+        });
+        if (parsed.items?.length > 0) {
+            output += '\n**Hidden Loot Found:**\n';
+            parsed.items.forEach((item: { itemId: string; quantity: number }) => {
+                output += `  • ${item.itemId} (x${item.quantity})\n`;
+            });
+        }
+        output += RichFormatter.success(parsed.message || 'Corpse scavenged');
+    } else if (parsed.actionType === 'loot_currency') {
+        output = RichFormatter.header('Currency Looted', '💰');
+        output += RichFormatter.keyValue({
+            'Looted By': parsed.lootedBy,
+            'Clim': parsed.currency?.clim ?? 0,
+            'Transferred': parsed.transferred ? 'Yes' : 'No'
+        });
+        if (parsed.success) {
+            output += RichFormatter.success('Currency looted successfully');
+        } else if (parsed.reason) {
+            output += RichFormatter.alert(parsed.reason, 'info');
+        }
     } else if (parsed.harvestedBy) {
         output = RichFormatter.header('Harvest Result', '🌿');
         output += RichFormatter.keyValue({

@@ -9,6 +9,7 @@ import {
 } from '../../schema/corpse.js';
 import { InventoryRepository } from './inventory.repo.js';
 import { ItemRepository } from './item.repo.js';
+import { roundDown } from '../../engine/lyrian/rules-math.js';
 
 /**
  * FAILED-004: Corpse Repository
@@ -35,6 +36,7 @@ interface CorpseRow {
     looted_at: string | null;
     currency: string | null;
     currency_looted: number;
+    gathered: number;
     harvestable: number;
     harvestable_resources: string;
     created_at: string;
@@ -511,6 +513,147 @@ export class CorpseRepository {
     }
 
     /**
+     * Lyrian Gather Parts (P11.3, rulebook § "Encounter Conclusion actions"):
+     * "You skin or remove parts from a slain monster. Each monster can only be
+     * gathered from once, unless stated otherwise. ... On success, you obtain
+     * the gatherable materials. On failure, you receive a % based of how close
+     * your roll was to the DC."
+     *
+     * The Survival check itself is resolved by the caller (P5.1
+     * resolveSkillCheck: 1d20 + Awareness + Survival points + highest matching
+     * expertise, Starvation/Astra Corruption applied). This method owns the
+     * yield math, the once-per-monster lock and the material transfer.
+     * Yield: 100% on success, else floor(100 * rollTotal / DC) — the Lyrian
+     * round-down rule (rules-math roundDown) — per material.
+     */
+    gatherParts(corpseId: string, harvesterId: string, check: {
+        rollTotal: number;
+        dc: number;
+        tier: 'grunt' | 'heroic' | 'boss';
+    }): {
+        success: boolean;
+        corpseId: string;
+        harvesterId: string;
+        tier: 'grunt' | 'heroic' | 'boss';
+        dc: number;
+        rollTotal: number;
+        yieldPercent: number;
+        gathered: boolean;
+        materials: Array<{ resourceType: string; quantity: number; itemId?: string }>;
+        reason?: string;
+    } {
+        const base = {
+            corpseId,
+            harvesterId,
+            tier: check.tier,
+            dc: check.dc,
+            rollTotal: check.rollTotal,
+        };
+        const corpse = this.findById(corpseId);
+        if (!corpse) {
+            return { ...base, success: false, yieldPercent: 0, gathered: false, materials: [], reason: 'Corpse not found' };
+        }
+        if (corpse.state === 'skeletal' || corpse.state === 'gone') {
+            return { ...base, success: false, yieldPercent: 0, gathered: false, materials: [], reason: 'Corpse too decayed to harvest' };
+        }
+        if (corpse.gathered) {
+            return { ...base, success: false, yieldPercent: 0, gathered: false, materials: [], reason: 'Corpse already gathered — Gather Parts works once per monster' };
+        }
+        const pending = corpse.harvestableResources.filter(r => !r.harvested);
+        if (pending.length === 0) {
+            return { ...base, success: false, yieldPercent: 0, gathered: false, materials: [], reason: 'Corpse has no harvestable resources' };
+        }
+
+        const success = check.rollTotal >= check.dc;
+        const yieldPercent = success
+            ? 100
+            : Math.max(0, roundDown((100 * check.rollTotal) / check.dc));
+        const materials: Array<{ resourceType: string; quantity: number; itemId?: string }> =
+            pending.map(r => ({
+                resourceType: r.resourceType,
+                quantity: roundDown(r.quantity * yieldPercent / 100),
+            }));
+
+        // Consume the monster in one transaction: every pending resource is
+        // marked harvested, the corpse takes the once-per-monster lock, and
+        // each yielded material is minted (ItemRepository — the one writer of
+        // `items`) and handed to the harvester. A failure partway rolls all
+        // of it back with the enclosing unit of work.
+        const now = new Date().toISOString();
+        this.db.transaction(() => {
+            const harvestedResources = corpse.harvestableResources.map(r =>
+                r.harvested ? r : { ...r, harvested: true }
+            );
+            this.db.prepare(`
+                UPDATE corpses
+                SET harvestable_resources = ?, gathered = 1, updated_at = ?
+                WHERE id = ?
+            `).run(JSON.stringify(harvestedResources), now, corpseId);
+
+            for (const material of materials) {
+                if (material.quantity <= 0) continue;
+                const itemId = uuid();
+                new ItemRepository(this.db).create({
+                    id: itemId,
+                    name: material.resourceType, // e.g. "wolf pelt"
+                    description: `Gathered ${material.resourceType} from a corpse`,
+                    type: 'misc',
+                    weight: 1,
+                    value: 10, // Default value, could be parameterized
+                    properties: {},
+                    createdAt: now,
+                    updatedAt: now
+                });
+                this.inventoryRepo.addItem(harvesterId, itemId, material.quantity);
+                material.itemId = itemId;
+            }
+        })();
+
+        return { ...base, success: true, yieldPercent, gathered: true, materials };
+    }
+
+    /**
+     * Lyrian Scavenge (P11.3, rulebook § "Encounter Conclusion actions"):
+     * "You carefully search the corpses, automatically finding any hidden
+     * loot they might have carried without having to roll."
+     *
+     * No roll: every unlooted item and the corpse's Clim transfer to the
+     * scavenger — items through InventoryRepository, Clim through
+     * CharacterRepository.updateCurrency (via InventoryRepository.addCurrency)
+     * — inside the caller's unit of work.
+     */
+    scavengeCorpse(corpseId: string, scavengerId: string): {
+        success: boolean;
+        corpseId: string;
+        scavengerId: string;
+        hiddenLootFound: boolean;
+        items: Array<{ itemId: string; quantity: number }>;
+        clim: number;
+        reason?: string;
+    } {
+        const corpse = this.findById(corpseId);
+        if (!corpse) {
+            return { success: false, corpseId, scavengerId, hiddenLootFound: false, items: [], clim: 0, reason: 'Corpse not found' };
+        }
+        if (corpse.state === 'gone') {
+            return { success: false, corpseId, scavengerId, hiddenLootFound: false, items: [], clim: 0, reason: 'Corpse has decayed completely' };
+        }
+
+        const items = this.lootAll(corpseId, scavengerId, true);
+        const currency = this.lootCurrency(corpseId, scavengerId, true);
+
+        return {
+            success: true,
+            corpseId,
+            scavengerId,
+            hiddenLootFound: true,
+            items: items.map(i => ({ itemId: i.itemId, quantity: i.quantity })),
+            clim: currency.success ? currency.currency.clim : 0,
+            reason: currency.success ? undefined : currency.reason,
+        };
+    }
+
+    /**
      * Process corpse decay based on time passed
      */
     processDecay(hoursAdvanced: number): { corpseId: string; oldState: CorpseState; newState: CorpseState }[] {
@@ -731,6 +874,7 @@ export class CorpseRepository {
             lootedAt: row.looted_at,
             currency,
             currencyLooted: row.currency_looted === 1,
+            gathered: row.gathered === 1,
             harvestable: row.harvestable === 1,
             harvestableResources: JSON.parse(row.harvestable_resources),
             createdAt: row.created_at,

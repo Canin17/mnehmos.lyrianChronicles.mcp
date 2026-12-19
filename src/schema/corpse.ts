@@ -40,6 +40,10 @@ export const CorpseSchema = z.object({
     currency: ClimCurrencySchema,
     currencyLooted: z.boolean().default(false),
 
+    // Lyrian Gather Parts lock (P11.3): "Each monster can only be gathered
+    // from once, unless stated otherwise." (rulebook § Encounter Conclusion)
+    gathered: z.boolean().default(false),
+
     // Harvesting
     harvestable: z.boolean().default(false),
     harvestableResources: z.array(z.object({
