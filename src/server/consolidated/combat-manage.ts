@@ -20,6 +20,7 @@ import {
     handleExecuteLairAction
 } from '../handlers/combat-handlers.js';
 import { expandCreatureTemplate, listAllTemplates } from '../../data/creature-presets.js';
+import { LyrianParticipantStateShape } from '../../schema/encounter.js';
 import { getDomainServices } from '../domain-services.js';
 import { CombatEngine } from '../../engine/combat/engine.js';
 import { getCombatManager } from '../state/combat-manager.js';
@@ -62,7 +63,10 @@ const ParticipantSchema = z.object({
     }).optional(),
     resistances: z.array(z.string()).optional(),
     vulnerabilities: z.array(z.string()).optional(),
-    immunities: z.array(z.string()).optional()
+    immunities: z.array(z.string()).optional(),
+    // P6.1: Lyrian combat state (unitTier/mainStats/AP/RP/...) — supplied at
+    // creation; the engine materializes canon defaults when omitted.
+    ...LyrianParticipantStateShape
 });
 
 /**

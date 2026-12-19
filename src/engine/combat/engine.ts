@@ -1,7 +1,7 @@
 import { CombatRNG, CheckResult } from './rng.js';
 import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } from './conditions.js';
 
-import { SizeCategory, GridBounds } from '../../schema/encounter.js';
+import { SizeCategory, GridBounds, lyrianParticipantDefaults, type LyrianParticipantState } from '../../schema/encounter.js';
 
 /**
  * Character interface for combat participants
@@ -18,8 +18,15 @@ import { SizeCategory, GridBounds } from '../../schema/encounter.js';
  * - movementSpeed: Base speed in feet (default 30)
  * - movementRemaining: Remaining movement this turn
  * - size: Creature size category (affects footprint)
+ *
+ * Lyrian Chronicles v0.13.3 (P6.1):
+ * - Lyrian combat state (unitTier, AP/RP/mana, defenses, downed lifecycle,
+ *   exclusivity slots, per-round/per-encounter trackers) is first-class via
+ *   LyrianParticipantState. CombatEngine initializes it in startEncounter /
+ *   addParticipants, regains AP at turn start, and the EncounterRepository
+ *   persists it losslessly in the tokens JSON.
  */
-export interface CombatParticipant {
+export interface CombatParticipant extends LyrianParticipantState {
     id: string;
     name: string;
     initiativeBonus: number;
@@ -39,10 +46,13 @@ export interface CombatParticipant {
     vulnerabilities?: string[]; // Damage types that deal double damage
     immunities?: string[];      // Damage types that deal no damage
     // HIGH-003: Opportunity attack tracking
+    /** @deprecated 5e reaction economy — Lyrian reactions spend RP (P6.1). Remove in Phase 12.4. */
     reactionUsed?: boolean;    // Whether reaction has been used this round
     hasDisengaged?: boolean;   // Whether creature took disengage action this turn
     // ACTION ECONOMY
+    /** @deprecated 5e action economy — Lyrian spends AP/RP (P6.1). Remove in Phase 12.4. */
     actionUsed?: boolean;          // Has used main Action this turn
+    /** @deprecated 5e action economy — Lyrian spends AP/RP (P6.1). Remove in Phase 12.4. */
     bonusActionUsed?: boolean;     // Has used Bonus Action this turn
     spellsCast?: {                 // Track spells cast this turn for Bonus Action Rule
         action?: number;           // Level of spell cast as Action
@@ -50,10 +60,15 @@ export interface CombatParticipant {
         reaction?: number;         // Level of spell cast as Reaction
     };
     // LEGENDARY CREATURE SUPPORT
+    /** @deprecated 5e legendary actions. Remove in Phase 12.4. */
     legendaryActions?: number;           // Total legendary actions per round (usually 3)
+    /** @deprecated 5e legendary actions. Remove in Phase 12.4. */
     legendaryActionsRemaining?: number;  // Remaining legendary actions this round
+    /** @deprecated 5e legendary resistances. Remove in Phase 12.4. */
     legendaryResistances?: number;       // Total legendary resistances (usually 3/day)
+    /** @deprecated 5e legendary resistances. Remove in Phase 12.4. */
     legendaryResistancesRemaining?: number; // Remaining legendary resistances
+    /** @deprecated 5e lair actions. Remove in Phase 12.4. */
     hasLairActions?: boolean;            // Can use lair actions on initiative 20
     abilityScores?: {
         strength: number;
@@ -64,14 +79,19 @@ export interface CombatParticipant {
         charisma: number;
     };
     // MED-003: Death Saving Throw tracking
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
     deathSaveSuccesses?: number;  // 0-3, 3 = stabilized
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
     deathSaveFailures?: number;   // 0-3, 3 = dead
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
     isStabilized?: boolean;       // Unconscious but won't die
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
     isDead?: boolean;             // Permanently defeated
     // COMBAT STATS (Auto-resolution)
     /**
      * Armor Class. Used by the attack resolver. If omitted, the engine falls
      * back to a derived value (10 + initiativeBonus/2) for legacy compatibility.
+     * @deprecated 5e Armor Class — Lyrian resolution uses evasion/guard (P6.1). Remove in Phase 12.4.
      */
     ac?: number;
     attackDamage?: string;     // Default attack damage (e.g., "1d6+2")
@@ -219,7 +239,7 @@ export class CombatEngine {
         if (!this.state) throw new Error('No active combat');
 
         const withInit = newParticipants.map(p => ({
-            ...p,
+            ...lyrianParticipantDefaults(p),
             initiative: this.rng.d20(p.initiativeBonus),
             isEnemy: p.isEnemy ?? this.detectIsEnemy(p.id, p.name),
             movementRemaining: p.movementSpeed ?? 30,
@@ -264,6 +284,11 @@ export class CombatEngine {
             const rolledInitiative = p.initiative ?? this.rng.d20(p.initiativeBonus);
             return {
                 ...p,
+                // P6.1: Lyrian combat state is first-class — every participant
+                // enters combat with canon defaults (tier-correct full
+                // AP/RP/mana, empty trackers). Canon: "RP is only gained at
+                // the start of combat"; AP is full at combat start too.
+                ...lyrianParticipantDefaults(p),
                 ac: p.ac,
                 attackDamage: p.attackDamage,
                 attackBonus: p.attackBonus,
@@ -583,8 +608,7 @@ export class CombatEngine {
 
         // If we've gone through everyone, start a new round
         if (this.state.currentTurnIndex >= this.state.turnOrder.length) {
-            this.state.currentTurnIndex = 0;
-            this.state.round++;
+            this.startNewRound(this.state);
         }
 
         return this.getCurrentParticipant();
@@ -1097,6 +1121,28 @@ export class CombatEngine {
         participant.bonusActionUsed = false;
         participant.spellsCast = {};
         participant.movementRemaining = participant.movementSpeed ?? 30;
+        // P6.1 (rulebook-0.13.3.md "AP and RP"): "At the start of combat and
+        // at the beginning of each Heroic character's turn, they regain AP up
+        // to their max." Defend's free Dodge/Block and the Dual Wield off-hand
+        // attack both last only until the start of the next turn.
+        if (participant.maxAp !== undefined) participant.ap = participant.maxAp;
+        participant.freeDefenseActive = false;
+        participant.dualWieldUsedThisTurn = false;
+    }
+
+    /**
+     * P6.1: Begin the next round — bump the round counter and clear each
+     * participant's per-round Lyrian ability trackers. "Half Rapid" abilities
+     * may be used "once on each creature every round" (keywords.json), so the
+     * per-creature usage maps reset with the round.
+     */
+    private startNewRound(state: CombatState): void {
+        state.currentTurnIndex = 0;
+        state.round++;
+        for (const p of state.participants) {
+            p.usedAbilitiesThisRound = [];
+            p.usedHalfRapidTargets = {};
+        }
     }
 
     /**
@@ -1240,8 +1286,7 @@ export class CombatEngine {
             this.state.currentTurnIndex++;
 
             if (this.state.currentTurnIndex >= this.state.turnOrder.length) {
-                this.state.currentTurnIndex = 0;
-                this.state.round++;
+                this.startNewRound(this.state);
             }
 
             newParticipant = this.getCurrentParticipant();

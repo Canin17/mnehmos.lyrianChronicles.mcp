@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { LyrianUnitTierSchema, LyrianMainStatsSchema } from './character.js';
+import { computeLyrianDerivedStats } from '../engine/lyrian/derived-stats.js';
 
 export const ConditionSchema = z.object({
     id: z.string(),
@@ -105,6 +107,186 @@ export function getSqueezingMovementCost(creatureFootprint: number, spaceFootpri
     return spaceFootprint < creatureFootprint ? 2 : 1;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN CHRONICLES v0.13.3 — COMBAT PARTICIPANT STATE (P6.1, ADR-006)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon (rulebook-0.13.3.md):
+//   - "AP or Action Points are what a character uses to act on their turn."
+//   - "At the start of combat and at the beginning of each Heroic character's
+//     turn, they regain AP up to their max, normally 4 AP."
+//   - "RP is only gained at the start of combat. Players and most Heroic
+//     enemies have a max RP equal to 2 + Agility."
+//   - "Non-heroic characters have a lower max, only 2 AP and 1 RP." (grunts)
+//   - Unit tiers: "Bosses, Heroics and Grunts" (Derived Statistics).
+//   - Downed at 0 HP / Mortally Wounded at -maxHp; downedCountThisCombat
+//     feeds the post-encounter injury table (P6.8 encounter-conclusion).
+//   - Defend: "3 AP: Your next basic Dodge or Block before the start of your
+//     next turn costs 0 RP." → freeDefenseActive.
+//   - Dual Wield: "Once on your turn when making a basic light attack with a
+//     One-Handed weapon, you may immediately make another light attack with
+//     the second weapon for 0 AP." → dualWieldUsedThisTurn.
+//   - Keywords (keywords.json): Stance/Song/Transformation "only 1 active at
+//     the same time"; Upkeep cost paid at the start of the turn "If you
+//     don't, the effect is terminated"; Secret Art "1 ability with this
+//     keyword per encounter"; Miracle "1 Miracle per encounter"; Half Rapid
+//     "once on each creature every round".
+//
+// Every field is OPTIONAL on the wire so pre-Lyrian encounter rows keep
+// loading and round-trip losslessly; lyrianParticipantDefaults() materializes
+// the tier-correct canon defaults where a participant lacks them.
+
+/** One active Upkeep effect — "pay the cost at the beginning of your turn" or it ends. */
+export const LyrianUpkeepSchema = z.object({
+    id: z.string(),
+    name: z.string(),
+    apCost: z.number().optional(),
+    manaCost: z.number().optional(),
+    rpCost: z.number().optional()
+});
+
+export type LyrianUpkeep = z.infer<typeof LyrianUpkeepSchema>;
+
+/**
+ * The Lyrian combat-state field shape. Spread into TokenSchema AND the
+ * create_encounter / combat_manage tool participant schemas so callers can
+ * supply tier/stats at creation time.
+ */
+export const LyrianParticipantStateShape = {
+    unitTier: LyrianUnitTierSchema.optional()
+        .describe('Lyrian unit tier — drives AP/RP ceilings (pc/heroic/boss: 4 AP, 2+Agility RP; grunt: 2 AP, 1 RP)'),
+    mainStats: LyrianMainStatsSchema.optional()
+        .describe('Lyrian main stats (power/focus/agility/toughness) — source for derived combat defaults'),
+    ap: z.number().optional().describe('Current Action Points'),
+    maxAp: z.number().optional().describe('Maximum Action Points (default 4; grunt 2)'),
+    rp: z.number().optional().describe('Current Reaction Points'),
+    maxRp: z.number().optional().describe('Maximum Reaction Points (default 2 + Agility; grunt 1)'),
+    mana: z.number().optional().describe('Current mana'),
+    maxMana: z.number().optional().describe('Maximum mana (canon: 6 + Power)'),
+    tempHp: z.number().optional().describe('Temporary HP (default 0)'),
+    evasion: z.number().optional().describe('Effective evasion (canon: 7 + Agility - penalties)'),
+    dodgeEvasion: z.number().optional().describe('Evasion against a Dodge reaction (canon: 20 + Agility)'),
+    guard: z.number().optional().describe('Guard (canon: equipment Guard + Toughness)'),
+    blockGuard: z.number().optional().describe('Guard against a Block reaction (canon: 2 x Toughness + armor/shield block)'),
+    armorBlockValue: z.number().optional().describe('Armor Block value contributed to Block reactions'),
+    shieldBlockBonus: z.number().optional().describe('Shield block bonus contributed to Block reactions'),
+    potency: z.number().optional().describe('Potency (canon: 11 + Focus)'),
+    speed: z.number().optional().describe('Lyrian movement speed in ft (canon base 20)'),
+    isDowned: z.boolean().optional().describe('Downed at 0 HP (prone; downed-keyword actions only)'),
+    isMortallyWounded: z.boolean().optional().describe('Mortally Wounded at -maxHp HP (no actions; dies at encounter end)'),
+    downedCountThisCombat: z.number().optional().describe('Downing episodes this combat — feeds the injury table'),
+    usedAbilitiesThisRound: z.array(z.string()).optional()
+        .describe('Ids of abilities used this round (once-per-round abilities)'),
+    usedHalfRapidTargets: z.record(z.string(), z.array(z.string())).optional()
+        .describe('Half Rapid tracking: abilityId -> creature ids it already hit this round'),
+    usedSecretArtThisEncounter: z.boolean().optional()
+        .describe('Secret Art: "1 ability with this keyword per encounter"'),
+    usedMiracleThisEncounter: z.boolean().optional().describe('Miracle: "1 Miracle per encounter"'),
+    activeStance: z.string().nullable().optional().describe('Active Stance ability id (only 1 Stance at a time)'),
+    activeSong: z.string().nullable().optional().describe('Active Song ability id (only 1 Song at a time)'),
+    activeTransformation: z.string().nullable().optional().describe('Active Transformation ability id (only 1 at a time)'),
+    activeUpkeeps: z.array(LyrianUpkeepSchema).optional().describe('Active Upkeep effects (paid each turn or they end)'),
+    preparedAction: z.record(z.string(), z.unknown()).nullable().optional()
+        .describe('Prepared action: declared trigger + action (Prepare)'),
+    overwatchCone: z.record(z.string(), z.unknown()).nullable().optional()
+        .describe('Overwatch: 90-degree, 90-foot cone until the start of your next turn'),
+    freeDefenseActive: z.boolean().optional().describe('Defend active: next basic Dodge/Block costs 0 RP'),
+    dualWieldUsedThisTurn: z.boolean().optional().describe('Dual Wield free 0 AP off-hand attack used this turn')
+};
+
+const LyrianParticipantStateSchema = z.object(LyrianParticipantStateShape);
+
+export type LyrianParticipantState = z.infer<typeof LyrianParticipantStateSchema>;
+
+/** Every Lyrian participant-state key, in schema declaration order. */
+export const LYRIAN_PARTICIPANT_STATE_KEYS = [
+    'unitTier', 'mainStats', 'ap', 'maxAp', 'rp', 'maxRp', 'mana', 'maxMana',
+    'tempHp', 'evasion', 'dodgeEvasion', 'guard', 'blockGuard', 'armorBlockValue',
+    'shieldBlockBonus', 'potency', 'speed', 'isDowned', 'isMortallyWounded',
+    'downedCountThisCombat', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
+    'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'activeStance',
+    'activeSong', 'activeTransformation', 'activeUpkeeps', 'preparedAction',
+    'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn'
+] as const satisfies ReadonlyArray<keyof LyrianParticipantState>;
+
+/**
+ * Copy the declared Lyrian participant-state fields off an object (present
+ * values only). Used by the create_encounter path so tool-supplied
+ * tier/stats survive participant construction into the persisted token.
+ */
+export function lyrianParticipantStateFields(
+    participant: LyrianParticipantState
+): Partial<LyrianParticipantState> {
+    const out: Partial<LyrianParticipantState> = {};
+    const src = participant as Record<string, unknown>;
+    const dst = out as Record<string, unknown>;
+    for (const key of LYRIAN_PARTICIPANT_STATE_KEYS) {
+        if (src[key] !== undefined) dst[key] = src[key];
+    }
+    return out;
+}
+
+/**
+ * Canon defaults for a Lyrian participant's combat state.
+ *
+ * Fills every missing field with its rulebook value: tier-correct AP/RP/mana
+ * ceilings and evasion/guard/potency/speed derived from mainStats via
+ * computeLyrianDerivedStats, empty trackers, false flags, null exclusivity
+ * slots. Explicitly supplied values always win, so the helper is idempotent
+ * and safe to apply to participants that are already hydrated. Generic over
+ * the input so caller-specific fields (id/name/hp/...) survive the fill.
+ */
+export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
+    participant?: T
+): T & LyrianParticipantState {
+    const p = participant ?? ({} as T);
+    const unitTier = p.unitTier ?? 'pc';
+    const mainStats = p.mainStats ?? { power: 0, focus: 0, agility: 0, toughness: 0 };
+    const derived = computeLyrianDerivedStats({
+        power: mainStats.power,
+        focus: mainStats.focus,
+        agility: mainStats.agility,
+        toughness: mainStats.toughness,
+        unitTier,
+        armorBlockValue: p.armorBlockValue ?? 0,
+        shieldBlockBonus: p.shieldBlockBonus ?? 0
+    });
+
+    return {
+        ...p,
+        unitTier,
+        ap: p.ap ?? derived.maxAp,
+        maxAp: p.maxAp ?? derived.maxAp,
+        rp: p.rp ?? derived.maxRp,
+        maxRp: p.maxRp ?? derived.maxRp,
+        mana: p.mana ?? derived.maxMana,
+        maxMana: p.maxMana ?? derived.maxMana,
+        tempHp: p.tempHp ?? 0,
+        evasion: p.evasion ?? derived.evasion,
+        dodgeEvasion: p.dodgeEvasion ?? derived.dodgeEvasion,
+        guard: p.guard ?? derived.guard,
+        blockGuard: p.blockGuard ?? derived.blockGuard,
+        armorBlockValue: p.armorBlockValue ?? 0,
+        shieldBlockBonus: p.shieldBlockBonus ?? 0,
+        potency: p.potency ?? derived.potency,
+        speed: p.speed ?? derived.speed,
+        isDowned: p.isDowned ?? false,
+        isMortallyWounded: p.isMortallyWounded ?? false,
+        downedCountThisCombat: p.downedCountThisCombat ?? 0,
+        usedAbilitiesThisRound: p.usedAbilitiesThisRound ?? [],
+        usedHalfRapidTargets: p.usedHalfRapidTargets ?? {},
+        usedSecretArtThisEncounter: p.usedSecretArtThisEncounter ?? false,
+        usedMiracleThisEncounter: p.usedMiracleThisEncounter ?? false,
+        activeStance: p.activeStance ?? null,
+        activeSong: p.activeSong ?? null,
+        activeTransformation: p.activeTransformation ?? null,
+        activeUpkeeps: p.activeUpkeeps ?? [],
+        preparedAction: p.preparedAction ?? null,
+        overwatchCone: p.overwatchCone ?? null,
+        freeDefenseActive: p.freeDefenseActive ?? false,
+        dualWieldUsedThisTurn: p.dualWieldUsedThisTurn ?? false
+    } as T & LyrianParticipantState;
+}
+
 export const TokenSchema = z.object({
     id: z.string(),
     name: z.string(),
@@ -128,17 +310,26 @@ export const TokenSchema = z.object({
         charisma: z.number()
     }).optional(),
     // Combat Stats for Auto-Resolution
+    /**
+     * @deprecated 5e Armor Class — Lyrian resolution uses evasion/guard (P6.1).
+     * Kept for the attack resolver's legacy fallback. Remove in Phase 12.4.
+     */
     ac: z.number().optional().describe('Armor Class for auto-resolution'),
     attackDamage: z.string().optional().describe('Default attack damage (e.g., "1d6+2")'),
     attackBonus: z.number().optional().describe('Default attack bonus'),
     // Lair-action ownership — must be persisted so loadState can rebuild the
     // LAIR slot in turnOrder (see encounter.repo.ts loadState lookup).
+    /** @deprecated 5e lair actions. Remove in Phase 12.4. */
     hasLairActions: z.boolean().optional().describe('Whether this token owns lair actions'),
     // Damage modifiers (HIGH-002) — must persist so post-load attack resolution
     // continues to honor immunities/resistances/vulnerabilities.
     resistances: z.array(z.string()).optional().describe('Damage types dealt at half damage'),
     vulnerabilities: z.array(z.string()).optional().describe('Damage types dealt at double damage'),
-    immunities: z.array(z.string()).optional().describe('Damage types ignored entirely')
+    immunities: z.array(z.string()).optional().describe('Damage types ignored entirely'),
+    // P6.1: Lyrian Chronicles v0.13.3 combat state — first-class participant
+    // resources/trackers. Optional on the wire (pre-Lyrian rows keep loading);
+    // see lyrianParticipantDefaults() for the canon default materialization.
+    ...LyrianParticipantStateShape
 });
 
 export type Token = z.infer<typeof TokenSchema>;

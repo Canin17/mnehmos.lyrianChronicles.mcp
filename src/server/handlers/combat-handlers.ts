@@ -20,6 +20,7 @@ import { startConcentration, checkConcentration, breakConcentration } from '../.
 import type { Character } from '../../schema/character.js';
 import { getPatternGenerator, PATTERN_DESCRIPTIONS } from '../terrain-patterns.js';
 import { CREATURE_PRESETS } from '../../data/creature-presets.js';
+import { LyrianParticipantStateShape, lyrianParticipantStateFields } from '../../schema/encounter.js';
 import { assertAttackNumbersWithinBounds, assertTargetInRange, MAX_ATTACK_RANGE_FT } from '../../engine/combat/attack-rules.js';
 
 // Global combat state (in-memory for MVP)
@@ -592,7 +593,11 @@ Example (use real UUID from context for player character!):
                 vulnerabilities: z.array(z.string()).optional()
                     .describe('Damage types that deal double damage'),
                 immunities: z.array(z.string()).optional()
-                    .describe('Damage types that deal no damage')
+                    .describe('Damage types that deal no damage'),
+                // P6.1: Lyrian combat state (unitTier/mainStats/AP/RP/...) can
+                // be supplied at creation; defaults are materialized by the
+                // engine (lyrianParticipantDefaults) when omitted.
+                ...LyrianParticipantStateShape
             })).min(1),
             terrain: z.object({
                 obstacles: z.array(z.string()).default([]).describe('Array of "x,y" strings for blocking tiles'),
@@ -1112,6 +1117,9 @@ export async function handleCreateEncounter(args: unknown, ctx: SessionContext) 
             resistances: p.resistances,
             vulnerabilities: p.vulnerabilities,
             immunities: p.immunities,
+            // P6.1: carry tool-supplied Lyrian combat state (unitTier,
+            // mainStats, AP/RP, ...) through participant construction.
+            ...lyrianParticipantStateFields(p),
             ...extraStats,
             // Caller-supplied AC wins over the preset's default so explicit
             // overrides (e.g., a goblin in chain mail) take effect.
@@ -1143,26 +1151,12 @@ export async function handleCreateEncounter(args: unknown, ctx: SessionContext) 
     repo.create({
         id: encounterId,
         tokens: state.participants.map(p => ({
-            id: p.id,
-            name: p.name,
-            initiativeBonus: p.initiativeBonus,
-            initiative: p.initiative,    // Store rolled initiative
-            isEnemy: p.isEnemy,          // Store enemy flag
-            hasLairActions: p.hasLairActions,  // PR #59 follow-up: persist lair flag so loadState can rebuild the LAIR slot
-            hp: p.hp,
-            maxHp: p.maxHp,
-            conditions: p.conditions,
-            abilityScores: p.abilityScores,
-            // Combat stats used by the attack resolver
-            ac: p.ac,
-            attackDamage: p.attackDamage,
-            attackBonus: p.attackBonus,
-            // Damage modifiers — drop them and post-load attacks lose half/2x/immune behavior
-            resistances: p.resistances,
-            vulnerabilities: p.vulnerabilities,
-            immunities: p.immunities,
-            // Spatial visualization data
-            position: p.position,
+            // P6.1: spread the engine participant so Lyrian combat state
+            // (unitTier/AP/RP/defenses/trackers) persists into the initial
+            // row. EncounterSchema.parse strips the engine-only keys it
+            // doesn't declare (actionUsed, movementRemaining, ...).
+            ...p,
+            // Spatial normalization (PR #57/#59 contract).
             movementSpeed: p.movementSpeed ?? 30,
             size: p.size ?? 'medium'
         })),

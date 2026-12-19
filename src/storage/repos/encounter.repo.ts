@@ -1,5 +1,11 @@
 import Database from 'better-sqlite3';
-import { Encounter, EncounterSchema, DEFAULT_GRID_BOUNDS } from '../../schema/encounter.js';
+import {
+    Encounter,
+    EncounterSchema,
+    DEFAULT_GRID_BOUNDS,
+    lyrianParticipantDefaults,
+    type LyrianParticipantState
+} from '../../schema/encounter.js';
 
 /**
  * EncounterRepository - Persistence layer for combat encounters
@@ -8,6 +14,13 @@ import { Encounter, EncounterSchema, DEFAULT_GRID_BOUNDS } from '../../schema/en
  * - Positions are stored within the tokens JSON
  * - Terrain obstacles are stored in a separate terrain column
  * - Grid bounds define valid coordinate ranges
+ *
+ * P6.1 (Lyrian Chronicles v0.13.3):
+ * - Lyrian combat state (unitTier, AP/RP/mana, defenses, downed lifecycle,
+ *   exclusivity slots, per-round/per-encounter trackers) is declared on
+ *   TokenSchema, so it round-trips losslessly through the tokens JSON.
+ * - loadState() hydrates rows written before Lyrian state existed (or by
+ *   unmigrated callers) with tier-correct canon defaults.
  *
  * Storage format:
  * - tokens: JSON array of TokenSchema (includes position, movementSpeed, size)
@@ -141,7 +154,13 @@ export class EncounterRepository {
         if (!row) return null;
 
         // PHASE 1: Parse participants with position data
-        const participants = JSON.parse(row.tokens);
+        const rawParticipants = JSON.parse(row.tokens);
+        // P6.1: Hydrate Lyrian combat state — rows written before Lyrian
+        // state existed (or by unmigrated callers) load with tier-correct
+        // canon defaults instead of undefined resources/trackers.
+        const participants = (rawParticipants as Array<LyrianParticipantState & { id: string }>).map((p) =>
+            lyrianParticipantDefaults(p)
+        );
 
         // PHASE 1: Parse terrain if present
         const terrain = row.terrain ? JSON.parse(row.terrain) : undefined;
