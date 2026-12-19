@@ -1,132 +1,244 @@
 import type Database from 'better-sqlite3';
 
-export interface ClassFeature { level: number; name: string; description: string; }
+/**
+ * Data layer for Lyrian Chronicles class tracks & breakthroughs (v0.13.3).
+ *
+ * A character may learn any number of classes; each is an ordered 7-step
+ * ladder (rulebook: key abilities on unlock, then 7 abilities at 100 EXP each,
+ * purchased in order). Learning all 7 marks the class Mastered. Breakthroughs
+ * are EXP purchases with no class tree; repeatable ones stack a rank.
+ *
+ * Ids are catalog slugs (findLyrianClass / findLyrianBreakthrough resolve
+ * them); this repo stays database-only, like every other repo here — the
+ * handlers validate against the catalog before calling in.
+ */
 
-export interface ClassDefinition {
-  name: string;
-  hitDie: number;
-  keyAbility: string;
-  isHomebrew: boolean;
-  description: string | null;
-  features: ClassFeature[];
-}
+/** A Lyrian class ladder is key abilities plus 7 ordered steps; all 7 => Mastered. */
+export const CLASS_STEPS = 7;
 
-export interface ClassTrack {
+/** Rulebook: unlocking a class costs tier x 100 EXP (plus 1 interlude point, tracked by interludes). */
+export const EXP_PER_CLASS_TIER = 100;
+
+export interface LyrianClassProgress {
   characterId: string;
-  className: string;
-  level: number;
-  xpInvested: number;
+  /** Lyrian class slug; resolve via findLyrianClass() (src/content/lyrian-catalog.ts). */
+  classId: string;
+  /** 1-3; higher tiers cost more EXP and carry requirements. */
+  tier: number;
+  /** Ordered steps learned in the class ladder, 0..7. */
+  unlockedStep: number;
+  /** True once all 7 steps are learned. */
+  isMastered: boolean;
+  expSpent: number;
+  /** Per-step choices recorded when advancing (e.g. stat/skill picks), in step order. */
+  stepChoices: unknown[];
 }
 
-/**
- * XP cost to gain your NEXT level. Scales with current EFFECTIVE level (the sum of all
- * class-track levels), so each level costs progressively more than the last.
- * Cost to go from effective level E to E+1 = XP_PER_EFFECTIVE_LEVEL * E.
- *   E=1 -> 300, 2 -> 600, 3 -> 900, 4 -> 1200, 5 -> 1500, 6 -> 1800 ...
- * You pay this, then apply the gained level to ANY class track of your choice.
- * (DM-granted 'by-use' levels bypass XP; levels gained before this curve are grandfathered.)
- */
-export const XP_PER_EFFECTIVE_LEVEL = 300;
-export function levelUpCost(currentEffectiveLevel: number): number {
-  return XP_PER_EFFECTIVE_LEVEL * Math.max(1, currentEffectiveLevel);
+export interface LyrianBreakthroughProgress {
+  id: number;
+  characterId: string;
+  /** Lyrian breakthrough slug; resolve via findLyrianBreakthrough(). */
+  breakthroughId: string;
+  /** Acquisition number; repeatable breakthroughs stack ranks 1, 2, ... */
+  rank: number;
+  expSpent: number;
+  /** True when bought with the 300 EXP character-creation breakthrough pool. */
+  fromCreationPool: boolean;
 }
 
-/**
- * Data layer for the per-class progression subsystem.
- * A character has zero or more class tracks; there is no single general level.
- */
 export class ClassProgressionRepo {
   constructor(private db: Database.Database) {}
 
-  // ---- class definitions ----
-  listDefinitions(): ClassDefinition[] {
-    const rows = this.db.prepare('SELECT * FROM class_definitions ORDER BY name').all() as Record<string, unknown>[];
-    return rows.map(rowToDef);
-  }
+  // ---- class tracks ----
 
-  getDefinition(name: string): ClassDefinition | null {
-    const row = this.db.prepare('SELECT * FROM class_definitions WHERE name = ?').get(name) as Record<string, unknown> | undefined;
-    return row ? rowToDef(row) : null;
-  }
-
-  upsertDefinition(def: ClassDefinition): void {
-    this.db.prepare(
-      `INSERT INTO class_definitions (name, hit_die, key_ability, is_homebrew, description, features)
-       VALUES (@name, @hitDie, @keyAbility, @isHomebrew, @description, @features)
-       ON CONFLICT(name) DO UPDATE SET
-         hit_die = excluded.hit_die,
-         key_ability = excluded.key_ability,
-         is_homebrew = excluded.is_homebrew,
-         description = excluded.description,
-         features = excluded.features`
-    ).run({
-      name: def.name,
-      hitDie: def.hitDie,
-      keyAbility: def.keyAbility,
-      isHomebrew: def.isHomebrew ? 1 : 0,
-      description: def.description ?? null,
-      features: JSON.stringify(def.features ?? []),
-    });
-  }
-
-  // ---- character tracks ----
-  getTracks(characterId: string): ClassTrack[] {
+  getClasses(characterId: string): LyrianClassProgress[] {
     const rows = this.db
-      .prepare('SELECT * FROM character_classes WHERE character_id = ? ORDER BY created_at')
+      .prepare('SELECT * FROM character_classes WHERE character_id = ? ORDER BY class_id')
       .all(characterId) as Record<string, unknown>[];
-    return rows.map((r) => ({
-      characterId: r.character_id as string,
-      className: r.class_name as string,
-      level: r.level as number,
-      xpInvested: r.xp_invested as number,
-    }));
+    return rows.map(rowToClassProgress);
   }
 
-  setTrack(characterId: string, className: string, level: number, xpInvested: number): void {
+  getClass(characterId: string, classId: string): LyrianClassProgress | null {
+    const row = this.db
+      .prepare('SELECT * FROM character_classes WHERE character_id = ? AND class_id = ?')
+      .get(characterId, classId) as Record<string, unknown> | undefined;
+    return row ? rowToClassProgress(row) : null;
+  }
+
+  /**
+   * Unlock a class at an interlude: 1 interlude point + tier x 100 EXP by
+   * default (pass expSpent to override, e.g. a mentor-taught class).
+   * Re-unlocking an already-tracked class refreshes the tier but keeps the
+   * ladder progress (rulebook: duplicate abilities refund, the track persists).
+   */
+  unlockClass(record: {
+    characterId: string;
+    classId: string;
+    tier: number;
+    expSpent?: number;
+    stepChoices?: unknown[];
+  }): LyrianClassProgress {
+    if (!record.classId) throw new Error('classId is required');
+    if (!Number.isInteger(record.tier) || record.tier < 1 || record.tier > 3) {
+      throw new Error(`Class tier must be 1, 2 or 3 (got ${String(record.tier)})`);
+    }
     this.db.prepare(
-      `INSERT INTO character_classes (character_id, class_name, level, xp_invested)
-       VALUES (?, ?, ?, ?)
-       ON CONFLICT(character_id, class_name) DO UPDATE SET
-         level = excluded.level,
-         xp_invested = excluded.xp_invested,
+      `INSERT INTO character_classes (character_id, class_id, tier, exp_spent, step_choices_json)
+       VALUES (@characterId, @classId, @tier, @expSpent, @stepChoices)
+       ON CONFLICT(character_id, class_id) DO UPDATE SET
+         tier = excluded.tier,
          updated_at = datetime('now')`
-    ).run(characterId, className, level, xpInvested);
+    ).run({
+      characterId: record.characterId,
+      classId: record.classId,
+      tier: record.tier,
+      expSpent: record.expSpent ?? record.tier * EXP_PER_CLASS_TIER,
+      stepChoices: JSON.stringify(record.stepChoices ?? []),
+    });
+    return this.getClass(record.characterId, record.classId)!;
   }
 
-  /** Effective level = sum of class levels. Drives proficiency. There is no general level. */
-  effectiveLevel(characterId: string): number {
-    return this.getTracks(characterId).reduce((sum, t) => sum + t.level, 0);
+  /**
+   * Spend EXP to learn the next ordered step of a class ladder (100 EXP per
+   * step per the rulebook; expDelta lets callers pass refunds/duplicates).
+   * Steps must be learned in order; the 7th marks the class Mastered.
+   * stepChoice records the option taken when a step offers a pick.
+   */
+  advanceClassStep(
+    characterId: string,
+    classId: string,
+    nextStep: number,
+    expDelta: number,
+    stepChoice?: unknown,
+  ): LyrianClassProgress {
+    const current = this.getClass(characterId, classId);
+    if (!current) throw new Error(`Class not unlocked: ${characterId}/${classId}`);
+    if (nextStep !== current.unlockedStep + 1) {
+      throw new Error(
+        `Class steps must be advanced in order: ${classId} is at step ${current.unlockedStep}, next must be ${current.unlockedStep + 1}`,
+      );
+    }
+    if (nextStep > CLASS_STEPS) {
+      throw new Error(`Class ladder has ${CLASS_STEPS} steps: cannot advance ${classId} to step ${nextStep}`);
+    }
+    const stepChoices = [...current.stepChoices];
+    if (stepChoice !== undefined) stepChoices.push(stepChoice);
+    this.db.prepare(
+      `UPDATE character_classes SET
+         unlocked_step = @nextStep,
+         exp_spent = exp_spent + @expDelta,
+         step_choices_json = @stepChoices,
+         is_mastered = @isMastered,
+         updated_at = datetime('now')
+       WHERE character_id = @characterId AND class_id = @classId`,
+    ).run({
+      characterId,
+      classId,
+      nextStep,
+      expDelta,
+      stepChoices: JSON.stringify(stepChoices),
+      isMastered: nextStep === CLASS_STEPS ? 1 : 0,
+    });
+    return this.getClass(characterId, classId)!;
   }
 
-  proficiencyBonus(characterId: string): number {
-    return 2 + Math.floor((Math.max(1, this.effectiveLevel(characterId)) - 1) / 4);
+  getMasteredClasses(characterId: string): LyrianClassProgress[] {
+    const rows = this.db
+      .prepare('SELECT * FROM character_classes WHERE character_id = ? AND is_mastered = 1 ORDER BY class_id')
+      .all(characterId) as Record<string, unknown>[];
+    return rows.map(rowToClassProgress);
   }
 
-  /** XP needed to buy this character's next level (scales with effective level). */
-  costToLevelUp(characterId: string): number {
-    return levelUpCost(this.effectiveLevel(characterId));
+  totalExpSpentOnClasses(characterId: string): number {
+    const row = this.db
+      .prepare('SELECT COALESCE(SUM(exp_spent), 0) AS total FROM character_classes WHERE character_id = ?')
+      .get(characterId) as { total: number };
+    return row.total;
   }
 
-  /** Human-readable build string, e.g. "[UNLISTED] \u00b7 Brawler 2 \u00b7 Deepsense 1". */
-  buildString(characterId: string, prefix = '[UNLISTED]'): string {
-    const parts = this.getTracks(characterId).map((t) => `${t.className} ${t.level}`);
-    return [prefix, ...parts].join(' \u00b7 ');
+  // ---- breakthroughs ----
+
+  getBreakthroughs(characterId: string): LyrianBreakthroughProgress[] {
+    const rows = this.db
+      .prepare('SELECT * FROM character_breakthroughs WHERE character_id = ? ORDER BY id')
+      .all(characterId) as Record<string, unknown>[];
+    return rows.map(rowToBreakthroughProgress);
+  }
+
+  /** The most recent acquisition of a breakthrough (highest rank), or null. */
+  getBreakthrough(characterId: string, breakthroughId: string): LyrianBreakthroughProgress | null {
+    const row = this.db
+      .prepare(
+        'SELECT * FROM character_breakthroughs WHERE character_id = ? AND breakthrough_id = ? ORDER BY rank DESC, id DESC LIMIT 1',
+      )
+      .get(characterId, breakthroughId) as Record<string, unknown> | undefined;
+    return row ? rowToBreakthroughProgress(row) : null;
+  }
+
+  /**
+   * Record buying a breakthrough (cost per catalog; no interlude point).
+   * Repeatable breakthroughs stack: each recording bumps the rank (1st, 2nd,
+   * ...); unique ones are simply recorded once. fromCreationPool marks the
+   * 300 EXP character-creation pool vs. the normal EXP pool.
+   */
+  recordBreakthrough(record: {
+    characterId: string;
+    breakthroughId: string;
+    expSpent?: number;
+    fromCreationPool?: boolean;
+  }): LyrianBreakthroughProgress {
+    if (!record.breakthroughId) throw new Error('breakthroughId is required');
+    const existing = this.db
+      .prepare(
+        'SELECT COALESCE(MAX(rank), 0) AS maxRank FROM character_breakthroughs WHERE character_id = ? AND breakthrough_id = ?',
+      )
+      .get(record.characterId, record.breakthroughId) as { maxRank: number };
+    const rank = existing.maxRank + 1;
+    this.db.prepare(
+      `INSERT INTO character_breakthroughs (character_id, breakthrough_id, rank, exp_spent, from_creation_pool)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(record.characterId, record.breakthroughId, rank, record.expSpent ?? 0, record.fromCreationPool ? 1 : 0);
+    const row = this.db
+      .prepare(
+        'SELECT * FROM character_breakthroughs WHERE character_id = ? AND breakthrough_id = ? AND rank = ?',
+      )
+      .get(record.characterId, record.breakthroughId, rank) as Record<string, unknown> | undefined;
+    return rowToBreakthroughProgress(row!);
+  }
+
+  totalExpSpentOnBreakthroughs(characterId: string): number {
+    const row = this.db
+      .prepare('SELECT COALESCE(SUM(exp_spent), 0) AS total FROM character_breakthroughs WHERE character_id = ?')
+      .get(characterId) as { total: number };
+    return row.total;
   }
 }
 
-function rowToDef(row: Record<string, unknown>): ClassDefinition {
-  let features: ClassFeature[] = [];
+function rowToClassProgress(row: Record<string, unknown>): LyrianClassProgress {
+  let stepChoices: unknown[] = [];
   try {
-    features = JSON.parse((row.features as string) || '[]');
+    stepChoices = JSON.parse((row.step_choices_json as string) || '[]');
   } catch {
-    features = [];
+    stepChoices = [];
   }
   return {
-    name: row.name as string,
-    hitDie: row.hit_die as number,
-    keyAbility: row.key_ability as string,
-    isHomebrew: !!row.is_homebrew,
-    description: (row.description as string) ?? null,
-    features,
+    characterId: row.character_id as string,
+    classId: row.class_id as string,
+    tier: row.tier as number,
+    unlockedStep: row.unlocked_step as number,
+    isMastered: !!row.is_mastered,
+    expSpent: row.exp_spent as number,
+    stepChoices,
+  };
+}
+
+function rowToBreakthroughProgress(row: Record<string, unknown>): LyrianBreakthroughProgress {
+  return {
+    id: row.id as number,
+    characterId: row.character_id as string,
+    breakthroughId: row.breakthrough_id as string,
+    rank: row.rank as number,
+    expSpent: row.exp_spent as number,
+    fromCreationPool: !!row.from_creation_pool,
   };
 }

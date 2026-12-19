@@ -1,67 +1,62 @@
-# Per-Class Progression (homebrew multiclass)
+# Class Tracks & Breakthroughs (Lyrian Chronicles v0.13.3)
 
-Replaces the engine's single-general-level assumption for `[UNLISTED]` anomalies
-(and works for ordinary characters too). A character is the **sum of their class
-tracks**; there is no general level.
-
-## Data model
-
-**`class_definitions`** — one row per class (standard or homebrew):
-`name` (PK), `hit_die`, `key_ability`, `is_homebrew`, `description`, `features` (JSON
-array of `{ level, name, description }`), `created_at`.
-
-**`character_classes`** — per-character tracks:
-`(character_id, class_name)` PK, `level`, `xp_invested`, timestamps, FK to `characters`.
-
-**`characters.xp`** — repurposed as the **spendable XP pool** (fuel). Not a
-general-level counter.
+Per-character class progression per ADR-006 (clean break from the 5e
+`hit_die`/`key_ability` progression layer). Canon: rulebook v0.13.3
+"Classes, Abilities & Breakthroughs".
 
 ## Rules
 
-- **XP is fuel.** Earned by play, banked in the pool. Leveling a class **spends**
-  `CLASS_LEVEL_XP_COST` (default **300**, flat, tunable) from the pool.
-- **By-use leveling.** A DM may grant a class level without spend (e.g. a training
-  montage). Record it by raising `level` and setting `xp_invested` to the notional cost.
-- **Derived stats:** effective level = sum of track levels → proficiency =
-  `2 + floor((effLevel-1)/4)`. HP = sum of per-class hit-die rolls + CON/level.
-- **Anomaly:** `[UNLISTED]` means no single class and no general level; the build
-  string (`[UNLISTED] · Brawler 2 · Deepsense 1`) is *derived* from the tracks.
-- Features are gained per class-level from the definition's `features` JSON. Earned
-  levels pay normally (HP/prof/features); nothing is granted unearned.
+- **Classes** (188 in the catalog, tiers 1–3): unlocking one at an interlude
+  costs **1 interlude point + tier x 100 EXP**. The class then has key
+  abilities plus **7 ordered ability steps** (100 EXP each, purchased in
+  order). Steps 2/4/6 are usually stat/skill picks — record the choice taken.
+  Learning all 7 marks the class **Mastered**.
+- **Breakthroughs** (90 in the catalog): EXP purchases with no class tree and
+  no interlude point. Taken **once** unless the catalog marks them
+  `repeatable` (11 of 90 are). Character creation grants a **300 EXP pool**
+  spendable only on breakthroughs; later purchases come from normal EXP.
+- Class ladders live in the catalog as `progression.step1..step7`
+  (`config/lyrian-v0.13.3-runtime.json`, queried via
+  `src/content/lyrian-catalog.ts`). The database stores *character progress*,
+  not definitions.
+
+## Data model
+
+**`character_classes`** — one row per character/class:
+`(character_id, class_id)` PK, `tier` (1–3), `unlocked_step` (0–7),
+`is_mastered` (0/1), `exp_spent`, `step_choices_json` (per-step picks, in
+step order), timestamps, FK to `characters`. `class_id` is a catalog **slug**
+(`findLyrianClass()` resolves it).
+
+**`character_breakthroughs`** — one row per acquisition:
+`id`, `character_id`, `breakthrough_id` (catalog slug), `rank` (repeatable
+breakthroughs stack 1, 2, …), `exp_spent`, `from_creation_pool` (0/1),
+timestamps, FK to `characters`.
+
+## Migration
+
+`src/storage/migrations.class-progression.ts` — `migrateClassProgression(db)`,
+wired at the end of `migrate()` in `migrations.ts`. Idempotent; also rebuilds
+legacy 5e databases in place (`class_name` → `class_id`, `level-1` →
+`unlocked_step` clamped to 7, `xp_invested` → `exp_spent`, tier defaults to 1)
+and drops the old `class_definitions` table (the catalog replaces it).
 
 ## Code
 
-- `src/storage/migrations.class-progression.ts` — `migrateClassProgression(db)` creates
-  the tables + ensures the XP pool column. **Wire into `migrate()`** in `migrations.ts`:
-  ```ts
-  import { migrateClassProgression } from './migrations.class-progression.js';
-  // at the end of migrate():
-  migrateClassProgression(db);
-  ```
-- `src/storage/repos/class-progression.repo.ts` — `ClassProgressionRepo`
-  (definitions CRUD, tracks, effectiveLevel, proficiencyBonus, buildString).
-- `scripts/migrate-class-progression.cjs` — runnable live migration + seed (Brawler,
-  Deepsense) + backfill (used to migrate Sundar). Idempotent.
+- `src/storage/repos/class-progression.repo.ts` — `ClassProgressionRepo`:
+  `getClasses` / `getClass` / `unlockClass` (default cost tier x 100 EXP) /
+  `advanceClassStep` (ordered, 100 EXP/step, master at 7, records step
+  choices) / `getMasteredClasses` / `getBreakthroughs` / `getBreakthrough`
+  (latest rank) / `recordBreakthrough` (auto-stacking rank) /
+  `totalExpSpentOnClasses` / `totalExpSpentOnBreakthroughs`.
+- `tests/storage/class-progression.repo.test.ts` — schema, legacy rebuild,
+  ladder advancement 0–7, mastery, repeatable/unique breakthroughs,
+  creation-pool tracking, idempotency.
 
-## Tool surface to add (in `character-manage.ts`)
+## Tool surface (later Phase 4 task)
 
-Add to `ACTIONS`, `definitions`, `inputSchema`, with handlers using `ClassProgressionRepo`:
-
-- `class_list { characterId }` → tracks + derived effective level / proficiency.
-- `class_grant { characterId, className }` → start a track at level 1 (def must exist).
-- `class_level_up { characterId, className, spendXp?=true, hpRoll? }` → +1 level; if
-  `spendXp`, deduct `classLevelCost` from `characters.xp`; roll/add hit-die HP; surface
-  the new feature(s).
-- `class_def_upsert { name, hitDie, keyAbility, isHomebrew, description, features[] }` →
-  define/edit a class (how homebrew like Deepsense is registered).
-- Deprecate the generic `level_up`/`XP_TABLE` general-level path for `[UNLISTED]` PCs
-  (keep for legacy single-class NPCs, or route through tracks).
-
-## Status
-
-- [x] Tables live in `rpg.db`; Brawler + Deepsense seeded; Sundar backfilled
-      (Brawler 2 / Deepsense 1 / 200 XP pooled).
-- [x] Migration module + repo written.
-- [ ] Wire `migrateClassProgression` into `migrate()` (one import + one call).
-- [ ] Add the `class_*` tool actions above.
-- [ ] `npm run build` + restart the MCP server to load the rebuilt `dist/`.
+Handlers in `character-manage.ts` should validate against the catalog
+(`findLyrianClass` / `findLyrianBreakthrough`: tier, cost, `repeatable`,
+requirements, ladder steps) and call the repo — the repo is database-only,
+like every other repo here. Interlude points stay with the interlude system
+(Phase 10).
