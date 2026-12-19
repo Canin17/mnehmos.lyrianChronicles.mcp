@@ -1,0 +1,779 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-19",
+  "ruleset": "Lyrian Chronicles v0.13.3",
+  "source": "Newbie Module - Trouble At Fort Caen",
+  "settlement": {
+    "id": "fort-caen",
+    "name": "Fort Caen",
+    "summary": "Nestled at the northernmost frontier of Westria, Fort Caen stands both as a bastion of defense and a vibrant hub of trade. Its walls are manned by a mix of Westrian and Northi warriors, ensuring the fort's reputation as an unbreachable bulwark against threats from the north, both military and wild.",
+    "position": "Northernmost frontier of Westria",
+    "garrison": ["Westrian warriors", "Northi warriors"],
+    "trade": "Nexus of commerce: Westrian metals and textiles, Northi crafts and herbs; surrounding landscape rich in timber, minerals, and fertile plains; self-sustaining stronghold.",
+    "events": [
+      {
+        "id": "gao-festival",
+        "name": "Gao Festival",
+        "timing": "Coming up during the module; most adventurers are busy with festival security, which is why Mickey hires freelancers.",
+        "lore": "Roots tracing back only a century. Established as a gesture of goodwill to dispel age-old mistrust between Humans and the other races; evolved from a solemn gathering of shared stories, arts, and delicacies into a vibrant spectacle of stalls, performances, and gastronomic delights. The spirit never wavered even when unity was strained during the calamitous Divine War decades ago.",
+        "skill_check": { "skill": "History or Local Knowledge", "lyrian_skill": "History / Common Knowledge", "sub_stat": "Reason", "dc": 10 }
+      }
+    ]
+  },
+  "locations": [
+    {
+      "id": "fort-caen-town-square",
+      "name": "Fort Caen Town Square",
+      "kind": "town_square",
+      "summary": "Center of the town where the setting sun bathes cobblestones in a warm glow. At its center stands a wooden platform where Mickey Dastardly awaits the party's return in the epilogue, while a crowd forms to see the outcome of the famed confrontation.",
+      "scenes": ["scene-6-epilogue"]
+    },
+    {
+      "id": "bread-and-beer-tavern",
+      "name": "Bread and Beer Tavern",
+      "kind": "tavern",
+      "summary": "A dimly-lit, cozy tavern with the aroma of freshly baked bread and various brews. A large wooden table in the center awaits the adventurers, across from which sits Mickey Dastardly. Scene 1 briefing location.",
+      "scenes": ["scene-1-bread-and-beer-briefing"]
+    },
+    {
+      "id": "fort-caen-markets",
+      "name": "Fort Caen Markets & Shops",
+      "kind": "market",
+      "summary": "Bustling markets filled with diverse goods from Westrian metals and textiles to unique Northi crafts and herbs. Shops range from general supplies to specialized gear — the equipment-purchase opportunity of Scene 2, with haggling (Negotiation, DC 15-20) for 10-20% discounts.",
+      "scenes": ["scene-2-the-investigation"]
+    },
+    {
+      "id": "road-to-houkaina",
+      "name": "Road to Houkaina",
+      "kind": "road",
+      "summary": "Northern trade road from Fort Caen toward Houkaina. The female merchant reports increasing hobgoblin attacks along it — odd, since a standard armed merchant caravan would barely bat an eye at hobgoblins.",
+      "scenes": ["scene-1-bread-and-beer-briefing", "scene-2-the-investigation"]
+    },
+    {
+      "id": "broken-caravan-forest",
+      "name": "Broken Caravan (Forest, 30 Miles North)",
+      "kind": "forest_site",
+      "summary": "Remnants of a broken caravan thirty miles north of Fort Caen, deep within the forest: wood splintered, goods scattered, unmistakable signs of hobgoblin involvement, and the lifeless bodies of three guards. Site of the Scene 3 ambush and Scene 4 investigation.",
+      "scenes": ["scene-2-the-investigation", "scene-3-ambush-in-the-woods", "scene-4-the-mystery-unravels"]
+    },
+    {
+      "id": "forest-stream-glade-chase-trail",
+      "name": "Forest Stream & Glade Chase Trail",
+      "kind": "forest_trail",
+      "summary": "The fleeing goblin's route: thick forest with a large fallen tree (Turn 1), a rapid stream crossed by hanging vine with sturdy rocks peeking through the froth (Turn 2), and a serene glade clearing where the goblin hides (Turn 3). Site of the Goblin Chase skill encounter.",
+      "scenes": ["scene-4-the-mystery-unravels"]
+    },
+    {
+      "id": "hobgoblin-camp",
+      "name": "Hobgoblin Camp",
+      "kind": "camp",
+      "summary": "Heart of the hobgoblin presence: a clearing with a large campfire, nearby tents, and Hooge Farker's makeshift throne built from mismatched caravan parts draped in stolen textiles. Climax location (Scene 5).",
+      "scenes": ["scene-5-climax-meeting-hooge"]
+    }
+  ],
+  "factions": [
+    {
+      "id": "fort-caen-guard",
+      "name": "Fort Caen Guard",
+      "summary": "The garrison of Fort Caen: a mix of Westrian and Northi warriors manning the walls. Stretched thin with Gao Festival security; three of its experienced guards died escorting the missing caravan. Captain: Mickey Dastardly.",
+      "key_npc": "mickey-dastardly"
+    },
+    {
+      "id": "westrian-northi-merchant-companies",
+      "name": "Westrian & Northi Merchant Companies",
+      "summary": "Merchant companies whose caravans carry Westrian metals and textiles and Northi crafts and herbs along the northern trade routes, including the road to Houkaina. The missing caravans are theirs; one company's representative (the Female Merchant) eavesdrops on the briefing.",
+      "key_npc": "female-merchant"
+    },
+    {
+      "id": "adventurers-guild",
+      "name": "Adventurer's Guild",
+      "summary": "Places a high priority on seeking out and dismantling growing Hobgoblin strongholds, understanding that unchecked clusters can rapidly expand. Most Fort Caen-area adventurers are busy with Gao Festival security, which is why Mickey hires freelancers.",
+      "key_npc": null
+    },
+    {
+      "id": "hooge-farker-hobgoblin-crew",
+      "name": "Hooge Farker's Hobgoblin Crew",
+      "summary": "A crew of hobgoblins bent to Hooge Farker's will through his gift of gab and understanding of base desires — far more fierce and loyal than any human gang. Led completely by Hooge; they present him stolen goods, sharpen his weapons, and swarm for him in combat.",
+      "key_npc": "hooge-farker"
+    }
+  ],
+  "npcs": [
+    {
+      "id": "mickey-dastardly",
+      "name": "Mickey Dastardly",
+      "role": "Guard Captain of Fort Caen; quest giver",
+      "summary": "Though evil in appearance, a guard captain with a heart of gold.",
+      "appearance": "Commanding presence; tall stature, broad shoulders. A gnarled scar mars one cheek. Dominating his rugged face is a meticulously twisted mustache that curls maliciously at the ends — the sort that might make one think of classic villains tying damsels to railway tracks. Dark, intense eyes glint with unexpected kindness. Wears the well-worn, battle-scarred armor of the Caen guard.",
+      "personality": "Gentle at heart despite his menacing appearance. Strong moral compass; values honesty, loyalty, and bravery. Well aware of the irony of his surname. Bright, warm demeanor once the initial intimidation wears off; mock delight and a devilish grin in social combat.",
+      "goals": "Ensure the safety of Caen and its inhabitants; change perceptions of the Dastardly name and inspire future generations to look beyond the surface.",
+      "weaknesses": "Overprotective (lost soldiers under his command in the past); misjudged intentions — his appearance causes misunderstandings and unnecessary conflicts.",
+      "skills_and_abilities": ["Battle-Hardened Warrior (wields a heavy axe with surprising agility and precision)", "Tactician (keen sense of strategy; organizes defenses and plans attacks)", "Empathetic Leader (connects with and inspires troops)"],
+      "voice_cues": ["Tone of mock delight with a devilish grin", "\"Well, I'll be!\"", "\"Caen owes you a debt.\"", "Chuckles, clearly used to the misconception about his appearance"],
+      "background": "Born into the Dastardly family, a name with a history in Caen; ancestors some of whom were not as honorable as him. Judged and feared for his appearance growing up, becoming reserved and introspective. Chose a life of service; rose to Guard Captain through unwavering dedication and innate leadership.",
+      "quest": {
+        "gives": "quest-missing-caravans",
+        "terms": "1000 Clim each for locating the caravan, plus half the value of any recovered goods; another 1000 Clim for dealing with whoever or whatever is behind it (raisable to 1400 via Negotiation DC 20).",
+        "urgency": "Really wants this taken care of before the Gao Festival."
+      },
+      "stat_block": null,
+      "stat_block_note": "Module provides no numeric stat block for Mickey; profile-only NPC (heavens-guard captain). Seed as narrative/agent NPC.",
+      "llm_bindable": true
+    },
+    {
+      "id": "female-merchant",
+      "name": "Female Merchant",
+      "role": "Merchant company representative; information source",
+      "summary": "A female merchant with a sun-worn complexion and an emblem of a prominent trading company pinned to her cloak, eavesdropping on the party's conversation in the Bread and Beer tavern.",
+      "appearance": "Sun-worn complexion; emblem of a prominent trading company pinned to her cloak.",
+      "personality": "Momentarily flustered when caught eavesdropping, but quickly composes herself; precise, company-trained manner of speaking.",
+      "goals": "Her company shares the party's concern: increasing reports of hobgoblin attacks along the road to Houkaina.",
+      "weaknesses": "None stated in module.",
+      "skills_and_abilities": ["Merchant trade knowledge (road to Houkaina, caravan standards)"],
+      "voice_cues": ["\"Apologies for eavesdropping.\"", "\"It's just that I've heard similar concerns within my own company.\"", "Notes that a standard armed merchant caravan would barely bat an eye at hobgoblins — \"Something's amiss, and it's not just your usual bandit trouble.\""],
+      "background": "Representative of a prominent trading company operating the northern routes; her company has filed the same reports of escalating hobgoblin attacks that motivate Mickey's quest.",
+      "stat_block": null,
+      "stat_block_note": "Profile-only NPC; minor role (Scene 1 Perception DC 15 reveal).",
+      "llm_bindable": false,
+      "scene_hooks": { "perception_dc": 15, "scene": "scene-1-bread-and-beer-briefing" }
+    },
+    {
+      "id": "hooge-farker",
+      "name": "Hooge Farker",
+      "role": "Elusive bandit; boss of the hobgoblin crew",
+      "summary": "Elusive bandit who has terrorized the trade routes throughout Susururu. Has a bounty on his head. \"The Elusive Bandit\" — master of manipulation who bent a hobgoblin crew to his will.",
+      "appearance": "Average height, wiry build belying surprising strength and agility. Jet black hair slicked back; sharp, calculating hazel eyes. Ever-present smirk even in danger. Age lines and battle scars. Dark leather armor trimmed with gold and silver stolen trinkets; worn leather mixed with stolen fineries. Carries a gleaming silver dagger.",
+      "personality": "Charismatic but deeply narcissistic. Always sure he's the smartest person in the room; an answer for everything. Perpetual air of smugness; weaves tales painting himself as victim or misunderstood hero. Deep down driven by fear of being seen as insignificant or powerless, stemming from rejection and displacement in his younger days.",
+      "goals": "Amass wealth and power to compensate for feelings of insignificance from his youth; prove to the world (and himself) that he matters; ensure his legacy as a legend rather than just another bandit. Particular grudge against Chimerae and any humans who ally with them.",
+      "weaknesses": "Overconfidence (underestimates foes due to inflated ego); prejudice against Chimerae blinds him to threats and alliances, making him act irrationally at times.",
+      "skills_and_abilities": ["Charm & Manipulation (weaves tales; defuses tension or bends others to his will)", "Tactical Mind (exceptional strategist; uses environment and minions)", "Agile Fighter (short sword and throwing knives; strikes quickly and retreats)"],
+      "voice_cues": ["Voice dripping with feigned sorrow", "Conspiratorial lean-forward tone", "\"A man's gotta find his own way.\"", "\"Can you really blame me for seizing an opportunity when it presented itself?\"", "Smug, all-too-familiar grin spreading across his face", "\"I underestimated them Dastardly. A mistake I won't make again.\""],
+      "background": "Born into a modest family in the bustling city of Caen; overshadowed by siblings; family traditionalists who looked down on the rising Chimerae population. When Caen's economy shifted to favor Chimerae-adaptation, the family lost nearly everything and blamed the Chimerae entirely. Turned to petty crime as a young adult; became a master of manipulation; \"The Elusive Bandit.\" Majority of his gang captured in a significant raid; Hooge evaded capture, alone and on the run, stumbled upon a group of hobgoblins and bent them to his will, forming a crew far more fierce and loyal than any human gang.",
+      "bounty": "A pretty big bounty on his head for escaping capture (mentioned by adventurers in Scene 2).",
+      "stat_block_ref": "hooge-farker-boss",
+      "stats": {
+        "type": "Boss",
+        "hp": 100,
+        "ap": 4,
+        "rp": 8,
+        "mana": 3,
+        "initiative": "+6",
+        "dodge": "13 / 26",
+        "guard": "5 / 12",
+        "focus": 4,
+        "power": 5,
+        "agility": 6,
+        "toughness": 4,
+        "light_attack": "+4 to hit, 2d4+5 damage",
+        "heavy_attack": "+4 to hit, 4d6+10 damage",
+        "heavy_crossbow": "120 ft range, ignores 2 points of armor if within 30 ft.",
+        "sub_stats": { "fitness": 2, "cunning": 6, "awareness": 3, "reason": 3, "presence": 6 },
+        "equipment": ["Light armor", "2x Shortsword", "4x Throwing Dagger", "Heavy Crossbow"],
+        "abilities": ["Fooker's Alacrity", "Fooker's Confidence", "Stratagem: Lightning", "Die for me", "Stab & Run", "Isolated Strike"]
+      },
+      "encounter": {
+        "scene": "scene-5-climax-meeting-hooge",
+        "roster": ["hooge-farker x1", "hobgoblin-fighter x5", "(Reserve) 2-6 hobgoblin-fighter"],
+        "cannot_be_convinced_to_peace": true
+      },
+      "llm_bindable": true
+    }
+  ],
+  "bestiary": [
+    {
+      "id": "hobgoblin-fighter",
+      "name": "Hobgoblin Fighter",
+      "type": "Grunt",
+      "summary": "Feral hobgoblin raider; attacks the closest target and uses Dodge at the first possible opportunity. Rust-colored skin, bloodshot red eyes; crude speech; consumes the flesh of its victims.",
+      "stats": {
+        "hp": 25,
+        "ap": 2,
+        "rp": 1,
+        "mana": 1,
+        "initiative": "+1",
+        "dodge": "8 / 21",
+        "guard": "2 / 4",
+        "focus": 2,
+        "power": 5,
+        "agility": 1,
+        "toughness": 2,
+        "light_attack": "+2 to hit, 2d4+5 damage",
+        "heavy_attack": "+2 to hit, 4d6+10 damage"
+      },
+      "sub_stats": { "fitness": 4, "cunning": 1, "awareness": 2, "reason": 0, "presence": 1 },
+      "skills": {},
+      "equipment": ["Heavy bludgeoning weapon"],
+      "abilities": [
+        {
+          "name": "Regeneration",
+          "cost": "1 AP, 1 Mana",
+          "keywords": ["Range: Self"],
+          "description": "You may heal yourself for 15+Toughness (17) HP."
+        },
+        {
+          "name": "Gobbo Throw Rock",
+          "cost": "1 AP",
+          "keywords": ["Sure Hit", "Range: 30ft"],
+          "description": "Deals 2 true damage to the target."
+        }
+      ],
+      "tactics": "Attack the closest target. Use only Dodge, at the first possible opportunity.",
+      "lyrian_keyword_refs": ["sure-hit"]
+    },
+    {
+      "id": "hobgoblin-tactician",
+      "name": "Hobgoblin Tactician",
+      "type": "Elite",
+      "summary": "Elite hobgoblin, cunning and coordinated — a stark contrast to the other attackers. Somehow trained in a unique way; something or someone has sharpened the hobgoblins' instincts.",
+      "stats": {
+        "hp": 70,
+        "ap": 4,
+        "rp": 5,
+        "mana": 3,
+        "initiative": "3",
+        "dodge": "10 / 23",
+        "guard": "7 / 14",
+        "focus": 5,
+        "power": 7,
+        "agility": 3,
+        "toughness": 5,
+        "light_attack": "+5 to hit, 2d4+7 damage",
+        "heavy_attack": "+5 to hit, 4d6+14 damage"
+      },
+      "sub_stats": { "fitness": 6, "cunning": 1, "awareness": 3, "reason": 1, "presence": 1 },
+      "skills": { "intimidation": "+6" },
+      "equipment": ["Heavy sword"],
+      "abilities": [
+        {
+          "name": "Hardened Skin Mutation",
+          "cost": null,
+          "keywords": [],
+          "description": "+2 Guard."
+        },
+        {
+          "name": "Regeneration",
+          "cost": "1 AP, 1 Mana",
+          "keywords": ["Range: Self"],
+          "description": "You may heal yourself for 15+Toughness (20) HP."
+        },
+        {
+          "name": "Stratagem: Lightning",
+          "cost": "-",
+          "keywords": ["Stratagem", "Encounter Start Ability", "Range: All allies in sight, including yourself"],
+          "description": "All allied units (including yourself) gain +1 to initiative and may immediately move up to their speed."
+        }
+      ],
+      "tactics": "Immediately use Stratagem: Lightning. Attack the target of most opportunity (usually a healer or ranged character) and vary attacks. Best defense: Dodge for heavy attack damage, Guard for light attack damage.",
+      "lyrian_keyword_refs": ["sure-hit", "stratagem-lightning-ability"]
+    },
+    {
+      "id": "hooge-farker-boss",
+      "name": "Hooge Farker",
+      "type": "Boss",
+      "summary": "The Elusive Bandit. Human bandit commanding a hobgoblin crew completely; lounges on a makeshift throne of caravan parts draped in stolen textiles. Climax boss of Scene 5.",
+      "stats": {
+        "hp": 100,
+        "ap": 4,
+        "rp": 8,
+        "mana": 3,
+        "initiative": "+6",
+        "dodge": "13 / 26",
+        "guard": "5 / 12",
+        "focus": 4,
+        "power": 5,
+        "agility": 6,
+        "toughness": 4,
+        "light_attack": "+4 to hit, 2d4+5 damage",
+        "heavy_attack": "+4 to hit, 4d6+10 damage",
+        "heavy_crossbow": "120 ft range, ignores 2 points of armor if within 30 ft."
+      },
+      "sub_stats": { "fitness": 2, "cunning": 6, "awareness": 3, "reason": 3, "presence": 6 },
+      "skills": {},
+      "equipment": ["Light armor", "2x Shortsword", "4x Throwing Dagger", "Heavy Crossbow"],
+      "abilities": [
+        {
+          "name": "Fooker's Alacrity",
+          "cost": null,
+          "keywords": [],
+          "description": "Hooge moves first if he ties in initiative."
+        },
+        {
+          "name": "Fooker's Confidence",
+          "cost": null,
+          "keywords": [],
+          "description": "Hooge cannot flee from combat."
+        },
+        {
+          "name": "Stratagem: Lightning",
+          "cost": "-",
+          "keywords": ["Stratagem", "Encounter Start Ability", "Range: All allies in sight, including yourself"],
+          "description": "All allied units (including yourself) gain +1 to initiative and may immediately move up to their speed."
+        },
+        {
+          "name": "Die for me",
+          "cost": "0 RP",
+          "keywords": ["Range: Self"],
+          "description": "Whenever you are targeted by an attack, you may switch the target of the attack to an ally within 5ft of you, as long as the chosen ally isn't already targeted by the attack."
+        },
+        {
+          "name": "Stab & Run",
+          "cost": "2 AP, 1 Mana",
+          "keywords": ["Range: Melee Weapon Range"],
+          "description": "You may make a Light attack against the target. Afterwards, you may Sidestep up to twice your movement (Move without provoking attacks of opportunity)."
+        },
+        {
+          "name": "Isolated Strike",
+          "cost": "1 AP",
+          "keywords": ["Full-Pierce", "Sure Hit", "Range: Melee Weapon Range"],
+          "description": "You may make a Light attack against the target. If the target has 0 RP or if they have 2 or more hobgoblins within 5ft of them, this attack gains Full-Pierce and Sure Hit."
+        }
+      ],
+      "tactics": "Start with atmosphere and a taunt. Act early (initiative +6). Attack swiftly via Stratagem: Lightning and rock-throwing chip damage; engage with caution (throw daggers, size up the party); use Die for me to redirect strong attacks onto goblins; Stab & Run to reposition with goblins between him and the party; Isolated Strike on low-RP or surrounded targets. Goblins swarm and aid Hooge. Reinforcements: 1-2 goblin fighters per round up to a maximum of 6 if the party is winning or Hooge takes high damage.",
+      "encounter": {
+        "roster": ["hooge-farker x1", "hobgoblin-fighter x5", "(Reserve) 2-6 hobgoblin-fighter"],
+        "reinforcements_per_round": "1-2",
+        "reinforcement_max": 6
+      },
+      "lyrian_keyword_refs": ["full-pierce", "sure-hit", "sidestep", "isolated"]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene-1-bread-and-beer-briefing",
+      "order": 1,
+      "name": "Bread and Beer Briefing",
+      "location": "bread-and-beer-tavern",
+      "setting": "A dimly-lit, cozy tavern; aroma of freshly baked bread and various brews; a large wooden table awaits the adventurers, across from which sits Mickey Dastardly radiating an aura of menace.",
+      "dm_notes": [
+        "Play up the initial perception of Mickey Dastardly with descriptors that imply danger, only to subvert it with his friendly and kind demeanor.",
+        "Allow the players to react and introduce themselves; joking about Mickey's appearance breaks the ice."
+      ],
+      "beats": [
+        "Mickey introduces himself: \"I'm Mickey Dastardly. And no, I'm not as bad as I look!\"",
+        "The Quest: merchant caravans disappearing without a trace; not a common occurrence, especially with the Gao Festival coming up; the guard is stretched thin. Find the caravan, determine what happened, neutralize any threats.",
+        "Reward terms: 1000 Clim each for locating the caravan + half the value of any recovered goods + another 1000 Clim for dealing with whoever or whatever is behind it."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Persuasion/Diplomacy",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 20,
+          "purpose": "Negotiate for a higher price or upfront payment.",
+          "effect": "Keep 1000 Clim for locating; raise the resolve reward to 1400 Clim. Mickey really wants this taken care of before the festival."
+        },
+        {
+          "module_skill": "Insight",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 5,
+          "purpose": "Determine if Mickey is hiding anything or gauge his sincerity.",
+          "effect": "He's actually just a nice guy."
+        },
+        {
+          "module_skill": "History or Local Knowledge",
+          "lyrian_skill": "History / Common Knowledge",
+          "sub_stat": "Reason",
+          "dc": 10,
+          "purpose": "Learn about the Gao Festival or previous similar incidents.",
+          "effect": "Full Gao Festival lore: century-old roots, founded to dispel age-old mistrust between Humans and other races, evolved from solemn gathering to vibrant spectacle, spirit never wavered through the Divine War."
+        },
+        {
+          "module_skill": "Perception",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Notice peculiar patrons eavesdropping.",
+          "effect": "The Female Merchant (sun-worn complexion, trading-company emblem) reveals increasing reports of hobgoblin attacks along the road to Houkaina — something amiss beyond usual bandit trouble."
+        }
+      ],
+      "npcs": ["mickey-dastardly", "female-merchant"]
+    },
+    {
+      "id": "scene-2-the-investigation",
+      "order": 2,
+      "name": "The Investigation",
+      "location": "fort-caen-markets",
+      "setting": "Fort Caen awaits: purchase equipment, ask the locals, or head out immediately. The party eventually discovers the remnants of a broken caravan thirty miles north, deep within the forest.",
+      "dm_notes": [
+        "Equipment purchase is a perfect opportunity to familiarize new players with equipment, weapons, and supplies; provide a small list of shops from general supplies to specialized gear.",
+        "Locals stage allows role-playing: merchants/townsfolk (rumors, directions), hunters (tracks, unusual signs), adventurers (hobgoblin advice; the big bounty on bandit Hooge who escaped capture).",
+        "Heading out immediately tests adaptability and may result in a more challenging experience.",
+        "Balance skill checks with party capabilities; provide alternative solutions if stuck."
+      ],
+      "beats": [
+        "Optional equipment purchase at Fort Caen Markets & Shops (haggling).",
+        "Ask locals: rumors of disappearances, strange figures in the forest, directions to the caravan's last known location; adventurers mention the bounty on Hooge.",
+        "Discover the broken caravan 30 miles north: wood splintered, goods scattered, unmistakable signs of hobgoblin involvement."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Haggling",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": "15-20",
+          "purpose": "Haggle with merchants for better prices (10-20% discount).",
+          "effect": "Use a lower difficulty if they mention the festival's wide selection."
+        },
+        {
+          "module_skill": "Insight",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": null,
+          "purpose": "Determine if a merchant is attempting to overcharge or undersell.",
+          "effect": "GM-set."
+        },
+        {
+          "module_skill": "Persuasion",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": null,
+          "purpose": "Persuade a hesitant individual to share vital information.",
+          "effect": "GM-set."
+        },
+        {
+          "module_skill": "Insight",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": null,
+          "purpose": "Discern the truth from hearsay or lies.",
+          "effect": "GM-set."
+        },
+        {
+          "module_skill": "Investigation",
+          "lyrian_skill": "Common Knowledge",
+          "sub_stat": "Reason",
+          "dc": 10,
+          "purpose": "Thorough search of the caravan remnants.",
+          "effect": "Yields hobgoblin footprints, torn cloth, or a dropped item hinting at a larger encampment nearby."
+        },
+        {
+          "module_skill": "Survival",
+          "lyrian_skill": "Survival",
+          "sub_stat": "Awareness",
+          "dc": 10,
+          "purpose": "Track the hobgoblin footprints or notice patterns in their raiding method.",
+          "effect": "Tracks lead toward the ambush/camp."
+        },
+        {
+          "module_skill": "Nature",
+          "lyrian_skill": "Common Knowledge (Forests expertise)",
+          "sub_stat": "Reason",
+          "dc": 10,
+          "purpose": "Discern the age of the tracks and predict where they are heading based on the forest's geography.",
+          "effect": "Predicts the hobgoblin direction of travel."
+        }
+      ],
+      "npcs": []
+    },
+    {
+      "id": "scene-3-ambush-in-the-woods",
+      "order": 3,
+      "name": "Ambush in the Woods",
+      "location": "broken-caravan-forest",
+      "setting": "Dense canopy, shifting light, unsettling silence — then savage war cries as hobgoblins burst from the foliage. The party is surrounded. One elite hobgoblin stands out: cunning and coordinated, somehow trained in a unique way.",
+      "dm_notes": [
+        "Perception DC 10 notice: party gains a surprise round or is prepared for the incoming attack.",
+        "The Hobgoblin Tactician should immediately use Stratagem: Lightning; show he was somehow trained in a unique way.",
+        "Grunts attack the closest target and only use Dodge, at the first possible opportunity.",
+        "Tactician attacks the target of most opportunity (healer/ranged), varies attacks, Dodge vs heavy attacks, Guard vs light attacks."
+      ],
+      "beats": [
+        "Ambush at the broken caravan: 2x Hobgoblin Fighter + 1x Hobgoblin Tactician.",
+        "Combat to the death (or rout)."
+      ],
+      "combat": {
+        "roster": ["hobgoblin-fighter x2", "hobgoblin-tactician x1"],
+        "encounter_start": "Hobgoblin Tactician uses Stratagem: Lightning immediately."
+      },
+      "skill_checks": [
+        {
+          "module_skill": "Perception",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 10,
+          "purpose": "Notice they're being observed.",
+          "effect": "Surprise round or prepared for the attack."
+        }
+      ],
+      "rewards": {
+        "exp": {
+          "module_text": "If the party is SC 1000, grant them 100 exp otherwise grant 50 exp.",
+          "sc_threshold": 1000,
+          "success": 100,
+          "fallback": 50,
+          "note": "SC read as Spirit Core (total EXP spent); newbie parties start at 1000 class EXP."
+        },
+        "clim": 300,
+        "scavenge": ["Healing Potion", "Grapeshot Flask"],
+        "scavenge_note": "Any scavenge beyond the first two items yields nothing.",
+        "weapon_find": "Choose a basic weapon the party can use and doesn't already have; it is found amongst the items the goblins were carrying away. Cost around 500 Clim."
+      },
+      "npcs": []
+    },
+    {
+      "id": "scene-4-the-mystery-unravels",
+      "order": 4,
+      "name": "The Mystery Unravels",
+      "location": "broken-caravan-forest",
+      "setting": "Aftermath: disturbed earth, scuffed footprints, fallen hobgoblins. The shattered caravan and the lifeless bodies of three guards tell a grim tale — a more organized, calculated assault than typical hobgoblin chaos.",
+      "dm_notes": [
+        "Multiple avenues for players to engage; adjust difficulty to party makeup and experience.",
+        "Default progression: regardless of skill success, a goblin was playing dead and springs to life, dashing off. Announce the Goblin Chase skill encounter.",
+        "If the party lets the goblin escape or fails to catch up, they follow at a distance — alerting the camp and losing the element of surprise."
+      ],
+      "beats": [
+        "Investigate the bodies and examine the caravan wreckage for clues.",
+        "One hobgoblin was playing dead (Perception DC 15); it flees to alert the camp.",
+        "Skill Encounter: Goblin Chase (3 turns through forest, stream, glade)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Medicine",
+          "lyrian_skill": "Medicine",
+          "sub_stat": "Reason",
+          "dc": 10,
+          "purpose": "Nature and direction of the guards' wounds.",
+          "effect": "Caused by crude Goblin weapons only."
+        },
+        {
+          "module_skill": "Survival",
+          "lyrian_skill": "Survival",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Track footprints or telltale signs leading to the Hobgoblin's camp.",
+          "effect": "Tracks lead to the camp."
+        },
+        {
+          "module_skill": "Investigation",
+          "lyrian_skill": "Perception / Common Knowledge",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Spot remnants of a temporary setup near the wreckage (discarded food not common to hobgoblins, makeshift seating, fire remnants).",
+          "effect": "Hints at the number of attackers and any non-Hobgoblin associates."
+        },
+        {
+          "module_skill": "Magic",
+          "lyrian_skill": "Magic",
+          "sub_stat": "Reason",
+          "dc": 10,
+          "purpose": "Recognize faint traces of stolen magical potion carried off in the attack.",
+          "effect": "Confirms a stolen magical potion."
+        },
+        {
+          "module_skill": "Perception",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Notice one of the Goblins was playing dead.",
+          "effect": "Goblin Chase Hazard Counter increases to 4; goblin springs to life and flees."
+        },
+        {
+          "module_skill": "Nature",
+          "lyrian_skill": "Common Knowledge (Forests expertise)",
+          "sub_stat": "Reason",
+          "dc": null,
+          "purpose": "Recognize disruptions in local flora and fauna indicating a larger group's movement or a nearby camp.",
+          "effect": "GM-set."
+        }
+      ],
+      "skill_encounter": {
+        "id": "goblin-chase",
+        "name": "Skill Encounter: Goblin Chase",
+        "type": "skill_encounter",
+        "description": "The goblin is attempting to flee to alert its companions.",
+        "event": {
+          "name": "Hobgoblin Chase",
+          "hp": { "two_players": 5, "per_additional_player": 2, "formula": "5 + 2 * (players - 2)" },
+          "hazard_counter": 3,
+          "hazard_counter_special": "If a party member noticed that the Goblin was playing dead in the previous segment, increase the Hazard Counter to 4.",
+          "turns": 3,
+          "on_turn": "Reduce the Hazard Counter by 1.",
+          "on_fail": "The goblin escapes, and the party loses the ability to surprise the enemy.",
+          "on_player_crit_fail": "Reduce Hazard Counter by 1.",
+          "player_turn_rules": "Give each player a turn; each player can only use a specific skill or ability once during the encounter.",
+          "dc_guidance": { "great_idea": 10, "average_idea": 15, "difficult_or_not_that_useful": 20 }
+        },
+        "turns": [
+          {
+            "turn": 1,
+            "description": "The forest is a blur of greens and browns; the hobgoblin knows the layout, darting and weaving. It vaults over a large fallen tree and disappears over the other side.",
+            "suggested_actions": ["Athletics (Lyrian Athletics — Fitness) to vault the tree", "Acrobatics (Lyrian Athletics expertise — Jumping/Climbing) to run around and keep up"]
+          },
+          {
+            "turn": 2,
+            "description": "Running water grows louder; the hobgoblin leaps, catching a hanging vine and swinging across the rapid stream with a nimble roll. The stream moves quickly — sturdy rocks peek through the froth; more vines and branches ahead.",
+            "suggested_actions": ["Knowledge Nature or Survival (Lyrian Common Knowledge — Forests expertise, or Survival — Awareness) to identify a sturdy vine", "Insight or Perception (Awareness) to pick the best sequence of stones", "Arcana or a Magic Ability (Lyrian Magic — Reason) to slow or freeze a portion of the stream"]
+          },
+          {
+            "turn": 3,
+            "description": "The underbrush gives way to a sudden clearing and a serene glade, but no sight of the hobgoblin — only disturbed dirt, snapped twigs, rustling echoes, and shadows darting tree to tree. The goblin is close; end the chase now.",
+            "suggested_actions": ["Perception (Awareness) to hone in on faintest sounds or movements", "Stealth (Cunning) to silently set a trap while waiting", "Investigation (Lyrian Common Knowledge / Perception) to analyze the scattered clues", "Intimidation (Presence) to force the hobgoblin out of hiding"]
+          }
+        ],
+        "outcomes": {
+          "success": "The party corners the snarling hobgoblin; the warning to its allies is not delivered and the element of surprise is secured for the trial ahead.",
+          "failure": "The elusive hobgoblin remains a step ahead on its home turf; the enemy will know the party is coming."
+        }
+      },
+      "npcs": []
+    },
+    {
+      "id": "scene-5-climax-meeting-hooge",
+      "order": 5,
+      "name": "(Climax) Meeting Hooge",
+      "location": "hobgoblin-camp",
+      "setting": "The heart of the hobgoblin camp: a large campfire, nearby tents, hobgoblins in subdued reverence. Hooge Farker lounges on a makeshift throne of mismatched caravan parts draped in stolen textiles, picking dirt from beneath his nails with a gleaming silver dagger, smug and triumphant.",
+      "dm_notes": [
+        "Start with atmosphere: a taunting line from Hooge (\"So, you've managed to track me down. But do you really think you have what it takes to best me and my loyal cohorts?\").",
+        "Hooge initiative +6: he acts early and sets the pace. Announce this is the Climax Encounter; players will not have Climax abilities at the start.",
+        "Hooge tactics: Attack Swiftly (Stratagem: Lightning + rock chip damage); Engage with Caution (throw daggers, size up); Die for me (redirect strong attacks to goblins); Stab & Run (hit-and-run, goblins between him and the party); Isolated Strike (low-RP or surrounded targets; reward party positioning).",
+        "Goblin cohorts: swarm the party; at least a couple always near Hooge for Die for me / Isolated Strike.",
+        "Reinforcements: 1-2 goblin fighters per round up to max 6 if the party is swiftly winning or Hooge takes high damage; skip if the party is struggling.",
+        "Wrap-up: once Hooge is defeated or on the brink, allow roleplay — bargain (information or gold) or defiant acceptance, cursing the party with his last breath."
+      ],
+      "beats": [
+        "Approach the camp: First Impressions (Perception — Awareness) reveals details of Hooge's attire, affluence, and strategic mindset; failure means distraction by the hobgoblin horde.",
+        "Approaching Hooge (Stealth — Cunning): success surprises him; failure alerts the hobgoblins. Direct approach: Hooge steels himself and smirks, ready for verbal combat.",
+        "Conversing with Hooge (Insight/Persuasion/Intimidation — Awareness/Presence): his Chimerae grievance monologue — \"a man's gotta find his own way\"; \"We've already defeated three guards. How about you leave and we forget we ever saw you?\"",
+        "Hooge cannot be convinced towards peace. Combat begins."
+      ],
+      "combat": {
+        "roster": ["hooge-farker x1", "hobgoblin-fighter x5", "(Reserve) 2-6 hobgoblin-fighter"],
+        "encounter_start": "Hobgoblin Tactician-style Stratagem: Lightning via Hooge; goblins swarm immediately.",
+        "reinforcements": { "per_round": "1-2", "max": 6, "trigger": "Party swiftly defeating goblins or Hooge taking high damage" },
+        "climax_note": "This is the Climax Encounter; normally Climax abilities would be available but players will not have any at the start."
+      },
+      "skill_checks": [
+        {
+          "module_skill": "Perception (First Impressions)",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": null,
+          "purpose": "Notice intricate details of Hooge's attire, affluence, and strategic mindset (well-placed dagger, hidden pouch of gold).",
+          "effect": "Success/failure as written; failure = distracted by the horde."
+        },
+        {
+          "module_skill": "Stealth (Approaching Hooge)",
+          "lyrian_skill": "Stealth",
+          "sub_stat": "Cunning",
+          "dc": null,
+          "purpose": "Stealthy approach to catch Hooge off guard.",
+          "effect": "Success: surprise Hooge. Failure: Hooge spots them, alerts the hobgoblins."
+        },
+        {
+          "module_skill": "Insight/Persuasion/Intimidation (Conversing)",
+          "lyrian_skill": "Insight / Negotiation / Intimidation",
+          "sub_stat": "Awareness / Presence",
+          "dc": null,
+          "purpose": "Converse with Hooge during his grievance monologue.",
+          "effect": "Hooge cannot be convinced towards peace regardless."
+        }
+      ],
+      "npcs": ["hooge-farker"]
+    },
+    {
+      "id": "scene-6-epilogue",
+      "order": 6,
+      "name": "Epilogue: Custody vs Demise",
+      "location": "fort-caen-town-square",
+      "setting": "Return to bustling Caen at sunset. Mickey Dastardly awaits on the wooden platform in the town square; a crowd forms to see the outcome. Players decide how to present Hooge: in chains (custody) or by evidence of his demise.",
+      "dm_notes": [
+        "Give the players the opportunity to decide how they approach Mickey: march Hooge in chains or solemnly present evidence of his demise. Their choices and role-playing dictate Mickey's and the crowd's reactions.",
+        "Option 1 (custody): Mickey's mock-delight parading; Hooge: \"I underestimated them Dastardly. A mistake I won't make again.\"; Mickey: \"This town has a special place for the likes of you.\"",
+        "Option 2 (demise): Mickey's satisfied grin; \"A toast to our town's heroes! For they've solved the case and rid us of the menace that was Hooge Farker!\""
+      ],
+      "beats": [
+        "Spoils in the camp: Hooge's Dual Short Swords (Artisan Weapon, +1 to hit), Hooge's Warhorn, roughly 300 gold (300 Clim) worth of stolen goods.",
+        "Return to the town square; present Hooge (custody or demise).",
+        "Rewards from Mickey: the promised gold purse; 1 Interlude Point to the players."
+      ],
+      "branching_outcomes": [
+        {
+          "id": "hooge-custody",
+          "name": "Option 1: Hooge Taken into Custody",
+          "summary": "Shackled Hooge paraded before the crowd; Mickey's mock delight; Hooge's defiance fades (\"We'll see... we'll see won't we?\"); guards take him away. Party's reputation in Caen solidified.",
+          "exp_reward": { "base": 100, "captured_alive_bonus": 25, "total": 125 }
+        },
+        {
+          "id": "hooge-demise",
+          "name": "Option 2: Hooge's Demise",
+          "summary": "Evidence of Hooge's fate presented; Mickey's satisfied grin and toast to the town's heroes; coin pouch tossed to the party leader.",
+          "exp_reward": { "base": 100, "captured_alive_bonus": 0, "total": 100 }
+        }
+      ],
+      "loot": [
+        { "item": "Hooge's Dual Short Swords", "quality": "Artisan Weapon", "effect": "+1 to hit", "note": "Clearly stolen; each an Artisan Weapon." },
+        { "item": "Hooge's Warhorn", "quality": "Specifically modified Hobgoblin War Horn", "effect": "Plays a terrifying sound when blown; causes all Hobgoblins to be unable to advance towards party members for one turn, as an Encounter Start Action." },
+        { "item": "Stolen goods", "amount_clim": 300, "note": "Module prints \"300 gold\"; converted to 300 Clim (ADR-006 Decision #2)." }
+      ],
+      "rewards": {
+        "exp": { "hooge_eliminated": 100, "hooge_captured_alive_total": 125, "module_text": "Grant the party 100 EXP for eliminating Hooge or 100 EXP and an additional 25 EXP for catching him alive." },
+        "clim": "The gold promised by Mickey Dastardly: 1000 Clim each for locating the caravan + half the value of any recovered goods + 1000-1400 Clim for resolving the threat.",
+        "interlude_points": 1
+      },
+      "npcs": ["mickey-dastardly", "hooge-farker"]
+    }
+  ],
+  "quests": [
+    {
+      "id": "quest-missing-caravans",
+      "name": "The Missing Caravans",
+      "giver": "mickey-dastardly",
+      "status": "main",
+      "summary": "Merchant caravans are disappearing without a trace on the northern routes, oddly for the Gao Festival season. Find the caravan, determine what happened, and neutralize the threat before the festival.",
+      "objectives": [
+        "Locate the missing caravan (broken caravan 30 miles north of Fort Caen).",
+        "Determine what happened (hobgoblin attack; the three guards; calculated assault; stolen magical potion).",
+        "Neutralize the threat (Hobgoblin Tactician's crew; ultimately Hooge Farker and his hobgoblin crew)."
+      ],
+      "scenes": ["scene-1-bread-and-beer-briefing", "scene-2-the-investigation", "scene-3-ambush-in-the-woods", "scene-4-the-mystery-unravels", "scene-5-climax-meeting-hooge", "scene-6-epilogue"],
+      "rewards": {
+        "locate_caravan": { "clim_per_pc": 1000 },
+        "recovered_goods": "Half the value of any recovered goods.",
+        "resolve_threat": { "clim": 1000, "negotiated_clim": 1400, "negotiation_dc": 20, "negotiation_skill": "Negotiation (Presence)" },
+        "exp_ambush": { "success": 100, "fallback": 50, "condition": "SC 1000 (Spirit Core threshold; module text as printed)" },
+        "exp_climax": { "hooge_eliminated": 100, "hooge_captured_alive": 125 },
+        "interlude_points": 1
+      }
+    },
+    {
+      "id": "quest-hooge-bounty",
+      "name": "The Bounty on Hooge Farker",
+      "giver": null,
+      "status": "background_thread",
+      "summary": "A pretty big bounty sits on the bandit Hooge, who escaped capture — \"The Elusive Bandit.\" Adventurers in Fort Caen mention him as a possible cause of the caravan disappearances. Resolving the missing-caravan quest pays it off by bringing Hooge to (literal or metaphorical) justice.",
+      "linked_quest": "quest-missing-caravans",
+      "scenes": ["scene-2-the-investigation", "scene-5-climax-meeting-hooge", "scene-6-epilogue"]
+    }
+  ],
+  "rewards": {
+    "clim": {
+      "locate_caravan": { "amount": 1000, "per_pc": true, "giver": "mickey-dastardly" },
+      "resolve_threat": { "amount": 1000, "negotiated": 1400, "negotiation_dc": 20, "giver": "mickey-dastardly" },
+      "recovered_goods": "Half the value of any recovered goods.",
+      "ambush_loot": 300,
+      "scavenged_weapon": { "approx_clim": 500, "note": "Basic weapon the party can use and doesn't already have, found amongst the goods the goblins carried away." },
+      "epilogue_stolen_goods": 300
+    },
+    "items": [
+      { "item": "Healing Potion", "source": "Scene 3 scavenge (first scavenge slot)" },
+      { "item": "Grapeshot Flask", "source": "Scene 3 scavenge (second scavenge slot)" },
+      { "item": "Hooge's Dual Short Swords", "quality": "Artisan Weapon", "effect": "+1 to hit", "source": "Scene 6 camp spoils" },
+      { "item": "Hooge's Warhorn", "effect": "Encounter Start Action: all Hobgoblins unable to advance towards party members for one turn (terrifying sound).", "source": "Scene 6 camp spoils" }
+    ],
+    "exp": {
+      "ambush": { "module_text": "If the party is SC 1000, grant them 100 exp otherwise grant 50 exp.", "success": 100, "fallback": 50, "sc_threshold": 1000 },
+      "climax": { "module_text": "Grant the party 100 EXP for eliminating Hooge or 100 EXP and an additional 25 EXP for catching him alive.", "hooge_eliminated": 100, "captured_alive_bonus": 25, "captured_alive_total": 125 }
+    },
+    "interlude_points": 1
+  },
+  "player_brief": {
+    "title": "Trouble At Fort Caen — Player Brief",
+    "party": "2-4 Player Characters (newbie module; characters start at 1000 class EXP + 300 breakthrough EXP per Lyrian character creation)",
+    "premise": "Merchant caravans are disappearing without a trace on the roads north of Fort Caen — strange, with the Gao Festival coming up and the guard stretched thin on festival security. Captain Mickey Dastardly (who is far nicer than he looks) hires you: find the caravan, determine what happened, and neutralize the threat.",
+    "starting_location": "Bread and Beer Tavern, Fort Caen (northernmost frontier of Westria)",
+    "rewards_summary": "1000 Clim per PC for locating the caravan + half the value of any recovered goods + 1000-1400 Clim for resolving the threat, plus EXP for the ambush and the climax, 1 Interlude Point, and the spoils of Hooge Farker's camp (Dual Short Swords, Warhorn, 300 Clim in stolen goods).",
+    "tone": "Light-hearted newbie module: comedy from Mickey's villainous appearance, escalating hobgoblin menace, one calculated mastermind (Hooge Farker) behind the raids, and a climactic fight against a bandit who cannot be talked out of it.",
+    "handout": "You are adventurers in Fort Caen, bastion of defense and trade hub of Westria's northern frontier, manned by Westrian and Northi warriors. The Gao Festival approaches. Caravans keep vanishing. The guard is stretched thin. A devilish-looking guard captain with a meticulously twisted mustache — and a heart of gold — awaits you at the Bread and Beer."
+  }
+}

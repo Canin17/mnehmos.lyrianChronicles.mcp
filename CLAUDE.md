@@ -4,7 +4,7 @@
 
 The reference backend game engine. **36 MCP tools** (31 consolidated action-routed + 5 meta/event) for complete RPG mechanics, including LLM-driven NPCs via `agent_manage` and the Operator's constraint-perception lens via `perception_manage`.
 **Philosophy:** "LLM describes, engine validates" - Database is source of truth.
-**Status:** Alpha - 2425 tests passing (7 skipped), 167 test files, MCP Protocol fully integrated
+**Status:** Alpha - 2619 tests passing (7 skipped), 174 test files, MCP Protocol fully integrated
 **Migration:** this fork (`lyrianChronicles.mcp`) is migrating from the D&D 5e SRD to **Lyrian Chronicles v0.13.3** — a clean break per `docs/ADR-006-lyrian-chronicles-ruleset.md`. Engine-only modules (`worldgen`, `spatial`, `strategy`, `agent`, `perception`, `secret`, `quest`, `narrative`) stay intact; their hooks get adapted in later phases.
 
 ## Who consumes this engine
@@ -22,9 +22,10 @@ Each MCP tool call runs as one unit of work (`src/storage/unit-of-work.ts`): one
 - Side effects that announce a change (pubsub) go through `afterCommit()`, so nothing is announced for a rolled-back call.
 - One writer per table: put SQL for a table in its repository, not in a handler.
 
-## Bastion subsystems
+## Scenario bundle & subsystems
 
-Layer-1 SubsystemDefs live in `data/subsystems/`. The first installed is the Operator's `constraint-perception` (Hierarchy of Controls as engine primitive) — the first ceremony, the first DLC, the first page of Biography #1, the first build, all the same act.
+- **Scenario docs:** `docs/fort-caen/` — the *Trouble At Fort Caen* Lyrian newbie module (Markdown conversion, `fort-caen-bootstrap.json`, seeding `SPEC.md`). It replaces the old Bastion campaign docs (`docs/bastion/`, removed in P1.13 per ADR-006 Decision #3). `scripts/seed-fort-caen.ts` will seed the bundle in Phase 12, superseding `scripts/seed-bastion.ts` (which stays until then so tests remain green).
+- **Layer-1 subsystems:** SubsystemDefs live in `data/subsystems/`. The first installed is the Operator's `constraint-perception` (Hierarchy of Controls as engine primitive) — the first ceremony, the first DLC, the first page of Biography #1, the first build, all the same act.
 
 ## Key Commands
 
@@ -71,7 +72,7 @@ src/
 ├── utils/        # Action router, fuzzy matching
 └── math/         # Dice, algebra, physics
 
-tests/            # Mirror of src/ structure (167 files)
+tests/            # Mirror of src/ structure (174 files)
 docs/             # White paper, ADRs, LLM spatial guide
 ```
 

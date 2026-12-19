@@ -38,10 +38,10 @@ Adopt Lyrian Chronicles v0.13.3 as the engine's single ruleset via a clean break
 
 - New Lyrian subsystems (no 5e predecessor): Skill Encounters & Pressured Tasks (Phase 5), Interlude actions & errands, Crafting, Gathering, and Housing & animal raising (Phase 10).
 
-3. Remove Bastion campaign fields in Phase 12
-- `character.origin` (the `CharacterOriginSchema` "summoned souls" tracker in `src/schema/character.ts`) is removed cleanly, not kept as optional metadata.
-- `scripts/seed-bastion.ts` and `docs/bastion/` (campaign bible, engine integration spec, world briefs, decisions) are deleted in Phase 12.
-- Rationale: Bastion was a campaign-specific overlay for the Operator/constraint-perception DLC; Lyrian Chronicles campaigns do not need it, and keeping dead optional fields perpetuates schema debt.
+3. Replace the Bastion campaign with the *Trouble At Fort Caen* scenario bundle
+- `docs/bastion/` (campaign bible, engine integration spec, world briefs, decisions, `rpg-mcp-bootstrap.json`) is deleted (P1.13) and replaced by `docs/fort-caen/`: a faithful Markdown conversion of the official *Trouble At Fort Caen* newbie module (`00-module-trouble-at-fort-caen.md`), `fort-caen-bootstrap.json` tailored to Lyrian v0.13.3 (settlement, locations, factions, NPCs with full Lyrian stats, bestiary, six scenes with Lyrian skill-check DCs, the Goblin Chase skill encounter, quests, Clim/EXP/Interlude Point rewards), and `SPEC.md` for the seeder. Pinned by `tests/docs/fort-caen-bootstrap.test.ts`.
+- `scripts/seed-fort-caen.ts` (Phase 12) replaces `scripts/seed-bastion.ts`, seeding the Fort Caen bundle through the same consolidated tool handlers. `character.origin` (the `CharacterOriginSchema` "summoned souls" tracker in `src/schema/character.ts`) is removed cleanly in Phase 12, not kept as optional metadata.
+- Rationale: Bastion was a campaign-specific overlay for the Operator/constraint-perception DLC; Lyrian Chronicles campaigns need a rules-faithful starter scenario instead. *Trouble At Fort Caen* is an official Lyrian newbie module (2–4 PCs, Scenes 1–6, Lyrian stat blocks, Skill Encounters, Clim/EXP/Interlude Point rewards) that exercises the migrated engine end to end, and keeping dead optional fields perpetuates schema debt.
 
 4. Track canonical data by version with a deterministic sync
 - Canonical source: `RPG v0.13.3/*.json` (12 files), captured 2026-12-16 from `rpg.angelssword.com` and `api.angelssword.com/ttrpg/0.13.3/...`; decoded derived sheets in `raw/extracted/`.
@@ -135,7 +135,7 @@ Trade-offs:
 - [ ] Full combat loop runs under Unit-of-Work: AP/RP economy, FILO reactions, Dodge/Block, conditions, Downed/Injuries, Encounter Conclusion
 - [ ] Skill Encounters, Interlude, Crafting, Gathering, and Housing are playable through MCP tools
 - [ ] Zero D&D 5e references remain in MCP tool schemas, descriptions, and catalogs (grep `5e`, `D&D`, `SRD`, `Open5e`, `spell slot`, `hit dice`, `AC`, `gold`, `short rest`)
-- [ ] `character.origin`, `scripts/seed-bastion.ts`, and `docs/bastion/` are removed (Phase 12)
+- [ ] `docs/bastion/` is replaced by `docs/fort-caen/` (P1.13); `character.origin` and `scripts/seed-bastion.ts` are removed in Phase 12, with `scripts/seed-fort-caen.ts` replacing the seeder
 - [ ] Full Vitest suite green and `npm run build` clean at every milestone boundary
 
 ### Related ADRs
