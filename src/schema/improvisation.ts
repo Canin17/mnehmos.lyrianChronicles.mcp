@@ -9,6 +9,11 @@
 
 import { z } from 'zod';
 import { LyrianDamageTypeSchema, LEGACY_5E_DAMAGE_TYPE_SCHEMA } from './damage.js';
+import {
+    LyrianMainSkillSchema,
+    LyrianArtisanSkillSchema,
+    LyrianGatheringSkillSchema
+} from './skills.js';
 
 // ============================================================================
 // SHARED TYPES
@@ -119,9 +124,52 @@ export const StuntResultSchema = z.object({
     })).optional(),
     self_damage: z.number().int().optional(),
     narrative: z.string(),
-    audit_log: z.any()
+    audit_log: z.any(),
+    // P7.6 — Lyrian stunt resolution (present when the actor carries a Lyrian
+    // sheet or the declared skill is a Lyrian skill).
+    ruleset: z.enum(['lyrian']).optional().describe('Lyrian stunt routing marker (P7.6)'),
+    skillCheck: z.any().optional().describe('resolveSkillCheck breakdown (P5.1): d20 + SubStat + Skill + highest Expertise'),
+    costs: z.any().optional().describe('GM-demanded resource costs paid for the stunt (P7.6)')
 });
 export type StuntResult = z.infer<typeof StuntResultSchema>;
+
+// ============================================================================
+// LYRIAN STUNTS (P7.6 — Stunting & Custom Effects)
+// ============================================================================
+
+/**
+ * Stunt skill ids: the 5e skill list (transitional fallback until P12.4)
+ * unioned with the Lyrian v0.13.3 skill taxonomy (P3.3 — main, artisan and
+ * gathering skills). The Lyrian stunt path validates against this union.
+ */
+export const LyrianStuntSkillSchema = z.union([
+    SkillNameSchema,
+    LyrianMainSkillSchema,
+    LyrianArtisanSkillSchema,
+    LyrianGatheringSkillSchema
+]);
+export type LyrianStuntSkill = z.infer<typeof LyrianStuntSkillSchema>;
+
+/**
+ * GM-demanded stunt resource costs (rulebook L958-960: "As a GM feel free to
+ * demand the usage of resources such as: RP, Mana, Secret Arts, Encounter
+ * Start, Encounter Conclusion, Injuries and other resources"). All optional;
+ * the engine validates affordability BEFORE any roll and deducts inside the
+ * call's unit of work (all-or-nothing).
+ */
+export const LyrianStuntCostSchema = z.object({
+    rpCost: z.number().int().min(0).optional()
+        .describe('RP the GM demands for the stunt (P6.3 pools: encounter participant RP, else the derived max RP)'),
+    manaCost: z.number().int().min(0).optional()
+        .describe('Mana the GM demands for the stunt (deducted from the character sheet)'),
+    consumesSecretArt: z.boolean().optional()
+        .describe('The stunt burns the actor\'s one Secret Art for the encounter (canon: "1 ability with this keyword per encounter")'),
+    consumesEncounterStartOrConclusion: z.enum(['encounter_start', 'encounter_conclusion']).optional()
+        .describe('The stunt burns the actor\'s Encounter Start or Encounter Conclusion action allowance (canon: one each per encounter)'),
+    inflictsInjury: z.boolean().optional()
+        .describe('The stunt inflicts a 1d10 injury-table injury on the actor as its price')
+});
+export type LyrianStuntCost = z.infer<typeof LyrianStuntCostSchema>;
 
 // ============================================================================
 // CUSTOM EFFECTS SYSTEM

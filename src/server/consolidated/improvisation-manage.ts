@@ -7,6 +7,7 @@
 
 import { z } from 'zod';
 import seedrandom from 'seedrandom';
+import { randomUUID } from 'crypto';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
@@ -14,14 +15,29 @@ import { assertDiceWithinLimits } from '../../math/dice-limits.js';
 import { getDb } from '../../storage/index.js';
 import { CustomEffectsRepository } from '../../storage/repos/custom-effects.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
 import {
     WILD_SURGE_TABLE,
     SKILL_TO_ABILITY,
     MechanicTypeSchema,
     SkillName,
     TriggerEvent,
-    ActorType
+    ActorType,
+    LyrianStuntCostSchema,
+    LyrianStuntSkillSchema
 } from '../../schema/improvisation.js';
+import { LyrianSkillIdSchema } from '../../schema/skills.js';
+import { LyrianDamageTypeSchema, matchesDamageType } from '../../schema/damage.js';
+import { resolveSkillCheck } from '../../engine/lyrian/skill-check.js';
+import { resolveLyrianSave } from '../../engine/magic/ability-resolver.js';
+import {
+    LYRIAN_CONDITION_CATALOG,
+    LYRIAN_CONDITION_IDS,
+    applyLyrianCondition,
+    type LyrianConditionId
+} from '../../engine/combat/lyrian-conditions.js';
+import { rollLyrianInjury } from '../../engine/combat/encounter-conclusion.js';
+import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -40,9 +56,18 @@ const SkillEnum = z.enum([
     'sleight_of_hand', 'stealth', 'survival'
 ]);
 
-const DamageTypeEnum = z.enum([
-    'bludgeoning', 'piercing', 'slashing', 'fire', 'cold', 'lightning',
-    'thunder', 'poison', 'acid', 'necrotic', 'radiant', 'force', 'psychic'
+// P7.6 — 5e stunt skills (transitional fallback until P12.4). A skill outside
+// this list that the Lyrian taxonomy accepts routes to the Lyrian path.
+const FIVEE_STUNT_SKILLS = new Set<string>(SkillEnum.options);
+
+const DamageTypeEnum = z.union([
+    z.enum([
+        'bludgeoning', 'piercing', 'slashing', 'fire', 'cold', 'lightning',
+        'thunder', 'poison', 'acid', 'necrotic', 'radiant', 'force', 'psychic'
+    ]),
+    // P7.6 — Lyrian hierarchical damage types (P2.1). The 5e enum stays as
+    // the transitional fallback until P12.4.
+    LyrianDamageTypeSchema
 ]);
 
 const optionalText = () => z.preprocess(
@@ -145,7 +170,9 @@ const StuntSchema = z.object({
     targetTypes: z.array(z.enum(['character', 'npc'])).optional(),
     narrativeIntent: defaultText('Improvised action')
         .describe('What the character is attempting; defaults to a generic improvised action'),
-    skill: SkillEnum,
+    // P7.6 — 5e skills (transitional) unioned with the Lyrian v0.13.3 skill
+    // taxonomy (P3.3). Lyrian skills route the stunt through resolveSkillCheck.
+    skill: LyrianStuntSkillSchema,
     dc: z.number().int().min(5).max(35),
     advantage: z.boolean().optional(),
     disadvantage: z.boolean().optional(),
@@ -157,10 +184,21 @@ const StuntSchema = z.object({
     failureDamage: optionalText()
         .describe('Optional self-damage dice on a critical failure'),
     damageType: optionalDamageType(),
-    applyCondition: optionalText(),
+    applyCondition: optionalText()
+        .describe('Condition applied to unsaved targets. Lyrian path: a Lyrian condition id (P6.8 catalog, e.g. "bleeding", "burning")'),
+    applyConditionValue: z.number().int().min(1).optional()
+        .describe('X for parameterized Lyrian conditions (Burning, Toxic, Regrowth, Unbalanced, Expose)'),
+    applyConditionRounds: z.number().int().min(1).optional()
+        .describe('Rounds the applied Lyrian condition lasts (omit for until-removed)'),
     savingThrowAbility: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']).optional(),
-    savingThrowDc: z.number().int().optional(),
-    halfDamageOnSave: z.boolean().optional()
+    savingThrowDc: z.number().optional()
+        .describe('Legacy: 5e save DC. Lyrian path: the GM-declared Potency (default 11 + caster Focus)'),
+    halfDamageOnSave: z.boolean().optional(),
+    // P7.6 — Lyrian stunt knobs.
+    situationalModifiers: z.number().optional()
+        .describe('GM-granted flat modifiers on the Lyrian skill check (Lyrian path; replaces advantage/disadvantage)'),
+    seed: z.string().optional().describe('Deterministic RNG seed for reproducible stunts'),
+    ...LyrianStuntCostSchema.shape
 }).superRefine((args, ctx) => {
     const hasDamageFields = Boolean(args.successDamage || args.failureDamage);
     if (args.effectType === 'damage' && !hasDamageFields) {
@@ -278,9 +316,27 @@ const GetSpellbookSchema = z.object({
 // ACTION HANDLERS
 // ═══════════════════════════════════════════════════════════════════════════
 
-async function handleStunt(args: z.infer<typeof StuntSchema>): Promise<object> {
+type StuntArgs = z.infer<typeof StuntSchema>;
+type ActorRow = ReturnType<CharacterRepository['findById']>;
+
+/** P7.6 — Lyrian sheet detection: main/sub stats, invested skills, or expertises. */
+function isLyrianStuntActor(actor: ActorRow): boolean {
+    if (!actor) return false;
+    const record = actor as unknown as Record<string, unknown>;
+    return record.mainStats !== undefined
+        || record.subStats !== undefined
+        || Object.keys((record.skills as Record<string, number>) ?? {}).length > 0
+        || ((record.expertises as unknown[]) ?? []).length > 0;
+}
+
+/** P7.6 — a skill outside the 5e list that the Lyrian taxonomy accepts (P3.3). */
+function isLyrianOnlyStuntSkill(skill: string): boolean {
+    return !FIVEE_STUNT_SKILLS.has(skill) && LyrianStuntSkillSchema.safeParse(skill).success;
+}
+
+async function handleStunt(args: StuntArgs): Promise<object> {
     const { db, charRepo } = ensureDb();
-    const seed = `stunt-${args.encounterId || 'free'}-${args.actorId}-${Date.now()}`;
+    const seed = args.seed ?? `stunt-${args.encounterId || 'free'}-${args.actorId}-${Date.now()}`;
     const rng = seedrandom(seed);
 
     // Validate every damage target before rolling or mutating any target. This
@@ -296,15 +352,26 @@ async function handleStunt(args: z.infer<typeof StuntSchema>): Promise<object> {
         }
     }
 
+    // P7.6 — resolve the actor once; the Lyrian path needs the full sheet
+    // (skills, expertises, sub stats, mana, injuries).
+    let actor: ActorRow = null;
+    try {
+        actor = charRepo.findById(args.actorId) ?? null;
+    } catch { /* use defaults */ }
+
+    // P7.6 routing: Lyrian stunting when the actor carries a Lyrian sheet or
+    // the declared skill is a Lyrian skill. Legacy 5e actors with 5e skills
+    // keep the transitional path until P12.4.
+    if (isLyrianStuntActor(actor) || isLyrianOnlyStuntSkill(args.skill)) {
+        return resolveLyrianStunt(args, rng, actor, damageTargets);
+    }
+
     let skillModifier = 0;
     let actorName = 'Actor';
-    try {
-        const actor = charRepo.findById(args.actorId);
-        if (actor?.stats) {
-            actorName = actor.name;
-            skillModifier = getSkillModifier(actor.stats as Record<string, number>, args.skill);
-        }
-    } catch { /* use defaults */ }
+    if (actor?.stats) {
+        actorName = actor.name;
+        skillModifier = getSkillModifier(actor.stats as Record<string, number>, args.skill as SkillName);
+    }
 
     const d20Result = rollD20(args.advantage, args.disadvantage, rng);
     const total = d20Result.roll + skillModifier;
@@ -386,6 +453,361 @@ async function handleStunt(args: z.infer<typeof StuntSchema>): Promise<object> {
         const selfDamage = rollDice(args.failureDamage, rng);
         result.selfDamage = selfDamage.total;
     }
+
+    return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P7.6 — LYRIAN STUNTS (Stunting & Custom Effects, rulebook L944-962)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Lyrian stunt resolution. Routes here when the actor carries a Lyrian sheet
+ * or the declared skill is a Lyrian skill:
+ *
+ * - Skill check: resolveSkillCheck (P5.1) — d20 + affiliated SubStat + skill
+ *   points + highest expertise vs the DC ("meets or exceeds"). Astra
+ *   auto-fails and starvation penalties hydrate from the sheet.
+ * - Saves: resolveLyrianSave (P7.3) — 2d10 + Toughness vs Potency; the
+ *   declared savingThrowDc is the GM-declared potency, default 11 + Focus.
+ * - Damage: Lyrian hierarchical types (P2.1) with immunity > resistance >
+ *   vulnerability matching (matchesDamageType; true damage only stops at
+ *   'true').
+ * - Conditions: Lyrian catalog ids (P6.8) applied via applyLyrianCondition
+ *   and mirrored onto each unsaved target's sheet.
+ * - GM-demanded costs (L958-960): rpCost / manaCost / consumesSecretArt /
+ *   consumesEncounterStartOrConclusion / inflictsInjury — validated BEFORE
+ *   any roll and deducted inside the same unit of work (all-or-nothing).
+ */
+async function resolveLyrianStunt(
+    args: StuntArgs,
+    rng: seedrandom.PRNG,
+    actor: ActorRow,
+    damageTargets: Array<ActorRow>
+): Promise<object> {
+    const { db, charRepo } = ensureDb();
+
+    // 1. Lyrian skill taxonomy (P3.3).
+    const skillParse = LyrianSkillIdSchema.safeParse(args.skill);
+    if (!skillParse.success) {
+        throw new Error(
+            `Lyrian stunt: skill "${args.skill}" is not a Lyrian skill — use the v0.13.3 ` +
+            `taxonomy (main, artisan, or gathering skills); 5e-only skills stay on the legacy path`
+        );
+    }
+    const skill = skillParse.data;
+
+    const actorRecord = (actor ?? {}) as Record<string, any>;
+    const actorName = actor?.name ?? 'Actor';
+    const mainStats = actorRecord.mainStats ?? { power: 0, focus: 0, agility: 0, toughness: 0 };
+    const actorFocus: number = mainStats.focus ?? 0;
+
+    // 2. Encounter participant for encounter-scoped costs (P6.3: AP/RP live
+    //    in combat state, not on the sheet).
+    const needsEncounter = args.rpCost !== undefined
+        || args.consumesSecretArt
+        || args.consumesEncounterStartOrConclusion !== undefined;
+    let encounterState: any = null;
+    let participant: any = null;
+    if (args.encounterId && needsEncounter) {
+        const encounterRepo = new EncounterRepository(db);
+        encounterState = encounterRepo.loadState(args.encounterId);
+        if (!encounterState) throw new Error(`Encounter not found: ${args.encounterId}`);
+        participant = encounterState.participants.find((p: any) => p.id === args.actorId) ?? null;
+        if (!participant) {
+            throw new Error(`Actor ${args.actorId} is not a participant in encounter ${args.encounterId}`);
+        }
+    }
+
+    // 3. Validate every cost BEFORE rolling — a rejected stunt mutates
+    //    nothing (unit-of-work all-or-nothing).
+    let rpPool: number | undefined;
+    let rpSource = '';
+    if (args.rpCost !== undefined) {
+        if (participant) {
+            rpPool = (participant.rp ?? 0) as number;
+            rpSource = 'encounter-participant';
+        } else {
+            // shortcut: no encounter means no RP pool exists (RP is only
+            // gained at combat start, P6.3) — charge against the derived max
+            // RP, reported but not persisted (sheets own no RP column, P7.5).
+            rpPool = computeLyrianDerivedStats({
+                power: mainStats.power ?? 0,
+                focus: actorFocus,
+                agility: mainStats.agility ?? 0,
+                toughness: mainStats.toughness ?? 0,
+                unitTier: actorRecord.unitTier ?? 'pc'
+            }).maxRp;
+            rpSource = 'derived-maxRp';
+        }
+        if (args.rpCost > rpPool) {
+            throw new Error(`Stunt RP cost ${args.rpCost} exceeds the actor's RP pool (${rpPool}, ${rpSource})`);
+        }
+    }
+
+    const actorMana: number = actorRecord.mana ?? 0;
+    if (args.manaCost !== undefined && args.manaCost > actorMana) {
+        throw new Error(`Stunt mana cost ${args.manaCost} exceeds the actor's mana (${actorMana})`);
+    }
+
+    if (args.consumesSecretArt && participant?.usedSecretArtThisEncounter) {
+        throw new Error(`${actorName} already used their one Secret Art this encounter`);
+    }
+
+    if (args.consumesEncounterStartOrConclusion && participant) {
+        const phase = args.consumesEncounterStartOrConclusion;
+        const phaseFlag = phase === 'encounter_start' ? 'usedEncounterStartAction' : 'usedEncounterConclusionAction';
+        if (participant[phaseFlag]) {
+            throw new Error(
+                `${actorName} already consumed their ${phase === 'encounter_start' ? 'Encounter Start' : 'Encounter Conclusion'} action this encounter`
+            );
+        }
+    }
+
+    if (args.inflictsInjury && !actor) {
+        throw new Error('inflictsInjury requires a persisted actor character (injuries live on the sheet)');
+    }
+
+    // Condition (P6.8 catalog): engine-validated up front — unknown ids and
+    // parameterized conditions without X throw here, before any roll.
+    let conditionValidation: ReturnType<typeof applyLyrianCondition> | null = null;
+    if (args.applyCondition) {
+        const conditionId = args.applyCondition.trim().toLowerCase();
+        if (!(LYRIAN_CONDITION_IDS as readonly string[]).includes(conditionId)) {
+            throw new Error(
+                `Lyrian stunt condition "${args.applyCondition}" is not a Lyrian condition id ` +
+                `(P6.8 catalog: ${LYRIAN_CONDITION_IDS.join(', ')})`
+            );
+        }
+        conditionValidation = applyLyrianCondition([], {
+            id: conditionId as LyrianConditionId,
+            value: args.applyConditionValue,
+            sourceId: args.actorId,
+            applierFocus: actorFocus,
+            roundsRemaining: args.applyConditionRounds
+        });
+    }
+
+    // 4. Lyrian skill check (P5.1).
+    const check = resolveSkillCheck({
+        skill,
+        skillPoints: (actorRecord.skills as Record<string, number> | undefined)?.[skill] ?? 0,
+        subStats: actorRecord.subStats ?? {},
+        expertises: actorRecord.expertises ?? [],
+        dc: args.dc,
+        situationalModifiers: args.situationalModifiers ?? 0,
+        starvationLevel: actorRecord.starvationLevel ?? 0,
+        astraCorruptionLevel: actorRecord.astraCorruptionLevel ?? 0,
+        rollD20: () => Math.floor(rng() * 20) + 1
+    });
+
+    const success = check.success;
+    const criticalSuccess = check.critSuccess;
+    const criticalFailure = check.critFail;
+
+    const result: Record<string, unknown> = {
+        success,
+        resolution: success ? 'success' : 'failure',
+        actionType: 'stunt',
+        ruleset: 'lyrian',
+        narrativeIntent: args.narrativeIntent,
+        roll: check.roll,
+        rolls: [check.roll],
+        modifier: check.subStatBonus + check.skillPoints
+            + (check.appliedExpertise?.bonus ?? 0) + check.modifiers,
+        total: check.total,
+        dc: args.dc,
+        criticalSuccess,
+        criticalFailure,
+        skill,
+        actor: actorName,
+        effectType: args.effectType ?? (args.successDamage || args.failureDamage ? 'damage' : 'none'),
+        skillCheck: check
+    };
+    if (args.advantage || args.disadvantage) {
+        result.ignoredAdvantageDisadvantage = {
+            advantage: args.advantage ?? false,
+            disadvantage: args.disadvantage ?? false,
+            note: 'Lyrian skill checks have no advantage/disadvantage — use situationalModifiers'
+        };
+    }
+
+    // 5. GM-demanded injury (L960: injuries are a stunt resource).
+    let injury: { roll: number; id: string; type: string; name: string; effect: string } | undefined;
+    if (args.inflictsInjury) {
+        const face = Math.floor(rng() * 10) + 1;
+        const entry = rollLyrianInjury(face);
+        injury = { roll: face, id: randomUUID(), type: entry.type, name: entry.name, effect: entry.effect };
+    }
+
+    // 6. Damage, saves, and per-target resolution.
+    const targets: Array<Record<string, unknown>> = [];
+    const targetPatches = new Map<string, Record<string, unknown>>();
+    const appliedCondition = conditionValidation?.conditions[0];
+    const conditionReport = appliedCondition
+        ? {
+            id: appliedCondition.id,
+            name: LYRIAN_CONDITION_CATALOG[appliedCondition.id]?.name,
+            value: appliedCondition.value,
+            duration: args.applyConditionRounds,
+            source: args.actorId
+        }
+        : null;
+
+    if (success && (args.successDamage || conditionReport)) {
+        let baseDamage = 0;
+        if (args.successDamage) {
+            const damageRoll = rollDice(args.successDamage, rng);
+            baseDamage = criticalSuccess ? damageRoll.total * 2 : damageRoll.total;
+            result.damage = baseDamage;
+            result.damageType = args.damageType ?? 'physical';
+        }
+        const damageType: string = args.damageType ?? 'physical';
+
+        for (let i = 0; i < (args.targetIds?.length ?? 0); i++) {
+            const targetId = args.targetIds![i];
+            const target = damageTargets[i] ?? charRepo.findById(targetId);
+            const targetRecord = (target ?? {}) as Record<string, any>;
+
+            // Save (P7.3): 2d10 + Toughness vs Potency. The declared
+            // savingThrowDc is the GM potency; the default is 11 + Focus.
+            let save: ReturnType<typeof resolveLyrianSave> | undefined;
+            let saved = false;
+            if (args.savingThrowDc !== undefined
+                || args.savingThrowAbility !== undefined
+                || args.halfDamageOnSave !== undefined) {
+                save = resolveLyrianSave({
+                    casterFocus: actorFocus,
+                    potencyBonus: args.savingThrowDc !== undefined
+                        ? args.savingThrowDc - 11 - actorFocus
+                        : undefined,
+                    targetToughness: targetRecord.mainStats?.toughness ?? 0,
+                    effectOnSuccess: args.halfDamageOnSave ? 'half' : 'none',
+                    rollD10: () => Math.floor(rng() * 10) + 1
+                });
+                saved = save.succeeded;
+            }
+
+            // Damage scaling: save effect first, then the Lyrian resistance
+            // hierarchy (immunity > resistance > vulnerability; true damage
+            // only stops at 'true').
+            let targetDamage = args.successDamage ? baseDamage : 0;
+            const damageModifiers: Array<{ kind: string; detail: string }> = [];
+            if (saved && save) {
+                if (save.effect === 'half') targetDamage = Math.floor(targetDamage / 2);
+                else if (save.effect === 'none') targetDamage = 0;
+            }
+            if (args.successDamage && target && targetDamage > 0) {
+                const immunities = (targetRecord.immunities as string[] | undefined) ?? [];
+                const resistances = (targetRecord.resistances as string[] | undefined) ?? [];
+                const vulnerabilities = (targetRecord.vulnerabilities as string[] | undefined) ?? [];
+                if (immunities.some((modifier) => matchesDamageType(damageType, modifier))) {
+                    damageModifiers.push({ kind: 'immunity', detail: damageType });
+                    targetDamage = 0;
+                } else if (resistances.some((modifier) => matchesDamageType(damageType, modifier))) {
+                    damageModifiers.push({ kind: 'resistance', detail: damageType });
+                    targetDamage = Math.floor(targetDamage / 2);
+                } else if (vulnerabilities.some((modifier) => matchesDamageType(damageType, modifier))) {
+                    damageModifiers.push({ kind: 'vulnerability', detail: damageType });
+                    targetDamage *= 2;
+                }
+            }
+
+            // The condition lands on unsaved targets (legacy rule).
+            const condition = !saved && conditionReport ? conditionReport : undefined;
+
+            const hpBefore = target?.hp;
+            const hpAfter = target && targetDamage > 0
+                ? Math.max(0, (hpBefore ?? 0) - targetDamage)
+                : hpBefore;
+
+            const entry: Record<string, unknown> = {
+                id: targetId,
+                name: target?.name,
+                damage: targetDamage,
+                saved,
+                applied: Boolean(target),
+                hpBefore,
+                hpAfter
+            };
+            if (args.successDamage) {
+                entry.baseDamage = baseDamage;
+                entry.damageType = damageType;
+                if (damageModifiers.length > 0) entry.damageModifiers = damageModifiers;
+            }
+            if (save) entry.save = save;
+            if (condition) entry.condition = condition;
+            targets.push(entry);
+
+            // Sheet patches — one update per target inside the commit.
+            if (target) {
+                const patch: Record<string, unknown> = {};
+                if (hpAfter !== hpBefore) patch.hp = hpAfter;
+                if (condition) {
+                    const mirror: Record<string, unknown> = { name: condition.id, source: args.actorId };
+                    if (args.applyConditionRounds !== undefined) mirror.duration = args.applyConditionRounds;
+                    patch.conditions = [...((targetRecord.conditions as unknown[]) ?? []), mirror];
+                }
+                if (Object.keys(patch).length > 0) targetPatches.set(targetId, patch);
+            }
+        }
+    } else if (!success && criticalFailure && args.failureDamage) {
+        const selfDamage = rollDice(args.failureDamage, rng);
+        result.selfDamage = selfDamage.total;
+    }
+
+    if (targets.length > 0) result.targets = targets;
+
+    // 7. Commit EVERYTHING in one transaction (unit of work): target HP +
+    //    condition mirrors, actor mana + injury, encounter participant RP +
+    //    Secret Art / encounter-phase allowances.
+    const commit = db.transaction(() => {
+        for (const [targetId, patch] of targetPatches) {
+            charRepo.update(targetId, patch as any);
+        }
+        const actorPatch: Record<string, unknown> = {};
+        if (args.manaCost !== undefined) actorPatch.mana = actorMana - args.manaCost;
+        if (injury) {
+            actorPatch.injuries = [
+                ...((actorRecord.injuries as unknown[]) ?? []),
+                { id: injury.id, type: injury.type, name: injury.name, effect: injury.effect }
+            ];
+        }
+        if (Object.keys(actorPatch).length > 0) charRepo.update(args.actorId, actorPatch as any);
+        if (participant && encounterState) {
+            if (args.rpCost !== undefined) participant.rp = (participant.rp ?? 0) - args.rpCost;
+            if (args.consumesSecretArt) participant.usedSecretArtThisEncounter = true;
+            if (args.consumesEncounterStartOrConclusion === 'encounter_start') participant.usedEncounterStartAction = true;
+            if (args.consumesEncounterStartOrConclusion === 'encounter_conclusion') participant.usedEncounterConclusionAction = true;
+            new EncounterRepository(db).saveState(args.encounterId!, encounterState);
+        }
+    });
+    commit();
+
+    // 8. Cost report.
+    const costs: Record<string, unknown> = {};
+    if (args.rpCost !== undefined) {
+        costs.rp = {
+            spent: args.rpCost,
+            remaining: (rpPool ?? 0) - args.rpCost,
+            source: rpSource,
+            persisted: Boolean(participant)
+        };
+    }
+    if (args.manaCost !== undefined) {
+        costs.mana = { spent: args.manaCost, remaining: actorMana - args.manaCost };
+    }
+    if (args.consumesSecretArt) {
+        costs.secretArt = { consumed: true, encounterTracked: Boolean(participant) };
+    }
+    if (args.consumesEncounterStartOrConclusion) {
+        costs.encounterPhaseAction = {
+            consumed: args.consumesEncounterStartOrConclusion,
+            encounterTracked: Boolean(participant)
+        };
+    }
+    if (injury) costs.injury = injury;
+    if (Object.keys(costs).length > 0) result.costs = costs;
 
     return result;
 }
@@ -769,6 +1191,15 @@ STUNT (Rule of Cool):
 - Use effectType: "damage" with successDamage/failureDamage when the stunt should cause harm
 - If successDamage is supplied, targetIds is required and every target must exist; the committed HP changes are returned in targets[]
 
+LYRIAN STUNTS (P7.6 — auto-routed when the actor carries a Lyrian sheet or the skill is a Lyrian skill):
+- Skill check: resolveSkillCheck — d20 + affiliated SubStat + Skill points + highest Expertise vs DC ("meets or exceeds"); Astra stage 3+ auto-fails Perception, stage 4+ Reason-affiliated skills; starvation -1/SubStat
+- Lyrian-only skills (riding, roguecraft, artifice, magic, ...) route here even for legacy actors; 5e-only skills (acrobatics, ...) error on the Lyrian path
+- Saves: 2d10 + Toughness vs Potency (P7.3) — savingThrowDc is the GM-declared Potency, default 11 + caster Focus; halfDamageOnSave halves on a succeeded save
+- Damage types: Lyrian hierarchical types (physical/slashing/.../true) with immunity > resistance > vulnerability matching; true damage only stops at 'true'
+- Conditions: Lyrian catalog ids (bleeding, burning, toxic, ...) via applyCondition; applyConditionValue = X for parameterized conditions; applyConditionRounds = duration; mirrored onto the target sheet
+- GM-demanded stunt costs (rulebook L958-960): rpCost, manaCost, consumesSecretArt, consumesEncounterStartOrConclusion ("encounter_start"|"encounter_conclusion"), inflictsInjury (1d10 injury table on the actor) — validated before rolling, deducted in the same unit of work
+- seed for reproducible stunts; situationalModifiers for GM-granted flat modifiers (Lyrian checks have no advantage/disadvantage)
+
 CUSTOM EFFECTS (apply_effect):
 - Required: targetId, targetType, name, category, mechanics[], durationType
 - mechanics[] = { type, value, condition? } — type is a CLOSED ENUM, value is a number (bonuses) or string (typed effects like "fire")
@@ -801,9 +1232,19 @@ ARCANE SYNTHESIS:
         failureDamage: z.string().optional(),
         damageType: z.string().optional(),
         applyCondition: z.string().optional(),
+        applyConditionValue: z.number().optional(),
+        applyConditionRounds: z.number().optional(),
         savingThrowAbility: z.string().optional(),
         savingThrowDc: z.number().optional(),
         halfDamageOnSave: z.boolean().optional(),
+        // P7.6 — Lyrian stunt knobs + GM-demanded resource costs
+        situationalModifiers: z.number().optional(),
+        seed: z.string().optional(),
+        rpCost: z.number().optional(),
+        manaCost: z.number().optional(),
+        consumesSecretArt: z.boolean().optional(),
+        consumesEncounterStartOrConclusion: z.string().optional(),
+        inflictsInjury: z.boolean().optional(),
         // Effect params
         targetId: z.string().optional(),
         targetType: z.string().optional(),
@@ -871,8 +1312,39 @@ export async function handleImprovisationManage(args: unknown, _ctx: SessionCont
                     'DC': parsed.dc,
                     'Result': parsed.criticalSuccess ? 'CRITICAL SUCCESS!' : parsed.criticalFailure ? 'CRITICAL FAILURE!' : parsed.success ? 'Success' : 'Failure'
                 });
+                // P7.6 — Lyrian stunt detail lines.
+                if (parsed.ruleset === 'lyrian' && parsed.skillCheck) {
+                    const sc = parsed.skillCheck;
+                    output += `\nLyrian skill check: d20(${sc.roll}) + SubStat ${sc.subStatBonus} + Skill ${sc.skillPoints}`;
+                    if (sc.appliedExpertise) output += ` + Expertise ${sc.appliedExpertise.bonus} (${sc.appliedExpertise.topic})`;
+                    if (sc.modifiers) output += ` + ${sc.modifiers} situational`;
+                    output += ` = ${sc.total} vs DC ${sc.dc} (margin ${sc.margin})`;
+                    if (sc.autoFailedReason) output += ` — AUTO-FAIL: ${sc.autoFailedReason}`;
+                    output += '\n';
+                }
                 if (parsed.damage) output += `\nDamage: ${parsed.damage} ${parsed.damageType}\n`;
                 if (parsed.selfDamage) output += `\nBackfire damage: ${parsed.selfDamage}\n`;
+                for (const t of (parsed.targets ?? []) as Array<Record<string, any>>) {
+                    if (t.save) {
+                        output += `  Save (${t.name ?? t.id}): 2d10[${t.save.dice.join(', ')}] + ${t.save.targetBonus} = ${t.save.saveTotal} vs Potency ${t.save.potency} — ${t.save.succeeded ? 'saved' : 'failed'}\n`;
+                    }
+                    if (t.damageModifiers?.length) {
+                        output += `  ${t.name ?? t.id}: ${t.damageModifiers.map((m: { kind: string; detail: string }) => `${m.kind} (${m.detail})`).join(', ')} → ${t.damage} damage\n`;
+                    }
+                    if (t.condition) {
+                        output += `  ${t.name ?? t.id}: ${t.condition.name}${t.condition.value > 1 ? `(${t.condition.value})` : ''}\n`;
+                    }
+                }
+                if (parsed.costs) {
+                    output += '\nStunt costs:\n';
+                    if (parsed.costs.rp) output += `  RP: ${parsed.costs.rp.spent} spent, ${parsed.costs.rp.remaining} remaining (${parsed.costs.rp.source})\n`;
+                    if (parsed.costs.mana) output += `  Mana: ${parsed.costs.mana.spent} spent, ${parsed.costs.mana.remaining} remaining\n`;
+                    if (parsed.costs.secretArt) output += `  Secret Art consumed${parsed.costs.secretArt.encounterTracked ? '' : ' (not encounter-tracked)'}\n`;
+                    if (parsed.costs.encounterPhaseAction) {
+                        output += `  ${parsed.costs.encounterPhaseAction.consumed === 'encounter_start' ? 'Encounter Start' : 'Encounter Conclusion'} action consumed${parsed.costs.encounterPhaseAction.encounterTracked ? '' : ' (not encounter-tracked)'}\n`;
+                    }
+                    if (parsed.costs.injury) output += `  Injury: ${parsed.costs.injury.name} (1d10: ${parsed.costs.injury.roll}) — ${parsed.costs.injury.effect}\n`;
+                }
                 break;
 
             case 'apply_effect':

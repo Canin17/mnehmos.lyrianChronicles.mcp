@@ -204,6 +204,10 @@ export const LyrianParticipantStateShape = {
     usedSecretArtThisEncounter: z.boolean().optional()
         .describe('Secret Art: "1 ability with this keyword per encounter"'),
     usedMiracleThisEncounter: z.boolean().optional().describe('Miracle: "1 Miracle per encounter"'),
+    usedEncounterStartAction: z.boolean().optional()
+        .describe('Encounter Start action allowance burned this encounter — P7.6 stunt cost (canon: "Each character can only use one Encounter Start ability")'),
+    usedEncounterConclusionAction: z.boolean().optional()
+        .describe('Encounter Conclusion action allowance burned this encounter — P7.6 stunt cost (canon: "Players may use a single Encounter Conclusion action each")'),
     circuitReductionUsed: z.boolean().optional()
         .describe('Circuit: "The first time each combat you use an ability with this keyword, the mana cost is reduced by 1" — true once ANY Circuit-keyword ability has taken its first-use reduction this combat'),
     activeStance: z.string().nullable().optional().describe('Active Stance ability id (only 1 Stance at a time)'),
@@ -261,7 +265,8 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'isDowned',
     'isMortallyWounded', 'isSurprised', 'winsInitiativeTies',
     'downedCountThisCombat', 'playingDead', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
-    'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'circuitReductionUsed',
+    'usedSecretArtThisEncounter', 'usedMiracleThisEncounter',
+    'usedEncounterStartAction', 'usedEncounterConclusionAction', 'circuitReductionUsed',
     'activeStance',
     'activeSong', 'activeTransformation', 'activeUpkeeps', 'preparedAction',
     'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn',
@@ -345,6 +350,9 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         usedHalfRapidTargets: p.usedHalfRapidTargets ?? {},
         usedSecretArtThisEncounter: p.usedSecretArtThisEncounter ?? false,
         usedMiracleThisEncounter: p.usedMiracleThisEncounter ?? false,
+        // P7.6 — encounter-phase action allowances (stunt costs).
+        usedEncounterStartAction: p.usedEncounterStartAction ?? false,
+        usedEncounterConclusionAction: p.usedEncounterConclusionAction ?? false,
         circuitReductionUsed: p.circuitReductionUsed ?? false,
         activeStance: p.activeStance ?? null,
         activeSong: p.activeSong ?? null,

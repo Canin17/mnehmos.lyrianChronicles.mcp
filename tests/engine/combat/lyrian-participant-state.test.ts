@@ -59,6 +59,8 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     usedAbilitiesThisRound: ['Throw Rock'],
     usedHalfRapidTargets: { 'half-rapid-1': ['hero-1', 'hero-2'] },
     usedSecretArtThisEncounter: true, usedMiracleThisEncounter: false,
+    // P7.6 — encounter-phase action allowances (stunt costs).
+    usedEncounterStartAction: true, usedEncounterConclusionAction: true,
     circuitReductionUsed: true,
     activeStance: 'Bear Stance', activeSong: null, activeTransformation: 'Dire Shape',
     activeUpkeeps: [
@@ -154,6 +156,9 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.usedHalfRapidTargets).toEqual({});
         expect(p.usedSecretArtThisEncounter).toBe(false);
         expect(p.usedMiracleThisEncounter).toBe(false);
+        // P7.6: Encounter Start / Conclusion allowances are once per encounter.
+        expect(p.usedEncounterStartAction).toBe(false);
+        expect(p.usedEncounterConclusionAction).toBe(false);
         // P7.4: Circuit first-use reduction is once per combat.
         expect(p.circuitReductionUsed).toBe(false);
         expect(p.activeStance).toBeNull();
@@ -202,6 +207,7 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
             usedAbilitiesThisRound: ['Heavy Attack'],
             usedHalfRapidTargets: { 'half-rapid-1': ['hero-1'] },
             usedSecretArtThisEncounter: true, usedMiracleThisEncounter: true,
+            usedEncounterStartAction: true, usedEncounterConclusionAction: true,
             activeStance: 'Bear Stance', activeSong: 'War Song', activeTransformation: 'Dire Shape',
             activeUpkeeps: [{ id: 'upkeep-1', name: 'Grapple', apCost: 4 }],
             preparedAction: { trigger: 'enemy enters reach', actionId: 'opportunity-attack' },
@@ -229,6 +235,8 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.usedHalfRapidTargets).toEqual({ 'half-rapid-1': ['hero-1'] });
         expect(p.usedSecretArtThisEncounter).toBe(true);
         expect(p.usedMiracleThisEncounter).toBe(true);
+        expect(p.usedEncounterStartAction).toBe(true);
+        expect(p.usedEncounterConclusionAction).toBe(true);
         expect(p.activeStance).toBe('Bear Stance');
         expect(p.activeSong).toBe('War Song');
         expect(p.activeTransformation).toBe('Dire Shape');
