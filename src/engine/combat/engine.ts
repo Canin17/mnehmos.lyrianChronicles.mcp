@@ -19,12 +19,30 @@ import {
 import {
     tickStartOfTurnConditions,
     tickEndOfTurnConditions,
+    applyLyrianCondition as applyLyrianConditionPure,
+    removeLyrianCondition as removeLyrianConditionPure,
+    clearBurningAction as clearBurningActionPure,
     type ActiveLyrianCondition,
+    type LyrianConditionApplyInput,
+    type LyrianConditionApplyResult,
+    type LyrianConditionClearBurningOptions,
+    type LyrianConditionClearBurningResult,
+    type LyrianConditionId,
+    type LyrianConditionRemoveOptions,
+    type LyrianConditionRemoveResult,
     type LyrianConditionRng,
     type LyrianConditionTickActor,
     type LyrianConditionTickResourceModifiers,
     type LyrianConditionTickResult
 } from './lyrian-conditions.js';
+import {
+    evaluateDownedState,
+    resolveDownedAction,
+    LYRIAN_DOWNED_ACTIONS,
+    type DownedActionEffects,
+    type LyrianCombatStatus,
+    type LyrianDownedAction
+} from './encounter-conclusion.js';
 import {
     LYRIAN_DEFAULT_SPEED_FT,
     LYRIAN_RELEASE_ALLY_AP_COST,
@@ -1434,13 +1452,22 @@ export class CombatEngine {
         if (participant) {
             // Damage never heals: a negative amount is no damage at all.
             damage = Math.max(0, damage);
-            participant.hp = Math.max(0, participant.hp - damage);
+            // P6.8: Lyrian HP goes negative — "If a character is reduced to
+            // negative their max hit points they are mortally wounded". The
+            // legacy 5e path clamps at 0 (death saves).
+            const lyrian = this.state.ruleset === 'lyrian';
+            participant.hp = lyrian
+                ? participant.hp - damage
+                : Math.max(0, participant.hp - damage);
             this.emit('combat', {
                 type: 'damage_applied',
                 participantId,
                 amount: damage,
                 newHp: participant.hp
             });
+            // P6.8: Downed / Mortal Wound transitions on every Lyrian damage
+            // application (condition ticks, falls, grit, ...).
+            if (lyrian) this.applyLyrianDownedTransitions(participantId);
         }
     }
 
@@ -1471,6 +1498,12 @@ export class CombatEngine {
                 amount,
                 newHp: participant.hp
             });
+
+            // P6.8: recovery — a Lyrian character healed above 0 HP is active
+            // again; the downed count persists as the per-combat injury record.
+            if (this.state.ruleset === 'lyrian') {
+                this.applyLyrianDownedTransitions(participantId);
+            }
         }
     }
 
@@ -1811,6 +1844,17 @@ export class CombatEngine {
         participant.attackedSinceLastTurn = false;
         participant.lyrianActionsThisTurn = [];
 
+        // P6.8: "If they are still mortally wounded at the start of their
+        // turn, any effects they have active or applied automatically vanish."
+        if (participant.isMortallyWounded === true) {
+            participant.lyrianConditions = [];
+            participant.conditions = [];
+            this.emit('combat', {
+                type: 'lyrian_mortal_wound_effects_vanished',
+                participantId: participant.id
+            });
+        }
+
         const conditions = participant.lyrianConditions ?? [];
         if (conditions.length === 0) return undefined;
         const tick = tickStartOfTurnConditions(
@@ -2034,9 +2078,18 @@ export class CombatEngine {
     nextTurnWithConditions(): CombatParticipant | null {
         if (!this.state) return null;
 
+        // P6.8: a Lyrian downed character is NOT dead — "downed players may
+        // still use actions with the 'downed' keyword" — so they keep their
+        // turn (and their condition ticks). Only the truly dead are skipped;
+        // legacy 5e keeps the hp <= 0 skip.
+        const isSkipped = (p: CombatParticipant): boolean =>
+            this.state?.ruleset === 'lyrian'
+                ? p.isDead === true || (p.hp <= 0 && p.isDowned !== true)
+                : p.hp <= 0;
+
         // Process end-of-turn conditions for current participant (if not LAIR)
         const currentParticipant = this.getCurrentParticipant();
-        if (currentParticipant && currentParticipant.hp > 0) {
+        if (currentParticipant && !isSkipped(currentParticipant)) {
             this.processEndOfTurnConditions(currentParticipant);
         }
 
@@ -2059,12 +2112,12 @@ export class CombatEngine {
             // Exit if we found a living participant or exhausted all options
         } while (
             newParticipant && 
-            newParticipant.hp <= 0 && 
+            isSkipped(newParticipant) && 
             iterations < maxIterations
         );
 
         // Process start-of-turn conditions for new current participant (if alive)
-        if (newParticipant && newParticipant.hp > 0) {
+        if (newParticipant && !isSkipped(newParticipant)) {
             this.processStartOfTurnConditions(newParticipant);
         }
 
@@ -2937,4 +2990,394 @@ export class CombatEngine {
             rollDie: (sides: number) => this.rng.roll(`1d${sides}`)
         };
     }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // P6.8 — DOWNED / MORTAL WOUND TRANSITIONS (encounter-conclusion wiring)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * P6.8: Evaluate a Lyrian participant's HP against the Downed / Mortally
+     * Wounded thresholds and persist the result:
+     *   - grunt at hp <= 0: instant death ("grunts always instantly die if
+     *     they are reduced to 0") — carried on the 5e isDead flag until
+     *     P12.4 removes 5e death saves;
+     *   - non-grunt at hp <= 0: Downed + Prone, `downedCountThisCombat`
+     *     incremented on a FRESH downing — healing above 0 HP recovers the
+     *     character but keeps the count (the per-combat injury record);
+     *   - non-grunt at hp <= -maxHp: Mortally Wounded (superset of Downed).
+     *
+     * Idempotent — applyDamage/heal call it after every application.
+     */
+    applyLyrianDownedTransitions(participantId: string): LyrianDownedTransitionResult {
+        if (!this.state) return { ok: false, participantId, error: 'No active combat' };
+        const participant = this.state.participants.find(p => p.id === participantId);
+        if (!participant) {
+            return { ok: false, participantId, error: `Participant ${participantId} not found` };
+        }
+        if (this.state.ruleset !== 'lyrian') {
+            return {
+                ok: false, participantId,
+                error: 'Downed/Mortal Wound transitions are Lyrian (P6.8) — this encounter runs the legacy 5e ruleset'
+            };
+        }
+
+        const wasDowned = participant.isDowned === true || participant.isMortallyWounded === true;
+        const result = evaluateDownedState({
+            unitTier: participant.unitTier ?? 'pc',
+            hp: participant.hp,
+            maxHp: participant.maxHp,
+            downedCountThisCombat: participant.downedCountThisCombat ?? 0,
+            alreadyDowned: wasDowned
+        });
+
+        participant.isDowned = result.downed;
+        participant.isMortallyWounded = result.mortallyWounded;
+        participant.downedCountThisCombat = result.downedCountThisCombat;
+        if (result.dead) {
+            // Grunt instant death — the 5e isDead flag carries it (P12.4).
+            participant.isDead = true;
+        }
+
+        let proneApplied = false;
+        if (result.downed && !this.hasCondition(participantId, ConditionType.PRONE)) {
+            this.applyCondition(participantId, {
+                type: ConditionType.PRONE,
+                durationType: DurationType.PERMANENT,
+                sourceId: 'downed'
+            });
+            proneApplied = true;
+        }
+
+        this.emit('combat', {
+            type: 'lyrian_downed_state',
+            participantId,
+            status: result.status,
+            newlyDowned: result.newlyDowned,
+            downedCountThisCombat: result.downedCountThisCombat,
+            recovered: wasDowned && result.status === 'active'
+        });
+
+        return {
+            ok: true,
+            participantId,
+            status: result.status,
+            downed: result.downed,
+            mortallyWounded: result.mortallyWounded,
+            dead: result.dead,
+            newlyDowned: result.newlyDowned,
+            downedCountThisCombat: result.downedCountThisCombat,
+            proneApplied,
+            recovered: wasDowned && result.status === 'active',
+            breakdown: result.breakdown
+        };
+    }
+
+    /**
+     * P6.8: Resolve one of the four Downed Actions (rulebook L866-876) for a
+     * Lyrian participant: Crawl (2 AP, 5ft while Prone), Grit (2 AP, heal 4),
+     * Play Dead (4 AP, feign death), Throw Rock (2 AP, 2 damage at a target
+     * up to 40ft, Sure Hit/Full Pierce). The pure engine validates (dead /
+     * mortally wounded / not downed / AP / range); this method pays the AP
+     * and applies the resolved effects to the live state.
+     */
+    useLyrianDownedAction(
+        participantId: string,
+        action: LyrianDownedAction,
+        options: LyrianDownedActionOptions = {}
+    ): LyrianDownedActionResult {
+        const empty: LyrianDownedActionResult = {
+            ok: false, action, apSpent: 0, apRemaining: null,
+            effects: {}, message: '', breakdown: []
+        };
+        if (!this.state) return { ...empty, error: 'No active combat' };
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) return { ...empty, error: `Participant ${participantId} not found` };
+        if (this.state.ruleset !== 'lyrian') {
+            return {
+                ...empty,
+                error: 'Downed actions are Lyrian (P6.8) — this encounter runs the legacy 5e ruleset'
+            };
+        }
+
+        // The transitions are the single source of truth for the downed /
+        // mortally wounded / dead flags — sync them from current HP first.
+        this.applyLyrianDownedTransitions(participantId);
+
+        // "This state ends when you take any action other than Play Dead."
+        let playingDeadEnded: boolean | undefined;
+        if (actor.playingDead === true && action !== 'play_dead') {
+            actor.playingDead = false;
+            playingDeadEnded = true;
+        }
+
+        // Throw Rock range: the declared target's distance (Chebyshev * 5ft).
+        let targetDistanceFt = options.targetDistanceFt;
+        if (targetDistanceFt === undefined && options.targetId) {
+            const target = this.state.participants.find(p => p.id === options.targetId);
+            if (target?.position && actor.position) {
+                targetDistanceFt = Math.max(
+                    Math.abs(target.position.x - actor.position.x),
+                    Math.abs(target.position.y - actor.position.y)
+                ) * 5;
+            }
+        }
+
+        const result = resolveDownedAction({
+            action,
+            downed: actor.isDowned === true,
+            mortallyWounded: actor.isMortallyWounded === true,
+            dead: actor.isDead === true,
+            ap: actor.ap ?? 0,
+            hp: actor.hp,
+            maxHp: actor.maxHp,
+            targetDistanceFt
+        });
+        if (!result.resolved) {
+            return {
+                ...empty,
+                error: result.reason ?? 'Downed action rejected',
+                playingDeadEnded,
+                breakdown: result.breakdown
+            };
+        }
+
+        actor.ap = (actor.ap ?? 0) - result.apCost;
+
+        if (action === 'crawl' && options.targetPosition && actor.position) {
+            actor.position = {
+                ...options.targetPosition,
+                ...(actor.position.z !== undefined ? { z: actor.position.z } : {})
+            };
+        }
+        if (action === 'grit' && result.effects.healAmount !== undefined) {
+            // The heal hook re-runs the transitions: Grit above 0 HP recovers.
+            this.heal(participantId, result.effects.healAmount);
+        }
+        if (action === 'play_dead') {
+            actor.playingDead = true;
+        }
+        if (action === 'throw_rock' && options.targetId && result.effects.damage !== undefined) {
+            // Sure Hit / Full Pierce — no roll; the target's own downed
+            // transitions fire through applyDamage.
+            this.applyDamage(options.targetId, result.effects.damage);
+        }
+
+        const canon = LYRIAN_DOWNED_ACTIONS[action];
+        this.emit('combat', {
+            type: 'lyrian_downed_action',
+            participantId,
+            action,
+            apSpent: result.apCost
+        });
+        return {
+            ok: true,
+            action,
+            apSpent: result.apCost,
+            apRemaining: actor.ap ?? 0,
+            effects: result.effects,
+            playingDeadEnded,
+            message: `${actor.name} uses ${canon.name} (${result.apCost} AP)`,
+            breakdown: result.breakdown
+        };
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // P6.9 — LYRIAN CONDITIONS WIRING (lyrian-conditions persistence)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    /**
+     * P6.9: Apply a Lyrian condition to a participant. The pure engine owns
+     * the transitions (stacking suppression, parameterized values, the
+     * immediate AP/RP losses of Daze/Stun/Weakened/Shaken); this method
+     * persists the result onto the participant and applies the resource
+     * deltas to the pools. The start/end-of-turn ticks (advance) then run it.
+     */
+    lyrianApplyCondition(
+        participantId: string,
+        input: LyrianConditionApplyInput
+    ): LyrianConditionParticipantApplyResult {
+        if (!this.state) {
+            return { ok: false, participantId, conditions: [], applied: false, error: 'No active combat' };
+        }
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return {
+                ok: false, participantId, conditions: [], applied: false,
+                error: `Participant ${participantId} not found`
+            };
+        }
+        if (this.state.ruleset !== 'lyrian') {
+            return {
+                ok: false, participantId, conditions: actor.lyrianConditions ?? [], applied: false,
+                error: 'Lyrian conditions require a Lyrian encounter (P6.9) — this encounter runs the legacy 5e ruleset'
+            };
+        }
+
+        const result = applyLyrianConditionPure(actor.lyrianConditions ?? [], {
+            ...input,
+            currentAp: input.currentAp ?? actor.ap ?? 0,
+            currentRp: input.currentRp ?? actor.rp ?? 0,
+            maxAp: input.maxAp ?? actor.maxAp
+        });
+        actor.lyrianConditions = result.conditions;
+        if (result.apDelta) {
+            actor.ap = Math.max(0, (actor.ap ?? 0) + result.apDelta);
+        }
+        if (result.rpDelta) {
+            actor.rp = Math.max(0, (actor.rp ?? 0) + result.rpDelta);
+        }
+        this.emit('combat', {
+            type: 'lyrian_condition_applied',
+            participantId,
+            conditionId: input.id,
+            applied: result.applied,
+            reason: result.reason
+        });
+        return { ...result, ok: true, participantId };
+    }
+
+    /**
+     * P6.9: Remove a Lyrian condition (Petrify only by effects that
+     * explicitly state it). Stun/Weakened refund the RP lost to the effect.
+     */
+    lyrianRemoveCondition(
+        participantId: string,
+        conditionId: LyrianConditionId,
+        options?: LyrianConditionRemoveOptions
+    ): LyrianConditionParticipantRemoveResult {
+        if (!this.state) {
+            return { ok: false, participantId, conditions: [], removed: false, error: 'No active combat' };
+        }
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) {
+            return {
+                ok: false, participantId, conditions: [], removed: false,
+                error: `Participant ${participantId} not found`
+            };
+        }
+        if (this.state.ruleset !== 'lyrian') {
+            return {
+                ok: false, participantId, conditions: actor.lyrianConditions ?? [], removed: false,
+                error: 'Lyrian conditions require a Lyrian encounter (P6.9) — this encounter runs the legacy 5e ruleset'
+            };
+        }
+
+        const result = removeLyrianConditionPure(actor.lyrianConditions ?? [], conditionId, options);
+        actor.lyrianConditions = result.conditions;
+        if (result.rpRefund !== undefined) {
+            actor.rp = (actor.rp ?? 0) + result.rpRefund;
+            if (actor.maxRp !== undefined) {
+                actor.rp = Math.min(actor.maxRp, actor.rp);
+            }
+        }
+        this.emit('combat', {
+            type: 'lyrian_condition_removed',
+            participantId,
+            conditionId,
+            removed: result.removed,
+            rpRefund: result.rpRefund
+        });
+        return { ...result, ok: true, participantId };
+    }
+
+    /**
+     * P6.9: "A Burning character ... may spend 1 AP to remove this effect."
+     * Hellfire functions like Burning but the 1-AP removal locks once the
+     * target's next turn has ended (unless Burning-immune).
+     */
+    lyrianClearBurning(
+        participantId: string,
+        options?: LyrianConditionClearBurningOptions
+    ): LyrianConditionParticipantClearBurningResult {
+        const gates = (error?: string): LyrianConditionParticipantClearBurningResult => ({
+            ok: false, participantId, conditions: [], cleared: null, apSpent: 0,
+            apRemaining: null as unknown as number, error
+        });
+        if (!this.state) return gates('No active combat');
+        const actor = this.state.participants.find(p => p.id === participantId);
+        if (!actor) return gates(`Participant ${participantId} not found`);
+        if (this.state.ruleset !== 'lyrian') {
+            return {
+                ...gates('Lyrian conditions require a Lyrian encounter (P6.9) — this encounter runs the legacy 5e ruleset'),
+                conditions: actor.lyrianConditions ?? []
+            };
+        }
+
+        const result = clearBurningActionPure(actor.lyrianConditions ?? [], actor.ap ?? 0, options);
+        actor.lyrianConditions = result.conditions;
+        actor.ap = Math.max(0, (actor.ap ?? 0) - result.apSpent);
+        this.emit('combat', {
+            type: 'lyrian_burning_cleared',
+            participantId,
+            cleared: result.cleared,
+            apSpent: result.apSpent
+        });
+        return { ...result, ok: true, participantId, apRemaining: actor.ap ?? 0 };
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P6.8b — DOWNED / MORTAL WOUND / CONDITIONS WIRING result shapes
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Result of {@link CombatEngine.applyLyrianDownedTransitions}. */
+export interface LyrianDownedTransitionResult {
+    ok: boolean;
+    error?: string;
+    participantId: string;
+    status?: LyrianCombatStatus;
+    downed?: boolean;
+    mortallyWounded?: boolean;
+    dead?: boolean;
+    newlyDowned?: boolean;
+    downedCountThisCombat?: number;
+    proneApplied?: boolean;
+    recovered?: boolean;
+    breakdown?: string[];
+}
+
+/** Options for {@link CombatEngine.useLyrianDownedAction}. */
+export interface LyrianDownedActionOptions {
+    /** Throw Rock target (range validation + damage application). */
+    targetId?: string;
+    /** Crawl destination (up to 5ft, remains Prone). */
+    targetPosition?: { x: number; y: number };
+    /** Override the computed Throw Rock target distance (ft). */
+    targetDistanceFt?: number;
+}
+
+/** Result of {@link CombatEngine.useLyrianDownedAction}. */
+export interface LyrianDownedActionResult {
+    ok: boolean;
+    error?: string;
+    action: LyrianDownedAction;
+    apSpent: number;
+    apRemaining: number | null;
+    effects: DownedActionEffects;
+    /** True when Play Dead's state ended because another action was taken. */
+    playingDeadEnded?: boolean;
+    message: string;
+    breakdown: string[];
+}
+
+/** Result of {@link CombatEngine.lyrianApplyCondition}. */
+export interface LyrianConditionParticipantApplyResult extends LyrianConditionApplyResult {
+    ok: boolean;
+    error?: string;
+    participantId: string;
+}
+
+/** Result of {@link CombatEngine.lyrianRemoveCondition}. */
+export interface LyrianConditionParticipantRemoveResult extends LyrianConditionRemoveResult {
+    ok: boolean;
+    error?: string;
+    participantId: string;
+}
+
+/** Result of {@link CombatEngine.lyrianClearBurning}. */
+export interface LyrianConditionParticipantClearBurningResult extends LyrianConditionClearBurningResult {
+    ok: boolean;
+    error?: string;
+    participantId: string;
+    apRemaining: number;
 }

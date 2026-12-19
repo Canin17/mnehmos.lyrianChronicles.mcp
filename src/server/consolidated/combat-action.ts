@@ -24,7 +24,9 @@ const ACTIONS = [
     'block', 'defend', 'prepare', 'retreat', 'stand', 'crawl', 'push', 'grapple',
     'interact_object', 'drop_object', 'grab_ally', 'aurasense', 'mount', 'dismount',
     'hide', 'sneak', 'hunker_down', 'overwatch', 'search', 'escape_map', 'stride',
-    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack'
+    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack',
+    // P6.8 — Downed Actions (rulebook L866-876).
+    'grit', 'play_dead', 'throw_rock'
 ] as const;
 type CombatAction = typeof ACTIONS[number];
 
@@ -118,7 +120,9 @@ const LYRIAN_PLAIN_ACTION_NAMES = [
     'block', 'defend', 'stand', 'crawl', 'push', 'grapple',
     'interact_object', 'drop_object', 'grab_ally', 'aurasense', 'mount', 'dismount',
     'hide', 'sneak', 'hunker_down', 'overwatch', 'search', 'escape_map', 'stride',
-    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack'
+    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack',
+    // P6.8: Downed Actions (crawl already lives in the tactical family above).
+    'grit', 'play_dead', 'throw_rock'
 ] as const;
 
 const LYRIAN_ALIASES: Record<string, string[]> = {
@@ -138,7 +142,9 @@ const LYRIAN_ALIASES: Record<string, string[]> = {
     heavy_attack: ['heavy'],
     precise_attack: ['precise'],
     thrown_attack: ['throw'],
-    opportunity_attack: ['ao_opportunity', 'attack_of_opportunity']
+    opportunity_attack: ['ao_opportunity', 'attack_of_opportunity'],
+    play_dead: ['feign_death'],
+    throw_rock: ['rock']
 };
 
 /**
@@ -559,6 +565,7 @@ Validates spell, rolls damage, applies effects, handles saves - all automatic.
 - Tactical: move (1 AP per Speed), disengage (2 AP), stand (1 AP), crawl (2 AP, 5ft while Prone), push (2 AP, target may spend 1 RP), grapple (4 AP + 4 AP Upkeep, escape power to 8, no Bosses), prepare (1-2 AP, ends turn), interact_object (X AP), drop_object (0 AP), grab_ally (1 AP), aurasense (0 AP, 120ft unit-tier read), mount/dismount (1 AP; DC20 Riding = 0 AP fast variant)
 - Stealth: hide (3 AP — 2 at Stealth +10), sneak (2 AP), hunker_down (2 AP), overwatch (2 AP, 90°/90ft cone), search (2 AP, 30ft + 10ft per +5 Perception). A Hiding attacker marks the Trick Attack (double RP to react)
 - Escape: escape_map (start on a map edge, spend ALL AP as your first action)
+- Downed Actions (P6.8 — while Downed, rulebook L866-876): grit (2 AP, heal 4 HP), play_dead (4 AP, feign death — ends on any other action), throw_rock (2 AP, 2 damage at a target up to 40ft, Sure Hit/Full Pierce); crawl (2 AP, 5ft while Prone) also works while Downed
 - Grunts only: retreat (1 AP), stride (1 AP, double speed) — once per turn
 - Shared names (move/disengage/dodge/prepare/retreat) route by the encounter ruleset — legacy 5e encounters keep their old behaviour.
 

@@ -3,6 +3,12 @@
  * Replaces 7 separate tools for encounter lifecycle management:
  * create_encounter, get_encounter_state, end_encounter, load_encounter,
  * advance_turn, roll_death_save, execute_lair_action
+ *
+ * P6.8b: the Lyrian Encounter Conclusion Phase (`conclude` — 5 steps:
+ * conclusion actions, deaths/stabilization, 1d10 injury table, loot, EXP)
+ * and the Lyrian condition surface (`apply_condition` / `remove_condition`
+ * / `clear_burning`). Lyrian encounters reject the 5e death_save/lair_action
+ * with guiding errors (transitional fallback on legacy until P12.4).
  */
 
 import { z } from 'zod';
@@ -17,13 +23,24 @@ import {
     handleLoadEncounter,
     handleAdvanceTurn,
     handleRollDeathSave,
-    handleExecuteLairAction
+    handleExecuteLairAction,
+    getEncounterRuleset,
+    resolveCombatEngine
 } from '../handlers/combat-handlers.js';
 import { expandCreatureTemplate, listAllTemplates } from '../../data/creature-presets.js';
 import { LyrianParticipantStateShape } from '../../schema/encounter.js';
+import { LYRIAN_INJURY_TYPES, type LyrianInjury } from '../../schema/character.js';
 import { getDomainServices } from '../domain-services.js';
-import { CombatEngine } from '../../engine/combat/engine.js';
+import { CombatEngine, type CombatParticipant } from '../../engine/combat/engine.js';
+import { ConditionType } from '../../engine/combat/conditions.js';
+import { resolveEncounterConclusion } from '../../engine/combat/encounter-conclusion.js';
+import { LYRIAN_CONDITION_IDS } from '../../engine/combat/lyrian-conditions.js';
 import { getCombatManager } from '../state/combat-manager.js';
+import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { ItemRepository } from '../../storage/repos/item.repo.js';
+import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
+import { LyrianProgressionService } from '../../services/lyrian-progression.service.js';
+import { getDb } from '../../storage/index.js';
 import { getAgentRuntime, buildAgentRuntime } from '../../agent/runtime/deps.js';
 import { invokeAgent } from '../../agent/runtime/invoke.js';
 import { ProviderFactory } from '../../agent/provider/factory.js';
@@ -32,7 +49,7 @@ import { ProviderFactory } from '../../agent/provider/factory.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'end', 'load', 'advance', 'death_save', 'lair_action', 'spawn_quick_enemy', 'get_history'] as const;
+const ACTIONS = ['create', 'get', 'end', 'load', 'advance', 'death_save', 'lair_action', 'spawn_quick_enemy', 'get_history', 'conclude', 'apply_condition', 'remove_condition', 'clear_burning'] as const;
 type CombatManageAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -157,6 +174,67 @@ const GetHistorySchema = z.object({
     encounterId: z.string().describe('The ID of the encounter'),
     round: z.number().int().optional().describe('Get actions from a specific round (omit for all)'),
     limit: z.number().int().min(1).max(100).default(20).describe('Max actions to return (default 20)')
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P6.8b — ENCOUNTER CONCLUSION + LYRIAN CONDITIONS
+// ═══════════════════════════════════════════════════════════════════════════
+
+const ConcludeSchema = z.object({
+    action: z.literal('conclude'),
+    encounterId: z.string().describe('The ID of the encounter'),
+    conclusionActions: z.array(z.object({
+        participantId: z.string(),
+        action: z.enum(['draw_mana', 'gather_parts', 'scavenge', 'second_wind', 'treat_conditions']),
+        gatherTargetTier: z.enum(['grunt', 'heroic', 'boss']).optional().describe('Gather Parts: tier of the slain monster (DC 15/20/25)'),
+        gatherRollTotal: z.number().int().optional().describe('Gather Parts: the survival check roll total (1d20 + Survival)'),
+        treatKit: z.enum(['medical_kit', 'surgery_kit']).optional().describe('Treat Conditions: the kit used'),
+        treatEffectRemoved: z.string().optional().describe('Treat Conditions: the harmful effect removed')
+    })).optional().describe('Step 1 — one Encounter Conclusion action per PC (rulebook L886-898)'),
+    effectInjuries: z.array(z.object({
+        participantId: z.string(),
+        injuryTypes: z.array(z.enum(LYRIAN_INJURY_TYPES)).optional()
+    })).optional().describe('Injuries inflicted by injury-causing abilities (stack with the downed injury)'),
+    lootShares: z.array(z.object({
+        participantId: z.string(),
+        clim: z.number().int().min(0).optional(),
+        items: z.array(z.string()).optional()
+    })).optional().describe('Step 4 — GM-decided loot distribution (Clim + items)'),
+    expShares: z.array(z.object({
+        participantId: z.string(),
+        exp: z.number().int().min(0)
+    })).optional().describe('Step 5 — GM-decided EXP distribution'),
+    seed: z.string().optional().describe('Deterministic seed for the conclusion rolls (default: the encounter seeded dice)')
+});
+
+const ApplyConditionSchema = z.object({
+    action: z.literal('apply_condition'),
+    encounterId: z.string().describe('The ID of the encounter'),
+    participantId: z.string().describe('The participant receiving the condition'),
+    conditionId: z.enum(LYRIAN_CONDITION_IDS)
+        .describe('Lyrian condition (31: bleeding, toxic, regrowth, burning, hellfire, stunned, weakened, ...)'),
+    value: z.number().int().min(1).optional().describe('X for parameterized conditions (Blinded(2), Burning(3), ...)'),
+    sourceId: z.string().optional().describe('The applier participant id (Mandate/Challenge/Charm reference appliers)'),
+    applierFocus: z.number().int().optional().describe('The applier Focus — snapshotted for Regrowth/Sanctify healing + save potency'),
+    roundsRemaining: z.number().int().optional().describe('Rounds until expiry (omit = until removed/dispelled/saved)'),
+    expiresAt: z.enum(['start', 'end']).optional().describe('Which turn phase expires the duration (default end)'),
+    saveEnds: z.boolean().optional().describe('Save ends: 2d10+Toughness vs 11+applierFocus on each end of turn'),
+    weaponId: z.string().optional().describe('Disarm: the weapon the disarmed creature was wielding')
+});
+
+const RemoveConditionSchema = z.object({
+    action: z.literal('remove_condition'),
+    encounterId: z.string().describe('The ID of the encounter'),
+    participantId: z.string().describe('The participant losing the condition'),
+    conditionId: z.enum(LYRIAN_CONDITION_IDS).describe('The condition to remove'),
+    explicitPetrifyRemoval: z.boolean().optional().describe('Petrify: only removed by effects that explicitly state it')
+});
+
+const ClearBurningSchema = z.object({
+    action: z.literal('clear_burning'),
+    encounterId: z.string().describe('The ID of the encounter'),
+    participantId: z.string().describe('The Burning/Hellfire participant (spends 1 AP)'),
+    burningImmune: z.boolean().optional().describe('Hellfire: the target is immune to Burning (removal never locks)')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -288,6 +366,23 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
         schema: DeathSaveSchema,
         handler: async (params: z.infer<typeof DeathSaveSchema>, ctx?: SessionContext) => {
             if (!ctx) throw new Error('No session context');
+            // P6.8: Lyrian encounters replace death saves with the Downed /
+            // Mortal Wound lifecycle — deaths resolve at the Encounter
+            // Conclusion phase. Legacy 5e encounters keep death saves (P12.4).
+            if (getEncounterRuleset(params.encounterId, ctx.sessionId) === 'lyrian') {
+                return {
+                    error: true,
+                    actionType: 'death_save',
+                    encounterId: params.encounterId,
+                    message:
+                        'Death saving throws are 5e — this is a Lyrian encounter (P6.8). ' +
+                        'A character reduced to 0 HP is Downed (Prone; Downed actions: ' +
+                        'crawl/grit/play_dead/throw_rock via combat_action), Mortally Wounded ' +
+                        'at -maxHp HP (no actions; active effects vanish at turn start), and ' +
+                        'dies during the Encounter Conclusion phase — combat_manage conclude ' +
+                        'resolves deaths. Legacy 5e encounters keep death saves until P12.4.'
+                };
+            }
             const result = await handleRollDeathSave({
                 encounterId: params.encounterId,
                 characterId: params.characterId
@@ -301,6 +396,19 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
         schema: LairActionSchema,
         handler: async (params: z.infer<typeof LairActionSchema>, ctx?: SessionContext) => {
             if (!ctx) throw new Error('No session context');
+            // P6.8: Lyrian encounters have no initiative-20 LAIR slot (P6.2) —
+            // boss actions ride the Lyrian AP economy via combat_action.
+            if (getEncounterRuleset(params.encounterId, ctx.sessionId) === 'lyrian') {
+                return {
+                    error: true,
+                    actionType: 'lair_action',
+                    encounterId: params.encounterId,
+                    message:
+                        'Lair actions are 5e (an initiative-20 LAIR slot). Lyrian encounters ' +
+                        'have no LAIR slot (P6.2) — boss actions ride the Lyrian AP economy ' +
+                        'via combat_action. Legacy 5e encounters keep lair actions until P12.4.'
+                };
+            }
             const { action, ...lairParams } = params;
             const result = await handleExecuteLairAction(lairParams, ctx);
             return extractResultData(result, 'lair_action');
@@ -530,6 +638,383 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
             };
         },
         aliases: ['history', 'log', 'replay', 'actions']
+    },
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // P6.8b — ENCOUNTER CONCLUSION PHASE + LYRIAN CONDITIONS
+    // ═══════════════════════════════════════════════════════════════════════
+
+    conclude: {
+        schema: ConcludeSchema,
+        handler: async (params: z.infer<typeof ConcludeSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const engine = resolveCombatEngine(params.encounterId, ctx.sessionId);
+            if (!engine) {
+                return {
+                    error: true,
+                    actionType: 'conclude',
+                    encounterId: params.encounterId,
+                    message: `Encounter ${params.encounterId} not found in memory or DB.`
+                };
+            }
+            const state = engine.getState();
+            if (!state) {
+                return {
+                    error: true,
+                    actionType: 'conclude',
+                    encounterId: params.encounterId,
+                    message: 'Encounter has no active state.'
+                };
+            }
+
+            // The engine state is the source of truth for HP/mana/unit tier/
+            // downed counts; the GM declares the step-1 conclusion actions,
+            // the effect injuries, and the loot/EXP shares.
+            const conclusionByParticipant = new Map(
+                (params.conclusionActions ?? []).map(a => [a.participantId, a])
+            );
+            const effectInjuriesByParticipant = new Map(
+                (params.effectInjuries ?? []).map(e => [e.participantId, e.injuryTypes ?? []])
+            );
+            const lootByParticipant = new Map(
+                (params.lootShares ?? []).map(l => [l.participantId, { clim: l.clim ?? 0, items: l.items ?? [] }])
+            );
+            const expByParticipant = new Map(
+                (params.expShares ?? []).map(x => [x.participantId, x.exp])
+            );
+
+            const conclusion = resolveEncounterConclusion({
+                participants: state.participants.map(p => ({
+                    id: p.id,
+                    name: p.name,
+                    unitTier: p.unitTier ?? 'pc',
+                    hp: p.hp,
+                    maxHp: p.maxHp,
+                    mana: p.mana,
+                    maxMana: p.maxMana,
+                    downedCountThisCombat: p.downedCountThisCombat ?? 0,
+                    effectInjuries: effectInjuriesByParticipant.get(p.id),
+                    conclusionAction: conclusionByParticipant.get(p.id),
+                    lootShare: lootByParticipant.get(p.id),
+                    expShare: expByParticipant.get(p.id)
+                })),
+                // The rolls ride the encounter's seeded dice (snapshot-safe);
+                // an explicit seed overrides.
+                rollDie: params.seed ? undefined : (sides: number) => engine.lyrianDice().rollDie(sides),
+                seed: params.seed
+            });
+
+            // ── Apply the phase: engine state first, then persistence ──────
+            const db = getDb();
+            const charRepo = new CharacterRepository(db);
+            const itemRepo = new ItemRepository(db);
+            const inventoryRepo = new InventoryRepository(db);
+            const progression = new LyrianProgressionService(db);
+            const persisted = {
+                injuries: [] as { participantId: string; injuries: string[] }[],
+                clim: [] as { participantId: string; clim: number }[],
+                items: [] as { participantId: string; items: string[] }[],
+                exp: [] as { participantId: string; expGained: number; storedExpGained: number }[]
+            };
+
+            for (const result of conclusion.participants) {
+                const participant: CombatParticipant | undefined =
+                    state.participants.find(p => p.id === result.id);
+                if (!participant) continue;
+
+                // Step 1 — conclusion action effects (Second Wind healing,
+                // Draw Mana regain).
+                if (result.conclusionAction?.resolved) {
+                    const effects = result.conclusionAction.effects;
+                    if (effects.hpAfter !== undefined) participant.hp = effects.hpAfter;
+                    if (effects.manaAfter !== undefined) participant.mana = effects.manaAfter;
+                }
+
+                // Step 2 — deaths & stabilization.
+                if (result.death.died) {
+                    participant.isDead = true;
+                    participant.isDowned = false;
+                    participant.isMortallyWounded = false;
+                } else if (result.death.stabilized) {
+                    participant.hp = result.death.hpAfter;
+                    participant.isDowned = false;
+                    participant.isMortallyWounded = false;
+                    // "the downed state is removed from them" — Downed falls Prone.
+                    engine.removeConditionsByType(participant.id, ConditionType.PRONE);
+                } else {
+                    participant.hp = result.death.hpAfter;
+                }
+
+                const character = charRepo.findById(result.id);
+                if (!character) continue; // tokens/mounts have no character row
+
+                // Step 3 — persist the injuries onto the character record.
+                const updates: { hp: number; mana?: number; injuries?: LyrianInjury[] } = { hp: participant.hp };
+                if (participant.mana !== undefined) updates.mana = participant.mana;
+                if (result.injuries.injuries.length > 0) {
+                    const newInjuries: LyrianInjury[] = result.injuries.injuries.map(ri => ({
+                        id: randomUUID(),
+                        type: ri.type,
+                        name: ri.name,
+                        effect: ri.effect,
+                        ...(ri.severity !== undefined ? { severity: ri.severity } : {})
+                    }));
+                    updates.injuries = [...(character.injuries ?? []), ...newInjuries];
+                    persisted.injuries.push({
+                        participantId: result.id,
+                        injuries: newInjuries.map(i =>
+                            `${i.name}${i.severity !== undefined ? ` (severity ${i.severity})` : ''}`)
+                    });
+                }
+                charRepo.update(result.id, updates);
+
+                // Step 4 — distribute the loot (Clim currency + items).
+                if (result.loot.clim > 0) {
+                    const currentClim = character.currency?.clim ?? character.clim ?? 0;
+                    charRepo.updateCurrency(result.id, { clim: currentClim + result.loot.clim });
+                    persisted.clim.push({ participantId: result.id, clim: result.loot.clim });
+                }
+                for (const itemName of result.loot.items) {
+                    const existing = itemRepo.findByName(itemName);
+                    let itemId = existing[0]?.id;
+                    if (!itemId) {
+                        const lootItem = {
+                            id: randomUUID(),
+                            name: itemName,
+                            type: 'misc' as const,
+                            weight: 0,
+                            value: 0,
+                            createdAt: new Date().toISOString(),
+                            updatedAt: new Date().toISOString()
+                        };
+                        itemRepo.create(lootItem);
+                        itemId = lootItem.id;
+                    }
+                    inventoryRepo.addItem(result.id, itemId, 1);
+                    persisted.items.push({ participantId: result.id, items: [itemName] });
+                }
+
+                // Step 5 — distribute EXP (9999 Spirit Core cap + overflow).
+                if (result.exp > 0) {
+                    const expResult = progression.addExp(result.id, result.exp);
+                    persisted.exp.push({
+                        participantId: result.id,
+                        expGained: expResult.expGained,
+                        storedExpGained: expResult.storedExpGained
+                    });
+                }
+            }
+
+            // The encounter enters the Encounter Conclusion phase.
+            state.phase = 'concluded';
+            getDomainServices().encounter.saveState(params.encounterId, state);
+
+            return {
+                success: true,
+                actionType: 'conclude',
+                encounterId: params.encounterId,
+                phase: 'concluded',
+                steps: conclusion.breakdown,
+                participants: conclusion.participants.map(r => ({
+                    id: r.id,
+                    name: r.name,
+                    unitTier: r.unitTier,
+                    conclusionAction: r.conclusionAction
+                        ? {
+                            action: r.conclusionAction.action,
+                            resolved: r.conclusionAction.resolved,
+                            reason: r.conclusionAction.reason,
+                            effects: r.conclusionAction.effects
+                        }
+                        : null,
+                    death: {
+                        died: r.death.died,
+                        stabilized: r.death.stabilized,
+                        alreadyDead: r.death.alreadyDead,
+                        hpAfter: r.death.hpAfter,
+                        downedRemoved: r.death.downedRemoved,
+                        reason: r.death.reason
+                    },
+                    injuries: {
+                        rolled: r.injuries.rolled,
+                        roll: r.injuries.roll,
+                        injuries: r.injuries.injuries
+                    },
+                    loot: r.loot,
+                    exp: r.exp
+                })),
+                persisted,
+                hint: 'Use combat_manage end to finish the encounter.'
+            };
+        },
+        aliases: ['conclusion', 'encounter_conclusion', 'resolve_encounter']
+    },
+
+    apply_condition: {
+        schema: ApplyConditionSchema,
+        handler: async (params: z.infer<typeof ApplyConditionSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const engine = resolveCombatEngine(params.encounterId, ctx.sessionId);
+            if (!engine) {
+                return {
+                    error: true,
+                    actionType: 'apply_condition',
+                    encounterId: params.encounterId,
+                    message: `Encounter ${params.encounterId} not found in memory or DB.`
+                };
+            }
+            const result = engine.lyrianApplyCondition(params.participantId, {
+                id: params.conditionId,
+                value: params.value,
+                sourceId: params.sourceId,
+                applierFocus: params.applierFocus,
+                roundsRemaining: params.roundsRemaining,
+                expiresAt: params.expiresAt,
+                saveEnds: params.saveEnds,
+                weaponId: params.weaponId
+            });
+            if (!result.ok) {
+                return {
+                    error: true,
+                    actionType: 'apply_condition',
+                    encounterId: params.encounterId,
+                    participantId: params.participantId,
+                    message: result.error ?? 'Condition application failed'
+                };
+            }
+            // Persist so a restart keeps the condition (one writer per table).
+            const state = engine.getState();
+            if (state) getDomainServices().encounter.saveState(params.encounterId, state);
+            return {
+                success: true,
+                actionType: 'apply_condition',
+                encounterId: params.encounterId,
+                participantId: params.participantId,
+                applied: result.applied,
+                reason: result.reason,
+                keptValue: result.keptValue,
+                apDelta: result.apDelta,
+                rpDelta: result.rpDelta,
+                conditions: result.conditions,
+                message: result.applied
+                    ? `Lyrian condition '${params.conditionId}' applied to ${params.participantId}`
+                    : `Condition suppressed (${result.reason ?? 'same name'}) — kept value ${result.keptValue}`,
+                hint: 'Start/end-of-turn ticks run these at Lyrian turn boundaries (advance).'
+            };
+        },
+        aliases: ['condition', 'apply_lyrian_condition']
+    },
+
+    remove_condition: {
+        schema: RemoveConditionSchema,
+        handler: async (params: z.infer<typeof RemoveConditionSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const engine = resolveCombatEngine(params.encounterId, ctx.sessionId);
+            if (!engine) {
+                return {
+                    error: true,
+                    actionType: 'remove_condition',
+                    encounterId: params.encounterId,
+                    message: `Encounter ${params.encounterId} not found in memory or DB.`
+                };
+            }
+            const result = engine.lyrianRemoveCondition(params.participantId, params.conditionId, {
+                explicitPetrifyRemoval: params.explicitPetrifyRemoval
+            });
+            if (!result.ok) {
+                return {
+                    error: true,
+                    actionType: 'remove_condition',
+                    encounterId: params.encounterId,
+                    participantId: params.participantId,
+                    message: result.error ?? 'Condition removal failed'
+                };
+            }
+            if (!result.removed) {
+                return {
+                    error: true,
+                    actionType: 'remove_condition',
+                    encounterId: params.encounterId,
+                    participantId: params.participantId,
+                    message: params.conditionId === 'petrify'
+                        ? 'Petrify is removed only by things that explicitly state it — pass explicitPetrifyRemoval: true'
+                        : `Condition '${params.conditionId}' not found on ${params.participantId}`
+                };
+            }
+            const state = engine.getState();
+            if (state) getDomainServices().encounter.saveState(params.encounterId, state);
+            return {
+                success: true,
+                actionType: 'remove_condition',
+                encounterId: params.encounterId,
+                participantId: params.participantId,
+                removed: true,
+                rpRefund: result.rpRefund,
+                conditions: result.conditions,
+                message: `Lyrian condition '${params.conditionId}' removed from ${params.participantId}` +
+                    (result.rpRefund !== undefined ? ` (RP refund ${result.rpRefund})` : '')
+            };
+        },
+        aliases: ['remove_lyrian_condition', 'dispel_condition']
+    },
+
+    clear_burning: {
+        schema: ClearBurningSchema,
+        handler: async (params: z.infer<typeof ClearBurningSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const engine = resolveCombatEngine(params.encounterId, ctx.sessionId);
+            if (!engine) {
+                return {
+                    error: true,
+                    actionType: 'clear_burning',
+                    encounterId: params.encounterId,
+                    message: `Encounter ${params.encounterId} not found in memory or DB.`
+                };
+            }
+            const result = engine.lyrianClearBurning(params.participantId, {
+                burningImmune: params.burningImmune
+            });
+            if (!result.ok) {
+                return {
+                    error: true,
+                    actionType: 'clear_burning',
+                    encounterId: params.encounterId,
+                    participantId: params.participantId,
+                    message: result.error ?? 'Burning clear failed'
+                };
+            }
+            if (result.cleared === null) {
+                const messages: Record<string, string> = {
+                    'no-burning': `${params.participantId} has no Burning/Hellfire effect`,
+                    'no-ap': 'Clearing Burning costs 1 AP — the participant has none',
+                    'hellfire-locked':
+                        "Hellfire's 1-AP removal window closed after the target's next turn " +
+                        '(pass burningImmune: true for Burning-immune enemies)'
+                };
+                return {
+                    error: true,
+                    actionType: 'clear_burning',
+                    encounterId: params.encounterId,
+                    participantId: params.participantId,
+                    message: messages[result.reason ?? 'no-burning'] ?? 'Nothing to clear'
+                };
+            }
+            const state = engine.getState();
+            if (state) getDomainServices().encounter.saveState(params.encounterId, state);
+            return {
+                success: true,
+                actionType: 'clear_burning',
+                encounterId: params.encounterId,
+                participantId: params.participantId,
+                cleared: result.cleared,
+                apSpent: result.apSpent,
+                apRemaining: result.apRemaining,
+                conditions: result.conditions,
+                message: `${result.cleared === 'hellfire' ? 'Hellfire' : 'Burning'} cleared on ${params.participantId} (${result.apSpent} AP spent)`,
+                hint: 'A Burning character may spend 1 AP to remove the effect (rulebook L928).'
+            };
+        },
+        aliases: ['extinguish', 'clear_burning_action']
     }
 };
 
@@ -577,7 +1062,7 @@ const router = createActionRouter({
 export const CombatManageTool = {
     name: 'combat_manage',
     description: `Unified combat encounter management. Actions: ${ACTIONS.join(', ')}.
-Aliases: start/begin→create, state/status→get, finish/stop→end, restore/resume→load, next→advance, quick/spawn→spawn_quick_enemy.
+Aliases: start/begin→create, state/status→get, finish/stop→end, restore/resume→load, next→advance, quick/spawn→spawn_quick_enemy, conclusion→conclude, extinguish→clear_burning.
 
 ⚔️ QUICK START:
 - spawn_quick_enemy: Instantly create combat with preset creatures (goblin, orc, skeleton, etc.)
@@ -587,9 +1072,21 @@ Aliases: start/begin→create, state/status→get, finish/stop→end, restore/re
 1. create - Start encounter with custom participants and terrain
 2. get - View current state
 3. advance - Move to next turn
-4. death_save - Roll death save for downed character
-5. lair_action - Execute boss lair action
+4. death_save - Roll death save for downed character (5e; Lyrian uses the Downed lifecycle)
+5. lair_action - Execute boss lair action (5e; Lyrian encounters have no LAIR slot)
 6. end - Finish combat
+
+🏆 LYRIAN ENCOUNTER CONCLUSION (P6.8 — Lyrian encounters):
+- conclude - the 5-step Encounter Conclusion Phase (rulebook L906-942):
+  (1) one Encounter Conclusion action per PC, (2) resolve deaths & stabilize
+  downed characters at 1 HP, (3) roll the 1d10 Injury Table & persist injuries,
+  (4) distribute loot (Clim + items), (5) distribute EXP.
+  Example: { action: "conclude", encounterId, conclusionActions: [{ participantId, action: "draw_mana" }], lootShares: [{ participantId, clim: 100 }], expShares: [{ participantId, exp: 500 }] }
+- apply_condition / remove_condition / clear_burning - the 31 Lyrian conditions
+  (bleeding, toxic, regrowth, burning, hellfire, stunned, ...); start/end-of-turn
+  ticks run them at Lyrian turn boundaries (advance).
+- Downed / Mortally Wound lifecycle: 0 HP → Downed (Prone), -maxHp → Mortally
+  Wounded; Downed actions (grit/play_dead/throw_rock/crawl) run via combat_action.
 
 For combat ACTIONS (attack, move, cast), use combat_action tool instead.
 For MAP operations (render, aoe, terrain), use combat_map tool instead.
@@ -611,7 +1108,23 @@ For CORPSES after combat, use corpse_manage tool.`,
         // spawn_quick_enemy fields
         creature: z.string().optional().describe('Creature template (e.g., "goblin", "orc:warrior")'),
         count: z.number().optional().describe('Number of enemies to spawn (1-10)'),
-        position: z.object({ x: z.number(), y: z.number() }).optional().describe('Starting position')
+        position: z.object({ x: z.number(), y: z.number() }).optional().describe('Starting position'),
+        // P6.8b: encounter conclusion + Lyrian condition fields
+        conclusionActions: z.array(z.any()).optional().describe('Step-1 Encounter Conclusion actions (conclude only)'),
+        effectInjuries: z.array(z.any()).optional().describe('Injury-causing effect injuries (conclude only)'),
+        lootShares: z.array(z.any()).optional().describe('GM-decided loot shares (conclude only)'),
+        expShares: z.array(z.any()).optional().describe('GM-decided EXP shares (conclude only)'),
+        participantId: z.string().optional().describe('Participant ID (condition actions)'),
+        conditionId: z.string().optional().describe('Lyrian condition id (condition actions)'),
+        value: z.number().optional().describe('X for parameterized conditions'),
+        sourceId: z.string().optional().describe('The applier participant id'),
+        applierFocus: z.number().optional().describe('The applier Focus (healing/save potency)'),
+        roundsRemaining: z.number().optional().describe('Rounds until expiry'),
+        expiresAt: z.string().optional().describe('Turn phase that expires the duration (start/end)'),
+        saveEnds: z.boolean().optional().describe('Save ends: 2d10+Toughness vs 11+applierFocus'),
+        weaponId: z.string().optional().describe('Disarm: the disarmed weapon'),
+        burningImmune: z.boolean().optional().describe('Hellfire: Burning-immune target (removal never locks)'),
+        explicitPetrifyRemoval: z.boolean().optional().describe('Petrify: explicit removal')
     })
 };
 
@@ -690,6 +1203,36 @@ export async function handleCombatManage(args: unknown, ctx: SessionContext): Pr
                     break;
                 case 'lair_action':
                     output = RichFormatter.header('Lair Action', '🏰');
+                    break;
+                case 'conclude':
+                    output = RichFormatter.header('Encounter Conclusion', '🏆');
+                    if (Array.isArray(parsed.steps)) {
+                        output += '\n**Conclusion Phase (5 steps):**\n';
+                        for (const step of parsed.steps) {
+                            output += `  ${step}\n`;
+                        }
+                    }
+                    if (parsed.persisted) {
+                        const p = parsed.persisted;
+                        const rows: string[][] = [];
+                        for (const inj of p.injuries ?? []) rows.push([inj.participantId, 'Injuries', inj.injuries.join(', ')]);
+                        for (const clim of p.clim ?? []) rows.push([clim.participantId, 'Clim', `+${clim.clim}`]);
+                        for (const it of p.items ?? []) rows.push([it.participantId, 'Items', it.items.join(', ')]);
+                        for (const xp of p.exp ?? []) rows.push([xp.participantId, 'EXP', `+${xp.expGained}`]);
+                        if (rows.length > 0) {
+                            output += '\n**Persisted:**\n';
+                            output += RichFormatter.table(['Participant', 'What', 'Amount'], rows);
+                        }
+                    }
+                    break;
+                case 'apply_condition':
+                    output = RichFormatter.header('Lyrian Condition Applied', '🧪');
+                    break;
+                case 'remove_condition':
+                    output = RichFormatter.header('Lyrian Condition Removed', '🧪');
+                    break;
+                case 'clear_burning':
+                    output = RichFormatter.header('Burning Cleared', '🔥');
                     break;
                 default:
                     output = RichFormatter.header('Combat', '⚔️');

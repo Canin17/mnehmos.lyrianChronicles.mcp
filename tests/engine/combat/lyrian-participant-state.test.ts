@@ -54,6 +54,7 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     speed: 25,
     draggingAllyId: 'ally-1',
     isDowned: true, isMortallyWounded: false, downedCountThisCombat: 2,
+    playingDead: true,
     isSurprised: true, winsInitiativeTies: true,
     usedAbilitiesThisRound: ['Throw Rock'],
     usedHalfRapidTargets: { 'half-rapid-1': ['hero-1', 'hero-2'] },
@@ -169,6 +170,8 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.mountedOnId).toBeNull();
         expect(p.hasRider).toBe(false);
         expect(p.hasEscapedMap).toBe(false);
+        // P6.8 static defaults.
+        expect(p.playingDead).toBe(false);
         // P6.2 static defaults.
         expect(p.armorInitPenalty).toBe(0);
         expect(p.isSurprised).toBe(false);
@@ -182,6 +185,7 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
             mana: 4, maxMana: 9,
             tempHp: 5, speed: 25,
             isDowned: true, isMortallyWounded: true, downedCountThisCombat: 2,
+            playingDead: true,
             usedAbilitiesThisRound: ['Heavy Attack'],
             usedHalfRapidTargets: { 'half-rapid-1': ['hero-1'] },
             usedSecretArtThisEncounter: true, usedMiracleThisEncounter: true,
@@ -202,6 +206,7 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.isDowned).toBe(true);
         expect(p.isMortallyWounded).toBe(true);
         expect(p.downedCountThisCombat).toBe(2);
+        expect(p.playingDead).toBe(true);
         expect(p.usedAbilitiesThisRound).toEqual(['Heavy Attack']);
         expect(p.usedHalfRapidTargets).toEqual({ 'half-rapid-1': ['hero-1'] });
         expect(p.usedSecretArtThisEncounter).toBe(true);

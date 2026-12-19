@@ -195,6 +195,8 @@ export const LyrianParticipantStateShape = {
     winsInitiativeTies: z.boolean().optional()
         .describe('Wins initiative ties — Fooker\'s Alacrity: "moves first if he ties in initiative" (P6.2)'),
     downedCountThisCombat: z.number().optional().describe('Downing episodes this combat — feeds the injury table'),
+    playingDead: z.boolean().optional()
+        .describe('Play Dead feigned-death state (P6.8: "ends when you take any action other than Play Dead")'),
     usedAbilitiesThisRound: z.array(z.string()).optional()
         .describe('Ids of abilities used this round (once-per-round abilities)'),
     usedHalfRapidTargets: z.record(z.string(), z.array(z.string())).optional()
@@ -247,7 +249,7 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'shieldBlockBonus', 'armorInitPenalty', 'potency', 'speed', 'draggingAllyId',
     'isDowned',
     'isMortallyWounded', 'isSurprised', 'winsInitiativeTies',
-    'downedCountThisCombat', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
+    'downedCountThisCombat', 'playingDead', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
     'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'activeStance',
     'activeSong', 'activeTransformation', 'activeUpkeeps', 'preparedAction',
     'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn',
@@ -325,6 +327,7 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         isSurprised: p.isSurprised ?? false,
         winsInitiativeTies: p.winsInitiativeTies ?? false,
         downedCountThisCombat: p.downedCountThisCombat ?? 0,
+        playingDead: p.playingDead ?? false,
         usedAbilitiesThisRound: p.usedAbilitiesThisRound ?? [],
         usedHalfRapidTargets: p.usedHalfRapidTargets ?? {},
         usedSecretArtThisEncounter: p.usedSecretArtThisEncounter ?? false,

@@ -82,6 +82,10 @@ import {
     LYRIAN_CRAWL_MOVE_FT,
     LYRIAN_DEFAULT_SPEED_FT
 } from '../../engine/combat/lyrian-movement.js';
+import {
+    LYRIAN_DOWNED_ACTIONS,
+    type LyrianDownedAction
+} from '../../engine/combat/encounter-conclusion.js';
 import type { SizeCategory } from '../../schema/encounter.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { getDb } from '../../storage/index.js';
@@ -105,7 +109,10 @@ export const LYRIAN_ONLY_ACTIONS: readonly string[] = [
     // Stealth
     'hide', 'sneak', 'hunker_down', 'overwatch', 'search',
     // Escape + grunt-only
-    'escape_map', 'stride'
+    'escape_map', 'stride',
+    // P6.8: Downed Actions (rulebook L866-876) — 'crawl' above doubles as the
+    // downed-state crawl; the engine gates the downed family on the state.
+    'grit', 'play_dead', 'throw_rock'
 ];
 
 /**
@@ -301,6 +308,10 @@ function spendRp(actor: CombatParticipant, cost: number, actionName: string): vo
  */
 function trackLyrianAction(actor: CombatParticipant, actionName: string): void {
     actor.lyrianActionsThisTurn = [...(actor.lyrianActionsThisTurn ?? []), actionName];
+    // P6.8: "This state ends when you take any action other than Play Dead."
+    if (actionName !== 'play_dead' && actor.playingDead === true) {
+        actor.playingDead = false;
+    }
 }
 
 /**
@@ -597,9 +608,11 @@ function executeLyrianAttack(
         target.tempHp = Math.max(0, (target.tempHp ?? 0) - resolution.pools.temp.absorbed);
     }
     target.hp = resolution.hpAfter;
+    // P6.8: the engine owns the Downed / Mortal Wound transitions — grunts
+    // die instantly, downedCountThisCombat feeds the injury table, and a
+    // downed character falls Prone. (Replaces the P6.7 inline flags.)
     if (resolution.downed) {
-        target.isDowned = true;
-        if (target.hp <= -(target.maxHp || 0)) target.isMortallyWounded = true;
+        engine.applyLyrianDownedTransitions(target.id);
     }
     // "You lose Hiding if you move, attack or use any other ability that does
     // not have the Stealth keyword" — and being attacked blocks the next Hide.
@@ -1454,6 +1467,51 @@ export function executeLyrianCombatAction(
             return simpleResult(action, actor, report,
                 `🏃 LYRIAN ESCAPE MAP — ${actor.name}\n${report.effect}\n` +
                 `Costs: all ${apSpent} AP spent (0 remaining)`);
+        }
+
+        // ─── P6.8: Downed Actions (rulebook L866-876) ──────────────────────
+        // "Special actions you can take while in a downed state." The engine
+        // owns the resolution (resolveDownedAction) + the effect application
+        // (crawl movement, Grit heal, Play Dead flag, Throw Rock damage).
+        case 'grit':
+        case 'play_dead':
+        case 'throw_rock': {
+            requireLyrianRuleset(state, action);
+            const downedAction = action as LyrianDownedAction;
+            const downed = engine.useLyrianDownedAction(actor.id, downedAction, {
+                targetId: input.targetId,
+                targetPosition: input.targetPosition
+            });
+            if (!downed.ok) {
+                throw new Error(downed.error ?? `Downed action ${action} rejected`);
+            }
+            trackLyrianAction(actor, action);
+            const canon = LYRIAN_DOWNED_ACTIONS[downedAction];
+            const effectParts: string[] = [canon.name];
+            if (downed.effects.healAmount !== undefined) {
+                effectParts.push(`healed ${downed.effects.healAmount} HP` +
+                    (downed.effects.hpAfter !== undefined ? ` (HP ${downed.effects.hpAfter})` : ''));
+            }
+            if (downed.effects.damage !== undefined) {
+                effectParts.push(`${downed.effects.damage} damage to ${input.targetId ?? 'target'} (Sure Hit/Full Pierce, up to ${downed.effects.rangeFt ?? 40}ft)`);
+            }
+            if (downed.effects.moveFt !== undefined) {
+                effectParts.push(`moved up to ${downed.effects.moveFt}ft (remains Prone)`);
+            }
+            if (downed.effects.playingDead) {
+                effectParts.push('feigning death' + (downed.effects.gmCheck ? ` — ${downed.effects.gmCheck}` : ''));
+            }
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: downed.apSpent, rpSpent: 0,
+                downedAction,
+                effects: downed.effects,
+                message: downed.message,
+                effect: effectParts.join(' — ')
+            };
+            return simpleResult(action, actor, report,
+                `🩸 LYRIAN ${canon.name.toUpperCase()} — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${downed.apSpent} AP spent (${downed.apRemaining ?? 0} remaining)`);
         }
 
         // ─── Grunt-only (non-heroic) actions ────────────────────────────────

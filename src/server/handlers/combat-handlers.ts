@@ -675,7 +675,9 @@ Examples:
                 'stand', 'crawl', 'push', 'grapple', 'interact_object', 'drop_object',
                 'grab_ally', 'aurasense', 'mount', 'dismount',
                 'hide', 'sneak', 'hunker_down', 'overwatch', 'search',
-                'escape_map', 'stride'
+                'escape_map', 'stride',
+                // P6.8: Downed Actions (rulebook L866-876).
+                'grit', 'play_dead', 'throw_rock'
             ]),
             actorId: z.string(),
             // P6.7: targetId/targetPosition/damageType/trigger come from
@@ -1264,9 +1266,10 @@ export async function handleGetEncounterState(args: unknown, ctx: SessionContext
 
 /**
  * Resolve (or auto-load from the database) the live CombatEngine for an
- * encounter. Shared by handleExecuteCombatAction and the ruleset probe.
+ * encounter. Shared by handleExecuteCombatAction, the ruleset probe, and the
+ * P6.8b combat_manage actions (conclude / Lyrian conditions).
  */
-function resolveCombatEngine(encounterId: string, sessionId: string): CombatEngine | null {
+export function resolveCombatEngine(encounterId: string, sessionId: string): CombatEngine | null {
     const existing = getCombatManager().get(`${sessionId}:${encounterId}`);
     if (existing) return existing;
 
