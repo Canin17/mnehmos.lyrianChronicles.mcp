@@ -1,0 +1,1533 @@
+/**
+ * P6.7 — LYRIAN CHRONICLES v0.13.3 COMBAT ACTIONS (combat_action wiring)
+ *
+ * Wires every Lyrian basic/stealth/escape/mounted/grunt combat action into
+ * `combat_action` on top of the already-merged pure engines:
+ *   - P6.5 `lyrian-attack-resolver` — the attack pipeline (accuracy, damage,
+ *     guard, resistance, pools, crit, crushing, on-hit/on-damage).
+ *   - P6.4 `reaction-stack` — the defender's reaction is validated against
+ *     their RP budget; a Trick Attack (Hiding attacker) doubles it.
+ *   - P8.4 `weapons` — attack AP costs (`LYRIAN_ATTACK_ACTION_AP`) and the
+ *     weapon attack profile (group validation, Pinpoint, two-handed melee
+ *     Heavy, ranged range, dual-wield off-hand eligibility).
+ *   - P6.10 `mounted-combat` — `attemptMount`/`attemptDismount` (1 AP, or 0
+ *     on a successful DC20 Riding check; the check only changes the cost).
+ *   - P5.1 `skill-check` — the Riding check rides inside mounted-combat; the
+ *     Hide/Sneak/Search bonuses read the character's skill + sub stat.
+ *   - P6.6 `lyrian-movement` — Move/Stand/Crawl/Grab Ally engine actions,
+ *     cover normalization, the crawl AP cost.
+ *   - P6.3/P6.9 engine turn boundaries — per-turn resets (Overwatch cone,
+ *     Defend's free window, the P6.7 ledger) and the Upkeep tick that ends a
+ *     grapple whose 4 AP upkeep was dropped.
+ *
+ * Canon: rulebook-0.13.3.md §Actions in combat (L816-886), §Stealth (L564),
+ * §Escaping the battle (L572), §Mounted Combat (L762), keywords.json Trick
+ * Attack ("the target of the attack must spend double RP to react to a Trick
+ * Attack") + Hiding.
+ *
+ * Design calls (rulebook silent or task-level):
+ *   - The action LEDGER (`lyrianActionsThisTurn`) is appended by every Lyrian
+ *     action EXCEPT the defensive family (Dodge/Block/Defend — "except from
+ *     actions in which you defend yourself from things damaging you"). It
+ *     gates Escape Map's first-action rule and the non-heroic once-per-turn
+ *     limit.
+ *   - Dodge/Block declared as standalone actions pay their RP immediately and
+ *     commit `declaredDefense`; the next attack against the declarer resolves
+ *     against it WITHOUT charging again. A reaction declared at attack time
+ *     (`defenderReaction`) pays through the reaction stack instead (Trick
+ *     Attack doubling applies there; a pre-declared defense predates the
+ *     attack, so it is never doubled).
+ *   - Hunker Down upgrades a DECLARED low cover tier to high in the attack
+ *     pipeline (the adjacent tier is caller-declared — the engine has no
+ *     sense of which cover a defender is next to).
+ *   - Skill bonuses (Stealth for Hide's -1 AP, Perception for Search's range)
+ *     come from the caller or the character record (skill points + affiliated
+ *     sub stat; expertise is excluded — the P3.8 sheet recompute is the
+ *     authority).
+ *   - Opportunity Attack's "minimum damage equal to your Power regardless of
+ *     the target's guard unless the target blocks" IS the resolver's Crushing
+ *     keyword, so the action rides it.
+ */
+
+import { z } from 'zod';
+import {
+    CombatEngine,
+    type CombatActionResult,
+    type CombatParticipant,
+    type CombatState
+} from '../../engine/combat/engine.js';
+import { ConditionType, DurationType } from '../../engine/combat/conditions.js';
+import {
+    resolveLyrianAttack,
+    type LyrianAttackKeywords,
+    type LyrianDefenseReaction
+} from '../../engine/combat/lyrian-attack-resolver.js';
+import { createReactionStack, pushAction, pushReaction } from '../../engine/combat/reaction-stack.js';
+import {
+    LYRIAN_ATTACK_ACTION_AP,
+    DUAL_WIELD_OFFHAND_AP_COST,
+    resolveWeaponAttackProfile,
+    type LyrianAttackType,
+    type LyrianWeaponGroupId
+} from '../../engine/lyrian/weapons.js';
+import {
+    attemptMount,
+    attemptDismount,
+    getLyrianMountProfile
+} from '../../engine/combat/mounted-combat.js';
+import {
+    getLyrianCoverDefense,
+    normalizeLyrianCoverTier,
+    LYRIAN_CRAWL_AP_COST,
+    LYRIAN_CRAWL_MOVE_FT,
+    LYRIAN_DEFAULT_SPEED_FT
+} from '../../engine/combat/lyrian-movement.js';
+import type { SizeCategory } from '../../schema/encounter.js';
+import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { getDb } from '../../storage/index.js';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ACTION REGISTRY
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Lyrian-only actions (P6.7). These always route to the Lyrian executor; a
+ * legacy encounter rejects them (the 5e economy has no AP/RP semantics).
+ */
+export const LYRIAN_ONLY_ACTIONS: readonly string[] = [
+    // Attacks
+    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack',
+    // Reactions & defense beyond the shared Dodge name
+    'block', 'defend',
+    // Tactical
+    'stand', 'crawl', 'push', 'grapple', 'interact_object', 'drop_object',
+    'grab_ally', 'aurasense', 'mount', 'dismount',
+    // Stealth
+    'hide', 'sneak', 'hunker_down', 'overwatch', 'search',
+    // Escape + grunt-only
+    'escape_map', 'stride'
+];
+
+/**
+ * Action names shared with the legacy 5e tool surface. They route to the
+ * Lyrian executor ONLY on a Lyrian encounter; legacy encounters keep the 5e
+ * behaviour until P12.4 (move/disengage stay inside handleExecuteCombatAction,
+ * dodge/prepare/retreat keep their synthetic/alias behaviour in the tool).
+ */
+export const SHARED_LYRIAN_ACTIONS: readonly string[] = [
+    'move', 'disengage', 'dodge', 'prepare', 'retreat'
+];
+
+export function isLyrianRoutedAction(
+    action: string,
+    ruleset: 'lyrian' | 'legacy' | undefined
+): boolean {
+    return LYRIAN_ONLY_ACTIONS.includes(action)
+        || (SHARED_LYRIAN_ACTIONS.includes(action) && ruleset === 'lyrian');
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// INPUT SCHEMAS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The optional fields every Lyrian action may carry. Declared ONCE here and
+ * spread into the execute_combat_action schema, the combat_action tool schema
+ * (withSession strips undeclared fields) and the per-action schemas.
+ */
+export const lyrianActionExtraFields = {
+    targetId: z.string().optional()
+        .describe('Target ID (single-target Lyrian actions: attacks, push, grapple, aurasense, grab_ally)'),
+    targetPosition: z.object({ x: z.number(), y: z.number() }).optional()
+        .describe('Target position for move/sneak/crawl/stride (CRIT-003 spatial movement)'),
+    damageType: z.string().optional()
+        .describe('Damage type (Lyrian hierarchy; default slashing) for resistance calculation (HIGH-002)'),
+    attackType: z.enum(['light', 'heavy', 'precise']).optional()
+        .describe('Lyrian attack type (Light 1 AP / Heavy 2 AP / Precise 2 AP)'),
+    weaponGroup: z.string().optional()
+        .describe('Weapon group id (P8.4) — validates the group, applies its AP cost/Pinpoint/two-handed-melee rules'),
+    isTwoHanded: z.boolean().optional().describe('Weapon grip override (Two-Handed melee Heavy deals 5d6)'),
+    isProficient: z.boolean().optional().describe('Weapon proficiency (default true; unproficient downgrades to improvised)'),
+    dualWield: z.boolean().optional()
+        .describe('Dual Wield off-hand: "another light attack with the second weapon for 0 AP" (once per turn)'),
+    defenderReaction: z.enum(['dodge', 'block']).optional()
+        .describe('Defender reaction declared at attack time (paid through the reaction stack; Trick Attack doubles it)'),
+    coverTier: z.string().optional()
+        .describe('Defender cover tier (none/low/high/full; legacy aliases normalize) — P6.6 cover defense'),
+    mountId: z.string().optional().describe('Mount roster slug (P6.10: horse, boar, wolf, pegasus, wyvern, giant-dragonfly)'),
+    distanceFt: z.number().int().min(0).optional().describe('Declared distance in ft (movement, mount reach)'),
+    difficultTerrainFt: z.number().int().min(0).optional().describe('Difficult-terrain portion of a move (counts double)'),
+    directionDeg: z.number().int().min(0).max(359).optional().describe('Overwatch cone direction in degrees (0 = +x, atan2 convention)'),
+    stealthBonus: z.number().int().optional()
+        .describe('Effective Stealth skill bonus (Hide costs 2 AP instead of 3 at +10)'),
+    perceptionBonus: z.number().int().optional()
+        .describe('Effective Perception bonus (Search range +10ft per +5)'),
+    endedInCover: z.boolean().optional()
+        .describe('Sneak: caller-declared cover at the end position (overrides the prop scan)'),
+    apCost: z.number().int().min(0).optional().describe('Declared AP cost (Interact With Object X AP; Prepare 1-2 AP)'),
+    resist: z.boolean().optional().describe('Push: the target spends 1 RP to not get pushed'),
+    release: z.boolean().optional().describe('Grapple/Grab Ally: let go (0 AP)'),
+    escapeWith: z.enum(['ap', 'rp']).optional().describe('Grapple escape: spend 1 AP (default) or 1 RP'),
+    destinationOccupied: z.boolean().optional().describe('Dismount: the chosen step-off spot is occupied'),
+    attemptFast: z.boolean().optional().describe('Mount/Dismount: attempt the faster DC20 Riding check (0 AP on success)'),
+    ridingSkillPoints: z.number().int().min(0).optional().describe('Riding skill points for the fast mount/dismount check'),
+    seed: z.string().optional().describe('Deterministic seed for the check dice'),
+    description: z.string().optional().describe('Free-text action description (Interact/Prepare/Drop Object)'),
+    trigger: z.string().optional().describe('Prepare: the stated trigger')
+};
+
+/** The Lyrian executor's input shape (a superset-compatible subset of the tool args). */
+export const LyrianActionInputSchema = z.object({
+    encounterId: z.string(),
+    action: z.string(),
+    actorId: z.string(),
+    ...lyrianActionExtraFields
+});
+
+export type LyrianActionInput = z.infer<typeof LyrianActionInputSchema>;
+
+// ═══════════════════════════════════════════════════════════════════════════
+// RESULT SHAPES
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The machine-readable action report. Embedded by the handler as a
+ * LYRIAN_ACTION_JSON block and merged into the tool's COMBAT_ACTION_JSON.
+ */
+export interface LyrianActionReport {
+    lyrianAction: true;
+    action: string;
+    success: boolean;
+    apSpent: number;
+    rpSpent: number;
+    message: string;
+    effect?: string;
+    [key: string]: unknown;
+}
+
+export interface LyrianExecutionResult {
+    report: LyrianActionReport;
+    /** CombatActionResult shape for the shared save/log tail. */
+    result: CombatActionResult;
+    output: string;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// HELPERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** "Thrown Attack: ... up to 15ft range" (L856). */
+const LYRIAN_THROWN_MAX_FT = 15;
+/** "Aurasense: 0 AP: ... within 120ft" (L817). */
+const LYRIAN_AURASENSE_MAX_FT = 120;
+/** "Defend: 3 AP" (L832). */
+const LYRIAN_DEFEND_AP_COST = 3;
+/** "Disengage: 2 AP" (L836). */
+const LYRIAN_DISENGAGE_AP_COST = 2;
+/** "Push: 2 AP" (L858). */
+const LYRIAN_PUSH_AP_COST = 2;
+/** "Grapple: 4 AP ... Upkeep 4 AP" (L864). */
+const LYRIAN_GRAPPLE_AP_COST = 4;
+/** "When their escape power is equal to 8, the target successfully escapes." */
+const LYRIAN_GRAPPLE_ESCAPE_POWER = 8;
+/** "Sneak/Hunker Down/Overwatch/Search: 2 AP". */
+const LYRIAN_STEALTH_ACTION_AP_COST = 2;
+/** "Retreat/Stride: 1 AP" (non-heroic actions, L878-884). */
+const LYRIAN_NON_HEROIC_AP_COST = 1;
+
+/** Size ordering for "same size or smaller" / "not larger than you" checks. */
+const LYRIAN_SIZE_RANK: Record<SizeCategory, number> = {
+    tiny: 0, small: 1, medium: 2, large: 3, huge: 4, gargantuan: 5
+};
+
+function requireState(engine: CombatEngine): CombatState {
+    const state = engine.getState();
+    if (!state) throw new Error('No active combat');
+    return state;
+}
+
+function requireLyrianRuleset(state: CombatState, actionName: string): void {
+    if (state.ruleset !== 'lyrian') {
+        throw new Error(
+            `${actionName} is a Lyrian action — this encounter runs the legacy 5e ruleset ` +
+            '(create the encounter with Lyrian participant state to use it)'
+        );
+    }
+}
+
+function findParticipant(state: CombatState, id: string): CombatParticipant {
+    const participant = state.participants.find(p => p.id === id);
+    if (!participant) throw new Error(`Participant ${id} not found`);
+    return participant;
+}
+
+/** D&D-simplified Chebyshev distance (diagonal = 5ft), same as measure_distance. */
+function lyrianDistanceFt(
+    a: { x: number; y: number },
+    b: { x: number; y: number }
+): number {
+    return Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) * 5;
+}
+
+function sizeRank(participant: CombatParticipant): number {
+    return LYRIAN_SIZE_RANK[participant.size ?? 'medium'] ?? 2;
+}
+
+function spendAp(actor: CombatParticipant, cost: number, actionName: string): void {
+    const ap = actor.ap ?? 0;
+    if (ap < cost) {
+        throw new Error(
+            `${actor.name} cannot pay ${cost} AP for ${actionName} (${ap} AP available)`
+        );
+    }
+    actor.ap = ap - cost;
+}
+
+function spendRp(actor: CombatParticipant, cost: number, actionName: string): void {
+    const rp = actor.rp ?? 0;
+    if (rp < cost) {
+        throw new Error(
+            `${actor.name} cannot pay ${cost} RP for ${actionName} (${rp} RP available)`
+        );
+    }
+    actor.rp = rp - cost;
+}
+
+/**
+ * The action ledger: Escape Map's "spend all your AP to escape as your first
+ * action of the turn" rule and the non-heroic "once per turn only" limit read
+ * it. The defensive family (Dodge/Block/Defend) does NOT append — "except from
+ * actions in which you defend yourself from things damaging you".
+ */
+function trackLyrianAction(actor: CombatParticipant, actionName: string): void {
+    actor.lyrianActionsThisTurn = [...(actor.lyrianActionsThisTurn ?? []), actionName];
+}
+
+/**
+ * Is `targetPos` inside a watcher's active Overwatch cone? The cone is
+ * 90 degrees wide (±45° around `directionDeg`) and 90ft long; the direction
+ * uses the atan2(dy, dx) degree convention (0 = +x).
+ */
+function isInsideOverwatchCone(
+    watcher: CombatParticipant,
+    targetPos: { x: number; y: number } | undefined
+): boolean {
+    const cone = watcher.overwatchCone as
+        { directionDeg?: unknown; rangeFt?: unknown } | null | undefined;
+    if (!cone || typeof cone.directionDeg !== 'number') return false;
+    if (!watcher.position || !targetPos) return false;
+    const rangeFt = typeof cone.rangeFt === 'number' ? cone.rangeFt : 90;
+    if (lyrianDistanceFt(watcher.position, targetPos) > rangeFt) return false;
+    const angleTo =
+        (Math.atan2(targetPos.y - watcher.position.y, targetPos.x - watcher.position.x) * 180) / Math.PI;
+    const delta = (((angleTo - cone.directionDeg) % 360) + 540) % 360 - 180;
+    return Math.abs(delta) <= 45;
+}
+
+/**
+ * Effective skill bonus from the character record: invested skill points +
+ * the affiliated sub stat (Stealth → Cunning, Perception → Awareness).
+ * Expertise is excluded — the P3.8 sheet recompute is the authority.
+ */
+function characterSkillBonus(actorId: string, skill: 'stealth' | 'perception'): number {
+    try {
+        const charRepo = new CharacterRepository(getDb());
+        const character = charRepo.findById(actorId);
+        if (!character) return 0;
+        const points = character.skills?.[skill] ?? 0;
+        const subStat = skill === 'stealth'
+            ? (character.subStats?.cunning ?? 0)
+            : (character.subStats?.awareness ?? 0);
+        return points + subStat;
+    } catch {
+        return 0;
+    }
+}
+
+function characterSubStats(actorId: string): Record<string, number> | undefined {
+    try {
+        const charRepo = new CharacterRepository(getDb());
+        return charRepo.findById(actorId)?.subStats as Record<string, number> | undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** Shared no-target-change result scaffolding for the non-attack actions. */
+function simpleResult(
+    _actionName: string,
+    actor: CombatParticipant,
+    report: LyrianActionReport,
+    output: string
+): LyrianExecutionResult {
+    return {
+        report,
+        result: {
+            type: 'attack', // placeholder type — the log tail only reads HP fields
+            success: true,
+            actor: { id: actor.id, name: actor.name },
+            target: {
+                id: actor.id, name: actor.name,
+                hpBefore: actor.hp, hpAfter: actor.hp, maxHp: actor.maxHp
+            },
+            defeated: false,
+            message: report.message,
+            detailedBreakdown: output
+        },
+        output
+    };
+}
+
+function auraTierName(unitTier: string | undefined): string {
+    if (unitTier === 'boss') return 'Boss';
+    if (unitTier === 'grunt') return 'Grunt';
+    return 'Heroic';
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// ATTACKS (P6.5 resolver + P6.4 reaction stack + P8.4 weapon profiles)
+// ═══════════════════════════════════════════════════════════════════════════
+
+function executeLyrianAttack(
+    engine: CombatEngine,
+    input: LyrianActionInput,
+    actionName: string
+): LyrianExecutionResult {
+    const state = requireState(engine);
+    requireLyrianRuleset(state, actionName);
+    const actor = findParticipant(state, input.actorId);
+    if (!input.targetId) throw new Error(`${actionName} requires targetId`);
+    const target = findParticipant(state, input.targetId);
+
+    const attackType: LyrianAttackType =
+        input.attackType
+        ?? (actionName === 'heavy_attack' ? 'heavy'
+            : actionName === 'precise_attack' ? 'precise'
+            : 'light');
+
+    // --- Costs (rulebook §Actions in combat) -------------------------------
+    let apCost: number;
+    let rpCost = 0;
+    const keywords: LyrianAttackKeywords = {};
+    let isTwoHandedMelee = false;
+
+    if (actionName === 'opportunity_attack') {
+        // "0 RP or 1 RP - you can use light melee attack (0 RP), Heavy Melee
+        // Attack (1 RP) or Precise Melee Attack (1 RP) against a target that
+        // is leaving your weapon range."
+        apCost = 0;
+        rpCost = attackType === 'light' ? 0 : 1;
+        // "If your attack hits, you deal a minimum damage equal to your Power
+        // regardless of the target's guard unless the target blocks the attack."
+        // — that IS the Crushing keyword.
+        keywords.crushing = true;
+    } else if (actionName === 'thrown_attack') {
+        // "Thrown Attack: 1 or 2 AP: you can make either a light (1 AP) or
+        // heavy attack (2 AP) up to 15ft range."
+        if (attackType === 'precise') {
+            throw new Error('Thrown Attack is a light (1 AP) or heavy (2 AP) attack only');
+        }
+        apCost = LYRIAN_ATTACK_ACTION_AP[attackType];
+        if (actionName === 'thrown_attack' && actor.position && target.position) {
+            const distance = lyrianDistanceFt(actor.position, target.position);
+            if (distance > LYRIAN_THROWN_MAX_FT) {
+                throw new Error(
+                    `Thrown Attack reaches ${LYRIAN_THROWN_MAX_FT}ft — the target is ${distance}ft away`
+                );
+            }
+        }
+    } else {
+        apCost = LYRIAN_ATTACK_ACTION_AP[attackType];
+    }
+
+    // --- Weapon profile (P8.4) ---------------------------------------------
+    if (input.weaponGroup) {
+        const profile = resolveWeaponAttackProfile({
+            weapon: {
+                group: input.weaponGroup as LyrianWeaponGroupId | 'unarmed' | 'improvised',
+                isTwoHanded: input.isTwoHanded
+            },
+            isProficient: input.isProficient ?? true,
+            attackType,
+            dualWieldUsedThisTurn: actor.dualWieldUsedThisTurn ?? false
+        });
+        apCost = profile.apCost;
+        if (profile.hasPinpoint) keywords.pinpoint = true;
+        // "Deals 5d6 + (2 x Power) if using a Two-Handed melee weapon and
+        // making a melee attack" — the resolver applies it.
+        isTwoHandedMelee = profile.isTwoHanded && profile.effectiveRangeFt === null;
+        if (input.dualWield) {
+            if (!profile.canUseDualWieldOffhand) {
+                throw new Error(
+                    'Dual Wield requires a basic light attack with a One-Handed weapon, unused this turn ' +
+                    '("another light attack with the second weapon for 0 AP")'
+                );
+            }
+            apCost = DUAL_WIELD_OFFHAND_AP_COST;
+        }
+    } else if (input.dualWield) {
+        throw new Error('Dual Wield requires a weaponGroup (One-Handed light attack)');
+    }
+
+    spendAp(actor, apCost, actionName);
+    // "Opportunity Attack: 0 RP or 1 RP" — the RP cost is the actor's own.
+    spendRp(actor, rpCost, actionName);
+    if (input.dualWield) actor.dualWieldUsedThisTurn = true;
+
+    // --- Trick Attack (P6.4): a Hiding attacker doubles the reaction cost --
+    let trickAttack = actor.isHiding === true;
+    if (trickAttack) {
+        // "An enemy attacking from stealth in the area you are watching does
+        // not gain the Trick Attack bonus against you or your allies."
+        const watched = state.participants.some(
+            watcher => watcher.id !== actor.id && isInsideOverwatchCone(watcher, actor.position)
+        );
+        if (watched) trickAttack = false;
+    }
+
+    // --- Defender reaction (P6.4 reaction stack) ----------------------------
+    const declared = target.declaredDefense;
+    const reactionChoice: LyrianDefenseReaction | undefined =
+        input.defenderReaction
+        ?? (declared === 'dodge' || declared === 'block' ? declared : undefined);
+    let reactionRpPaid = 0;
+    let reactionSource: 'none' | 'at-attack' | 'declared' = 'none';
+
+    if (reactionChoice !== undefined) {
+        if (input.defenderReaction !== undefined) {
+            // Paid at reaction time through the stack: validated against the
+            // defender's RP budget, doubled for a Trick Attack, Defend's free
+            // window consumed.
+            const baseRp = target.freeDefenseActive === true ? 0 : 1;
+            const stack = createReactionStack({ [target.id]: target.rp ?? 0 });
+            pushAction(stack, {
+                id: `${actionName}:${actor.id}`,
+                actorId: actor.id,
+                actionName,
+                kind: 'action',
+                targetIds: [target.id],
+                costs: { ap: 0, rp: 0, mana: 0 },
+                isTrickAttack: trickAttack,
+                execute: world => world
+            });
+            try {
+                const frame = pushReaction(stack, {
+                    id: `reaction:${target.id}`,
+                    actorId: target.id,
+                    actionName: reactionChoice,
+                    kind: 'reaction',
+                    targetIds: [],
+                    costs: { ap: 0, rp: baseRp, mana: 0 },
+                    execute: world => world
+                });
+                reactionRpPaid = frame.costs.rp;
+            } catch (error) {
+                // Keep the in-memory state honest for the error response (the
+                // unit-of-work snapshot would restore it on rollback anyway).
+                actor.ap = (actor.ap ?? 0) + apCost;
+                throw new Error(
+                    `${target.name} cannot pay for ${reactionChoice} against ${actor.name}: ` +
+                    `${(error as Error).message}`
+                );
+            }
+            target.rp = (target.rp ?? 0) - reactionRpPaid;
+            if (target.freeDefenseActive === true) target.freeDefenseActive = false;
+            reactionSource = 'at-attack';
+        } else {
+            // A Dodge/Block action already paid the RP and consumed Defend.
+            reactionSource = 'declared';
+        }
+        target.declaredDefense = null; // the committed defense is consumed
+    }
+
+    // --- Cover (P6.6) -------------------------------------------------------
+    let effectiveEvasion = target.evasion ?? 0;
+    let effectiveGuard = target.guard ?? 0;
+    let dodgeEvasion = target.dodgeEvasion ?? 0;
+    let inFullCover = false;
+    let coverCanon: string | null = null;
+    if (input.coverTier) {
+        let tier = input.coverTier;
+        // "Hunker Down: treating a low cover you're next to as high cover."
+        if (target.hunkeredDown === true && normalizeLyrianCoverTier(tier) === 'low') {
+            tier = 'high';
+        }
+        const cover = getLyrianCoverDefense({
+            coverTier: tier,
+            baseEvasion: effectiveEvasion,
+            baseGuard: effectiveGuard
+        });
+        effectiveEvasion = cover.effectiveEvasion ?? effectiveEvasion;
+        effectiveGuard = cover.effectiveGuard ?? effectiveGuard;
+        // Cover protects against the Dodge reaction too.
+        dodgeEvasion += cover.evasionBonus;
+        inFullCover = cover.blocksLineOfSight;
+        coverCanon = cover.canon;
+    }
+
+    // --- Resolve (P6.5) ------------------------------------------------------
+    const resolution = resolveLyrianAttack({
+        attacker: {
+            power: actor.mainStats?.power ?? 0,
+            focus: actor.mainStats?.focus ?? 0,
+            attackType,
+            isTwoHandedMelee,
+            damageType: input.damageType ?? 'slashing',
+            keywords
+        },
+        defender: {
+            evasion: effectiveEvasion,
+            dodgeEvasion,
+            guard: effectiveGuard,
+            blockGuard: target.blockGuard ?? 0,
+            hp: target.hp,
+            tempHp: target.tempHp ?? 0,
+            resistances: target.resistances,
+            vulnerabilities: target.vulnerabilities,
+            immunities: target.immunities,
+            inFullCover
+        },
+        reaction: reactionChoice ?? 'none',
+        ...engine.lyrianDice()
+    });
+
+    // --- Apply ---------------------------------------------------------------
+    const hpBefore = target.hp;
+    if (resolution.pools.temp) {
+        target.tempHp = Math.max(0, (target.tempHp ?? 0) - resolution.pools.temp.absorbed);
+    }
+    target.hp = resolution.hpAfter;
+    if (resolution.downed) {
+        target.isDowned = true;
+        if (target.hp <= -(target.maxHp || 0)) target.isMortallyWounded = true;
+    }
+    // "You lose Hiding if you move, attack or use any other ability that does
+    // not have the Stealth keyword" — and being attacked blocks the next Hide.
+    actor.isHiding = false;
+    target.attackedSinceLastTurn = true;
+    trackLyrianAction(actor, actionName);
+
+    // Sync HP to the character database (same as the legacy attack branch).
+    try {
+        const charRepo = new CharacterRepository(getDb());
+        if (charRepo.findById(target.id)) {
+            charRepo.update(target.id, { hp: target.hp });
+        }
+    } catch {
+        // Non-DB participants (mounts, tokens) have no character row.
+    }
+
+    // --- Report --------------------------------------------------------------
+    const outcome = resolution.accuracy.hit
+        ? (resolution.hpLost > 0 ? `hits ${target.name} for ${resolution.hpLost} damage` : `hits ${target.name} (0 damage after pools)`)
+        : `misses ${target.name}`;
+    const report: LyrianActionReport = {
+        lyrianAction: true,
+        action: actionName,
+        success: true,
+        apSpent: apCost,
+        // The actor's own RP cost (Opportunity Attack) plus any RP the
+        // defender paid for a reaction at attack time.
+        rpSpent: rpCost + reactionRpPaid,
+        defenderRpPaid: reactionRpPaid,
+        attackType,
+        hit: resolution.accuracy.hit,
+        critical: resolution.critical,
+        damage: resolution.hpLost,
+        reaction: reactionChoice ?? 'none',
+        reactionSource,
+        trickAttack,
+        crushingMinimum: resolution.crushingMinimum,
+        message: `${actor.name} ${outcome}`,
+        effect: `${attackType} attack on ${target.name}: ${outcome}` +
+            (trickAttack ? ' (Trick Attack — double RP to react)' : '')
+    };
+
+    let output = `⚔️ LYRIAN ${attackType.toUpperCase()} ATTACK — ${actor.name} → ${target.name}\n`;
+    if (actionName === 'opportunity_attack') {
+        output += `Opportunity Attack — ${attackType === 'light' ? '0 RP' : '1 RP'} light/heavy-precise melee reaction\n`;
+    }
+    if (actionName === 'thrown_attack') {
+        output += `Thrown Attack — up to ${LYRIAN_THROWN_MAX_FT}ft; weapon group abilities do not trigger\n`;
+    }
+    if (trickAttack) {
+        output += `🎭 Trick Attack — the target must spend double RP to react\n`;
+    }
+    output += resolution.breakdown.map(line => `  • ${line}`).join('\n') + '\n';
+    if (coverCanon) output += `  Cover: ${coverCanon}\n`;
+    if (reactionSource === 'declared') {
+        output += `  ${target.name}'s declared ${reactionChoice} resolves (RP paid at declaration)\n`;
+    }
+    output += `Costs: ${apCost} AP spent (${actor.ap ?? 0} remaining)`;
+    if (reactionRpPaid > 0) {
+        output += ` | ${target.name} paid ${reactionRpPaid} RP to ${reactionChoice}`;
+    }
+    output += '\n' + report.effect;
+
+    return {
+        report,
+        result: {
+            type: 'attack',
+            success: resolution.accuracy.hit,
+            actor: { id: actor.id, name: actor.name },
+            target: {
+                id: target.id, name: target.name,
+                hpBefore, hpAfter: target.hp, maxHp: target.maxHp
+            },
+            defeated: target.hp <= 0,
+            damage: resolution.hpLost,
+            message: report.message,
+            detailedBreakdown: output
+        },
+        output
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DISPATCH
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Execute one Lyrian combat action against the live engine. Throws on a
+ * rejected cost/precondition (the router turns the throw into an isError
+ * response and the unit of work rolls the call back).
+ */
+export function executeLyrianCombatAction(
+    engine: CombatEngine,
+    input: LyrianActionInput
+): LyrianExecutionResult {
+    const action = input.action;
+    const state = requireState(engine);
+    const actor = findParticipant(state, input.actorId);
+
+    switch (action) {
+        // ─── Attacks ────────────────────────────────────────────────────────
+        case 'light_attack':
+        case 'heavy_attack':
+        case 'precise_attack':
+        case 'thrown_attack':
+        case 'opportunity_attack':
+            return executeLyrianAttack(engine, input, action);
+
+        // ─── Reactions & defense ────────────────────────────────────────────
+        case 'dodge':
+        case 'block': {
+            requireLyrianRuleset(state, action);
+            // "Dodge: 1 RP ... Evasion increased to 20 + Agility" /
+            // "Block: 1 RP ... Guard increased to (2 x Toughness) + Armor Block".
+            // Defend: "Your next basic Dodge or Block ... costs 0 RP."
+            const cost = actor.freeDefenseActive === true ? 0 : 1;
+            spendRp(actor, cost, action);
+            actor.declaredDefense = action;
+            const consumedFree = actor.freeDefenseActive === true;
+            if (consumedFree) actor.freeDefenseActive = false;
+            // Defensive family — does NOT forfeit Escape Map's first action.
+            const report: LyrianActionReport = {
+                lyrianAction: true,
+                action,
+                success: true,
+                apSpent: 0,
+                rpSpent: cost,
+                freeDefenseConsumed: consumedFree,
+                message: `${actor.name} commits to ${action}` +
+                    (consumedFree ? ' (Defend — 0 RP)' : ` (${cost} RP)`),
+                effect: action === 'dodge'
+                    ? `Dodge declared: the next attack against ${actor.name} resolves against Dodge Evasion (20 + Agility)`
+                    : `Block declared: the next attack against ${actor.name} auto-hits and resolves against Block Guard (2 x Toughness + Armor Block)`
+            };
+            return simpleResult(action, actor, report,
+                `🛡️ LYRIAN ${action.toUpperCase()} — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${cost} RP spent (${actor.rp ?? 0} remaining)` +
+                (consumedFree ? ' (Defend window consumed)' : ''));
+        }
+
+        case 'defend': {
+            requireLyrianRuleset(state, action);
+            // "Defend: 3 AP: Your next basic Dodge or Block before the start
+            // of your next turn costs 0 RP."
+            spendAp(actor, LYRIAN_DEFEND_AP_COST, action);
+            actor.freeDefenseActive = true;
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_DEFEND_AP_COST, rpSpent: 0,
+                message: `${actor.name} takes the Defend action`,
+                effect: `The next basic Dodge or Block before the start of ${actor.name}'s next turn costs 0 RP`
+            };
+            return simpleResult(action, actor, report,
+                `🛡️ LYRIAN DEFEND — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_DEFEND_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        // ─── Tactical actions ───────────────────────────────────────────────
+        case 'move': {
+            requireLyrianRuleset(state, action);
+            // "Move: X AP: You move up to X times your Speed" — the P6.6
+            // engine action charges 1 AP per Speed increment.
+            if (!input.targetPosition && input.distanceFt === undefined) {
+                throw new Error('Move requires targetPosition (or distanceFt)');
+            }
+            const distanceFt = input.distanceFt
+                ?? (actor.position && input.targetPosition
+                    ? lyrianDistanceFt(actor.position, input.targetPosition)
+                    : undefined);
+            if (distanceFt === undefined) {
+                throw new Error('Move requires distanceFt when the actor has no position');
+            }
+            const moveResult = engine.lyrianMoveAction(actor.id, {
+                distanceFt,
+                difficultTerrainFt: input.difficultTerrainFt,
+                targetPosition: input.targetPosition
+            });
+            if (!moveResult.ok) {
+                throw new Error(moveResult.error ?? `Move rejected: ${moveResult.reason ?? 'unknown'}`);
+            }
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: moveResult.apSpent, rpSpent: 0,
+                moved: moveResult.moved,
+                effectiveDistanceFt: moveResult.effectiveDistanceFt,
+                opportunityAttackers: moveResult.opportunityAttackers,
+                message: `${actor.name} moves ${moveResult.effectiveDistanceFt}ft for ${moveResult.apSpent} AP`,
+                effect: `Moved ${moveResult.effectiveDistanceFt}ft (${moveResult.apSpent} AP)` +
+                    (moveResult.opportunityAttackers.length
+                        ? ` — may provoke opportunity attacks from ${moveResult.opportunityAttackers.join(', ')}`
+                        : '')
+            };
+            return simpleResult(action, actor, report,
+                `🏃 LYRIAN MOVE — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${moveResult.apSpent} AP spent (${actor.ap ?? 0} remaining)` +
+                (moveResult.crawlAvailable ? '\nCrawl is available (2 AP, 5ft) while Prone' : ''));
+        }
+
+        case 'disengage': {
+            requireLyrianRuleset(state, action);
+            // "Disengage: 2 AP, Your movement does not trigger attacks of
+            // opportunity until the start of your next turn." The engine's
+            // hasDisengaged flag is reset at the start of the turn (P6.3).
+            spendAp(actor, LYRIAN_DISENGAGE_AP_COST, action);
+            actor.hasDisengaged = true;
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_DISENGAGE_AP_COST, rpSpent: 0,
+                message: `${actor.name} disengages`,
+                effect: 'Movement does not trigger attacks of opportunity until the start of the next turn'
+            };
+            return simpleResult(action, actor, report,
+                `🔙 LYRIAN DISENGAGE — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_DISENGAGE_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'stand': {
+            requireLyrianRuleset(state, action);
+            // "Stand: 1 AP: Removes the Prone condition." (P6.6 engine action.)
+            const standResult = engine.useLyrianStand(actor.id);
+            if (!standResult.ok) throw new Error(standResult.error ?? 'Stand rejected');
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: standResult.apSpent, rpSpent: 0,
+                proneRemoved: standResult.proneRemoved,
+                message: `${actor.name} stands${standResult.proneRemoved ? ' (Prone removed)' : ''}`,
+                effect: `Prone removed: ${standResult.proneRemoved}`
+            };
+            return simpleResult(action, actor, report,
+                `🧍 LYRIAN STAND — ${actor.name}\nProne removed: ${standResult.proneRemoved}\n` +
+                `Costs: ${standResult.apSpent} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'crawl': {
+            requireLyrianRuleset(state, action);
+            // "Crawl: 2 AP: You move up to 5ft while Prone. Can be used while Downed."
+            if (!input.targetPosition) throw new Error('Crawl requires targetPosition');
+            if (actor.position) {
+                const distance = lyrianDistanceFt(actor.position, input.targetPosition);
+                if (distance > LYRIAN_CRAWL_MOVE_FT) {
+                    throw new Error(
+                        `Crawl moves up to ${LYRIAN_CRAWL_MOVE_FT}ft — declared ${distance}ft`
+                    );
+                }
+            }
+            spendAp(actor, LYRIAN_CRAWL_AP_COST, action);
+            actor.position = {
+                ...input.targetPosition,
+                ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
+            };
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_CRAWL_AP_COST, rpSpent: 0,
+                message: `${actor.name} crawls ${LYRIAN_CRAWL_MOVE_FT}ft (remains Prone)`,
+                effect: `Crawled up to ${LYRIAN_CRAWL_MOVE_FT}ft while Prone`
+            };
+            return simpleResult(action, actor, report,
+                `🐛 LYRIAN CRAWL — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_CRAWL_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'push': {
+            requireLyrianRuleset(state, action);
+            // "Push: 2 AP - 5ft: You push a target that's the same size as you
+            // or smaller than you 5ft. The target may spend 1 RP to not get pushed."
+            if (!input.targetId) throw new Error('Push requires targetId');
+            const target = findParticipant(state, input.targetId);
+            if (sizeRank(target) > sizeRank(actor)) {
+                throw new Error(
+                    `Push targets a creature the same size or smaller — ${target.name} is larger than ${actor.name}`
+                );
+            }
+            if (!actor.position || !target.position) {
+                throw new Error('Push requires positions on both creatures (the push direction is away from the pusher)');
+            }
+            spendAp(actor, LYRIAN_PUSH_AP_COST, action);
+            let resisted = false;
+            if (input.resist === true) {
+                if ((target.rp ?? 0) >= 1) {
+                    target.rp = (target.rp ?? 0) - 1;
+                    resisted = true;
+                }
+            }
+            if (!resisted) {
+                const dx = Math.sign(target.position.x - actor.position.x);
+                const dy = Math.sign(target.position.y - actor.position.y);
+                if (dx === 0 && dy === 0) {
+                    throw new Error('Push requires the target to stand in a different square');
+                }
+                target.position = {
+                    x: target.position.x + dx,
+                    y: target.position.y + dy,
+                    ...(target.position.z !== undefined ? { z: target.position.z } : {})
+                };
+            }
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_PUSH_AP_COST, rpSpent: resisted ? 1 : 0,
+                resisted,
+                message: resisted
+                    ? `${target.name} spends 1 RP to resist the push`
+                    : `${actor.name} pushes ${target.name} 5ft`,
+                effect: resisted ? 'Push resisted (1 RP)' : `Pushed ${target.name} 5ft away`
+            };
+            return simpleResult(action, actor, report,
+                `🫳 LYRIAN PUSH — ${actor.name} → ${target.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_PUSH_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'grapple': {
+            requireLyrianRuleset(state, action);
+            // "Grapple: 4 AP. You grapple a target that is not larger than you,
+            // rooting both of you ... The target may spend 1 AP or 1 RP to
+            // attempt to escape, granting them escape power equal to their
+            // power ... When their escape power is equal to 8, the target
+            // successfully escapes. This effect ends at the start of your next
+            // turn unless you pay Upkeep 4 AP. You may end this effect at any
+            // time for 0 RP. Does not work against Boss enemies."
+            if (input.release === true) {
+                const released = engine.releaseLyrianGrapple(actor.id);
+                if (!released.ok) throw new Error(released.error ?? 'Release rejected');
+                trackLyrianAction(actor, action);
+                const report: LyrianActionReport = {
+                    lyrianAction: true, action, success: true,
+                    apSpent: 0, rpSpent: 0,
+                    message: `${actor.name} releases the grapple (0 AP)`,
+                    effect: 'Grapple ended'
+                };
+                return simpleResult(action, actor, report,
+                    `🤼 LYRIAN GRAPPLE — ${actor.name}\n${report.effect}\nCosts: 0 AP`);
+            }
+
+            if (actor.grappledBy != null) {
+                // Escape attempt: "spend 1 AP or 1 RP ... escape power equal
+                // to their power ... equal to 8 → successfully escapes."
+                const grapplerId = actor.grappledBy;
+                const useRp = input.escapeWith === 'rp';
+                if (useRp) spendRp(actor, 1, 'grapple escape');
+                else spendAp(actor, 1, 'grapple escape');
+                actor.grappleEscapePower =
+                    (actor.grappleEscapePower ?? 0) + (actor.mainStats?.power ?? 0);
+                let escaped = false;
+                if (actor.grappleEscapePower >= LYRIAN_GRAPPLE_ESCAPE_POWER) {
+                    engine.releaseLyrianGrapple(grapplerId);
+                    escaped = true;
+                }
+                trackLyrianAction(actor, action);
+                const report: LyrianActionReport = {
+                    lyrianAction: true, action, success: true,
+                    apSpent: useRp ? 0 : 1, rpSpent: useRp ? 1 : 0,
+                    escapePower: actor.grappleEscapePower,
+                    escaped,
+                    message: escaped
+                        ? `${actor.name} escapes the grapple (escape power ${actor.grappleEscapePower} >= 8)`
+                        : `${actor.name} struggles free of the grapple's grip (escape power ${actor.grappleEscapePower}/8)`,
+                    effect: `Escape power ${actor.grappleEscapePower}/8${escaped ? ' — ESCAPED' : ''}`
+                };
+                return simpleResult(action, actor, report,
+                    `🤼 LYRIAN GRAPPLE ESCAPE — ${actor.name}\n${report.effect}\n` +
+                    `Costs: 1 ${useRp ? 'RP' : 'AP'} spent`);
+            }
+
+            if (!input.targetId) throw new Error('Grapple requires targetId');
+            const target = findParticipant(state, input.targetId);
+            if (actor.grapplingTargetId != null) {
+                throw new Error(`${actor.name} is already grappling ${actor.grapplingTargetId}`);
+            }
+            if (target.unitTier === 'boss') {
+                throw new Error('Grapple "does not work against Boss enemies"');
+            }
+            if (sizeRank(target) > sizeRank(actor)) {
+                throw new Error(
+                    `Grapple targets a creature not larger than you — ${target.name} is larger than ${actor.name}`
+                );
+            }
+            spendAp(actor, LYRIAN_GRAPPLE_AP_COST, action);
+            actor.grapplingTargetId = target.id;
+            target.grappledBy = actor.id;
+            target.grappleEscapePower = 0;
+            engine.applyCondition(target.id, {
+                type: ConditionType.GRAPPLED,
+                durationType: DurationType.PERMANENT,
+                sourceId: actor.id
+            });
+            actor.activeUpkeeps = [
+                ...(actor.activeUpkeeps ?? []),
+                { id: `grapple:${actor.id}:${target.id}`, name: 'Grapple', apCost: LYRIAN_GRAPPLE_AP_COST }
+            ];
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_GRAPPLE_AP_COST, rpSpent: 0,
+                targetId: target.id,
+                message: `${actor.name} grapples ${target.name} (rooted; escape power accumulates to 8)`,
+                effect: `Grappled ${target.name} — 4 AP Upkeep at the start of each turn or it ends`
+            };
+            return simpleResult(action, actor, report,
+                `🤼 LYRIAN GRAPPLE — ${actor.name} → ${target.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_GRAPPLE_AP_COST} AP spent (${actor.ap ?? 0} remaining) + Upkeep ${LYRIAN_GRAPPLE_AP_COST} AP/turn`);
+        }
+
+        case 'prepare': {
+            requireLyrianRuleset(state, action);
+            // "Prepare: X AP: You state a trigger and an action along with any
+            // targets involved. The AP is immediately consumed and your turn
+            // is ended. ... You cannot prepare actions with a base AP cost of 0
+            // or with a base cost of higher than 2 AP."
+            const apCost = input.apCost;
+            if (apCost === undefined) {
+                throw new Error('Prepare requires apCost (base cost 1-2 AP)');
+            }
+            if (apCost < 1 || apCost > 2) {
+                throw new Error(
+                    'You cannot prepare actions with a base AP cost of 0 or with a base cost of higher than 2 AP'
+                );
+            }
+            if (!input.trigger) throw new Error('Prepare requires a trigger');
+            spendAp(actor, apCost, action);
+            actor.preparedAction = {
+                trigger: input.trigger,
+                action: input.description ?? '',
+                apCost
+            };
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: apCost, rpSpent: 0,
+                message: `${actor.name} prepares "${input.description ?? 'an action'}" for trigger "${input.trigger}"`,
+                effect: `Prepared action recorded (${apCost} AP) — the turn ends`
+            };
+            return simpleResult(action, actor, report,
+                `⏳ LYRIAN PREPARE — ${actor.name}\nTrigger: ${input.trigger}\nAction: ${input.description ?? '(unspecified)'}\n` +
+                `${report.effect}\nCosts: ${apCost} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'interact_object': {
+            requireLyrianRuleset(state, action);
+            // "Interact With Object: X AP ... The cost is determined by the GM.
+            // Most actions require 1 AP."
+            const apCost = input.apCost ?? 1;
+            spendAp(actor, apCost, action);
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: apCost, rpSpent: 0,
+                message: `${actor.name} interacts with an object${input.description ? `: ${input.description}` : ''}`,
+                effect: input.description ?? 'Object interacted with'
+            };
+            return simpleResult(action, actor, report,
+                `🖐️ LYRIAN INTERACT — ${actor.name}\n${report.message}\n` +
+                `Costs: ${apCost} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'drop_object': {
+            requireLyrianRuleset(state, action);
+            // "Drop Object: 0 AP, You immediately drop an object you are holding."
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: 0, rpSpent: 0,
+                message: `${actor.name} drops ${input.description ?? 'a held object'} (0 AP)`,
+                effect: input.description ?? 'Object dropped'
+            };
+            return simpleResult(action, actor, report,
+                `⬇️ LYRIAN DROP OBJECT — ${actor.name}\n${report.message}\nCosts: 0 AP`);
+        }
+
+        case 'grab_ally': {
+            requireLyrianRuleset(state, action);
+            // "Grab Ally: 1 AP: You grab hold of a downed ally, allowing you to
+            // move them with you. Your movement speed is halved while holding
+            // on to an ally. ... Letting go can be done for 0 AP." (P6.6 engine.)
+            const allyId = input.release === true ? null : (input.targetId ?? null);
+            if (input.release !== true && !input.targetId) {
+                throw new Error('Grab Ally requires targetId (or release: true to let go)');
+            }
+            const grabResult = engine.grabLyrianAlly(actor.id, allyId);
+            if (!grabResult.ok) {
+                throw new Error(grabResult.error ?? 'Grab Ally rejected');
+            }
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: grabResult.apSpent, rpSpent: 0,
+                draggingAllyId: grabResult.draggingAllyId,
+                draggedSpeedFt: grabResult.draggedSpeedFt,
+                message: input.release === true
+                    ? `${actor.name} lets go (0 AP)`
+                    : `${actor.name} grabs ${allyId} (movement halved while holding)`,
+                effect: input.release === true
+                    ? 'Ally released'
+                    : `Dragging ${allyId} — speed ${grabResult.draggedSpeedFt}ft while held`
+            };
+            return simpleResult(action, actor, report,
+                `🤝 LYRIAN GRAB ALLY — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${grabResult.apSpent} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'aurasense': {
+            requireLyrianRuleset(state, action);
+            // "Aurasense: 0 AP: You check the aura of an enemy within 120ft,
+            // letting you know if they are a Boss, Heroic unit or Grunt. An
+            // enemy in presence concealment always shows as non-heroic."
+            if (!input.targetId) throw new Error('Aurasense requires targetId');
+            const target = findParticipant(state, input.targetId);
+            if (actor.position && target.position) {
+                const distance = lyrianDistanceFt(actor.position, target.position);
+                if (distance > LYRIAN_AURASENSE_MAX_FT) {
+                    throw new Error(
+                        `Aurasense reaches ${LYRIAN_AURASENSE_MAX_FT}ft — the target is ${distance}ft away`
+                    );
+                }
+            }
+            trackLyrianAction(actor, action);
+            const concealed = target.isHiding === true;
+            const auraTier = concealed ? 'Non-heroic (concealed)' : auraTierName(target.unitTier);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: 0, rpSpent: 0,
+                auraTier,
+                message: `${target.name} reads as ${auraTier}`,
+                effect: `Aura read: ${auraTier}`
+            };
+            return simpleResult(action, actor, report,
+                `👁️ LYRIAN AURASENSE — ${actor.name} → ${target.name}\n` +
+                `${target.name} reads as: ${auraTier}\nCosts: 0 AP`);
+        }
+
+        case 'mount': {
+            requireLyrianRuleset(state, action);
+            // "When standing within 5ft of an unused mount, a character may
+            // spend 1 AP to mount it. You may also attempt to mount it faster
+            // by making a Riding check against DC20. On success, you get on
+            // top of your mount for 0 AP. On failure, you spend the 1 AP."
+            if (!input.mountId) throw new Error('Mount requires mountId (the mount roster slug)');
+            let mountName: string;
+            try {
+                mountName = getLyrianMountProfile(input.mountId).name;
+            } catch (error) {
+                throw new Error((error as Error).message);
+            }
+            const mountParticipant = input.targetId
+                ? state.participants.find(p => p.id === input.targetId)
+                : undefined;
+            const distanceFt = actor.position && mountParticipant?.position
+                ? lyrianDistanceFt(actor.position, mountParticipant.position)
+                : (input.distanceFt ?? 0);
+            const result = attemptMount({
+                mountId: input.mountId,
+                riderSize: actor.size ?? 'medium',
+                distanceFt,
+                mountInUse: mountParticipant?.hasRider ?? false,
+                attemptFast: input.attemptFast,
+                ridingCheck: input.attemptFast === true ? {
+                    skillPoints: input.ridingSkillPoints ?? 0,
+                    subStats: characterSubStats(actor.id),
+                    seed: input.seed
+                } : undefined
+            });
+            if (!result.mounted) {
+                throw new Error(`${result.reason}: ${result.details}`);
+            }
+            spendAp(actor, result.apCost, 'mount');
+            actor.mountedOnId = input.targetId ?? null;
+            if (mountParticipant) mountParticipant.hasRider = true;
+            trackLyrianAction(actor, action);
+            const fastNote = result.fastCheck
+                ? ` | Riding DC20: d20(${result.fastCheck.roll}) + ${result.fastCheck.total - result.fastCheck.roll} = ${result.fastCheck.total} → ${result.fastCheck.success ? 'SUCCESS (0 AP)' : 'failure (1 AP)'}`
+                : '';
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: result.apCost, rpSpent: 0,
+                mountId: input.mountId,
+                fastCheck: result.fastCheck
+                    ? { roll: result.fastCheck.roll, total: result.fastCheck.total, success: result.fastCheck.success }
+                    : null,
+                message: `${actor.name} mounts the ${mountName} for ${result.apCost} AP`,
+                effect: `Mounted ${mountName}`
+            };
+            return simpleResult(action, actor, report,
+                `🐎 LYRIAN MOUNT — ${actor.name}\nMounted ${mountName}${fastNote}\n` +
+                `Costs: ${result.apCost} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'dismount': {
+            requireLyrianRuleset(state, action);
+            // "you may dismount while mounted for 1 AP stepping off your mount
+            // at an empty spot within 5ft of your mount. ... Riding check
+            // against DC20. On success, you dismount for 0 AP."
+            if (actor.mountedOnId == null) {
+                throw new Error(`${actor.name} is not mounted`);
+            }
+            const destinationFt = 0; // stepping off at the mount's own spot
+            const result = attemptDismount({
+                mounted: true,
+                destinationFt,
+                destinationOccupied: input.destinationOccupied ?? false,
+                attemptFast: input.attemptFast,
+                ridingCheck: input.attemptFast === true ? {
+                    skillPoints: input.ridingSkillPoints ?? 0,
+                    subStats: characterSubStats(actor.id),
+                    seed: input.seed
+                } : undefined
+            });
+            if (!result.dismounted) {
+                throw new Error(`${result.reason}: ${result.details}`);
+            }
+            spendAp(actor, result.apCost, 'dismount');
+            const mount = state.participants.find(p => p.id === actor.mountedOnId);
+            if (mount) mount.hasRider = false;
+            actor.mountedOnId = null;
+            trackLyrianAction(actor, action);
+            const fastNote = result.fastCheck
+                ? ` | Riding DC20: ${result.fastCheck.total} → ${result.fastCheck.success ? 'SUCCESS (0 AP)' : 'failure (1 AP)'}`
+                : '';
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: result.apCost, rpSpent: 0,
+                message: `${actor.name} dismounts for ${result.apCost} AP`,
+                effect: 'Dismounted'
+            };
+            return simpleResult(action, actor, report,
+                `🐎 LYRIAN DISMOUNT — ${actor.name}${fastNote}\n` +
+                `Costs: ${result.apCost} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        // ─── Stealth actions ────────────────────────────────────────────────
+        case 'hide': {
+            requireLyrianRuleset(state, action);
+            // "Hide: 3 AP: You go into Hiding ... against anyone you have cover
+            // from. You cannot use this if you've been the target of an attack
+            // since the end of your last turn. If you have at least a +10
+            // bonus in the Stealth skill, the AP cost of this action is reduced
+            // by 1."
+            const stealthBonus = input.stealthBonus !== undefined
+                ? input.stealthBonus
+                : characterSkillBonus(actor.id, 'stealth');
+            const cost = stealthBonus >= 10 ? 2 : 3;
+            if (actor.attackedSinceLastTurn === true) {
+                throw new Error(
+                    'Hide: "You cannot use this if you have been the target of an attack since the end of your last turn"'
+                );
+            }
+            spendAp(actor, cost, action);
+            actor.isHiding = true;
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: cost, rpSpent: 0,
+                stealthBonus,
+                message: `${actor.name} goes into Hiding (${cost} AP)`,
+                effect: `Hiding against anyone they have cover from (Stealth bonus ${stealthBonus})`
+            };
+            return simpleResult(action, actor, report,
+                `🫥 LYRIAN HIDE — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${cost} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'sneak': {
+            requireLyrianRuleset(state, action);
+            // "Sneak: 2 AP - You move up to your movement speed without going
+            // out of Hiding. ... you must end each individual Sneak action in
+            // low cover to maintain Hiding."
+            if (actor.isHiding !== true) {
+                throw new Error('Sneak requires the Hiding state (use Hide first)');
+            }
+            if (!input.targetPosition) throw new Error('Sneak requires targetPosition');
+            const speed = actor.speed ?? LYRIAN_DEFAULT_SPEED_FT;
+            if (actor.position) {
+                const distance = lyrianDistanceFt(actor.position, input.targetPosition);
+                if (distance > speed) {
+                    throw new Error(
+                        `Sneak moves up to your movement speed (${speed}ft) — declared ${distance}ft`
+                    );
+                }
+            }
+            spendAp(actor, LYRIAN_STEALTH_ACTION_AP_COST, action);
+            actor.position = {
+                ...input.targetPosition,
+                ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
+            };
+            // Ending in cover maintains Hiding; ending in the open loses it.
+            const coverAdjacent = (state.props ?? []).some(prop => {
+                if (!prop.cover || prop.cover === 'none') return false;
+                if (normalizeLyrianCoverTier(prop.cover) === 'none') return false;
+                const [px, py] = prop.position.split(',').map(Number);
+                return Math.max(Math.abs(px - input.targetPosition!.x), Math.abs(py - input.targetPosition!.y)) <= 1;
+            });
+            let lostHiding = false;
+            if (!coverAdjacent && input.endedInCover !== true) {
+                actor.isHiding = false;
+                lostHiding = true;
+            }
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_STEALTH_ACTION_AP_COST, rpSpent: 0,
+                lostHiding,
+                message: `${actor.name} sneaks up to ${speed}ft${lostHiding ? ' and loses Hiding (ended in the open)' : ' still in Hiding'}`,
+                effect: lostHiding ? 'Hiding lost — ended without cover' : 'Hiding maintained'
+            };
+            return simpleResult(action, actor, report,
+                `🥷 LYRIAN SNEAK — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_STEALTH_ACTION_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'hunker_down': {
+            requireLyrianRuleset(state, action);
+            // "Hunker Down: 2 AP: You hunker down, treating a low cover you're
+            // next to as high cover until the start of your next turn."
+            spendAp(actor, LYRIAN_STEALTH_ACTION_AP_COST, action);
+            actor.hunkeredDown = true;
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_STEALTH_ACTION_AP_COST, rpSpent: 0,
+                message: `${actor.name} hunkers down`,
+                effect: 'A nearby low cover is treated as high cover (+6 Evasion, +1 Guard) until the start of the next turn'
+            };
+            return simpleResult(action, actor, report,
+                `🛡️ LYRIAN HUNKER DOWN — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_STEALTH_ACTION_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'overwatch': {
+            requireLyrianRuleset(state, action);
+            // "Overwatch: 2 AP - You look in a direction and focus on detecting
+            // stealth in a 90 degree 90ft long cone until the start of your
+            // next turn. ... An enemy attacking from stealth in the area you
+            // are watching does not gain the Trick Attack bonus against you or
+            // your allies."
+            if (input.directionDeg === undefined) {
+                throw new Error('Overwatch requires directionDeg (0-359, atan2 convention: 0 = +x)');
+            }
+            spendAp(actor, LYRIAN_STEALTH_ACTION_AP_COST, action);
+            actor.overwatchCone = {
+                directionDeg: input.directionDeg,
+                rangeFt: 90,
+                angleDeg: 90,
+                actorId: actor.id
+            };
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_STEALTH_ACTION_AP_COST, rpSpent: 0,
+                message: `${actor.name} watches a 90° 90ft cone (direction ${input.directionDeg}°)`,
+                effect: 'Overwatch cone open until the start of the next turn — stealth attackers gain no Trick Attack bonus inside it'
+            };
+            return simpleResult(action, actor, report,
+                `👀 LYRIAN OVERWATCH — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_STEALTH_ACTION_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        case 'search': {
+            requireLyrianRuleset(state, action);
+            // "Search: 2 AP - You search an area for hidden foes, revealing all
+            // hidden enemies in a 20x20ft area within 30ft range. For every +5
+            // bonus you have in Perception, the range increases by 10ft."
+            spendAp(actor, LYRIAN_STEALTH_ACTION_AP_COST, action);
+            const perceptionBonus = input.perceptionBonus !== undefined
+                ? input.perceptionBonus
+                : characterSkillBonus(actor.id, 'perception');
+            const rangeFt = 30 + 10 * Math.floor(Math.max(0, perceptionBonus) / 5);
+            const revealed = state.participants
+                .filter(p => p.id !== actor.id && p.isHiding === true)
+                .filter(p => {
+                    // Unpositioned foes are reported for GM adjudication.
+                    if (!p.position || !actor.position) return true;
+                    return lyrianDistanceFt(actor.position, p.position) <= rangeFt;
+                })
+                .map(p => p.id);
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_STEALTH_ACTION_AP_COST, rpSpent: 0,
+                perceptionBonus, rangeFt, revealed,
+                message: revealed.length
+                    ? `${actor.name} reveals hidden foes: ${revealed.join(', ')}`
+                    : `${actor.name} finds nothing hidden within ${rangeFt}ft`,
+                effect: `Search range ${rangeFt}ft (Perception +${perceptionBonus}); revealed: ${revealed.length ? revealed.join(', ') : 'none'}`
+            };
+            return simpleResult(action, actor, report,
+                `🔍 LYRIAN SEARCH — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_STEALTH_ACTION_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        // ─── Escape Map ─────────────────────────────────────────────────────
+        case 'escape_map': {
+            requireLyrianRuleset(state, action);
+            // "To escape the map, you must start your turn on an edge of the
+            // map. Then you must spend all your AP to escape as your first
+            // action of the turn. If you take any other actions (except from
+            // actions in which you defend yourself from things damaging you),
+            // you can no longer escape that turn. ... You must also be standing
+            // and not rooted or otherwise prevented from moving. ... If your
+            // movement speed is higher than an enemy, that enemy does not get
+            // to make an attack of opportunity."
+            const bounds = state.gridBounds;
+            if (!bounds) throw new Error('Escape Map requires grid bounds on the encounter');
+            if (!actor.position) throw new Error('Escape Map requires the actor to have a position');
+            const onEdge =
+                actor.position.x === bounds.minX || actor.position.x === bounds.maxX ||
+                actor.position.y === bounds.minY || actor.position.y === bounds.maxY;
+            if (!onEdge) {
+                throw new Error(
+                    'To escape the map you must start your turn on an edge of the map ' +
+                    `(actor at ${actor.position.x},${actor.position.y}; bounds ${bounds.minX}-${bounds.maxX} x ${bounds.minY}-${bounds.maxY})`
+                );
+            }
+            if (actor.isDowned === true || engine.hasCondition(actor.id, ConditionType.PRONE)) {
+                throw new Error('Escape Map requires standing (not Prone/Downed)');
+            }
+            const priorActions = actor.lyrianActionsThisTurn ?? [];
+            if (priorActions.length > 0) {
+                throw new Error(
+                    `You can no longer escape that turn — escaping must be your first action ` +
+                    `(${priorActions.join(', ')} already taken)`
+                );
+            }
+            // "spend all your AP to escape as your first action of the turn"
+            const apSpent = actor.ap ?? 0;
+            actor.ap = 0;
+            actor.hasEscapedMap = true;
+            trackLyrianAction(actor, action);
+
+            // Attacks of opportunity off adjacent opponents — unless the
+            // escaper out-speeds them.
+            const actorSpeed = actor.speed ?? LYRIAN_DEFAULT_SPEED_FT;
+            const opportunityAttackers = state.participants
+                .filter(p => p.id !== actor.id && p.isEnemy === !(actor.isEnemy ?? false) && p.hp > 0)
+                .filter(p => p.position && actor.position &&
+                    lyrianDistanceFt(actor.position, p.position) <= 5)
+                .filter(p => (p.speed ?? LYRIAN_DEFAULT_SPEED_FT) >= actorSpeed)
+                .map(p => p.id);
+
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent, rpSpent: 0,
+                opportunityAttackers,
+                message: `${actor.name} escapes the map (all ${apSpent} AP spent)`,
+                effect: `Escaped the map — ${apSpent} AP spent` +
+                    (opportunityAttackers.length
+                        ? `; attacks of opportunity from ${opportunityAttackers.join(', ')}`
+                        : '; no attacks of opportunity (faster than every adjacent enemy)')
+            };
+            return simpleResult(action, actor, report,
+                `🏃 LYRIAN ESCAPE MAP — ${actor.name}\n${report.effect}\n` +
+                `Costs: all ${apSpent} AP spent (0 remaining)`);
+        }
+
+        // ─── Grunt-only (non-heroic) actions ────────────────────────────────
+        case 'retreat':
+        case 'stride': {
+            requireLyrianRuleset(state, action);
+            // "Non-heroic actions are special actions that can only be used by
+            // non-heroic characters. These can be used once per turn only."
+            if (actor.unitTier !== 'grunt') {
+                throw new Error(
+                    `${action} is a non-heroic action — only grunts can use it ` +
+                    `(${actor.name} is ${actor.unitTier ?? 'pc'})`
+                );
+            }
+            // Stride declares its movement up front — the distance is validated
+            // BEFORE the once-per-turn ledger gate.
+            let doubledSpeed = 0;
+            if (action === 'stride') {
+                if (!input.targetPosition) throw new Error('Stride requires targetPosition');
+                doubledSpeed = (actor.speed ?? LYRIAN_DEFAULT_SPEED_FT) * 2;
+                if (actor.position) {
+                    const distance = lyrianDistanceFt(actor.position, input.targetPosition);
+                    if (distance > doubledSpeed) {
+                        throw new Error(
+                            `Stride moves double your movement speed (${doubledSpeed}ft) — declared ${distance}ft`
+                        );
+                    }
+                }
+            }
+            if ((actor.lyrianActionsThisTurn ?? []).includes(action)) {
+                throw new Error(`${action} can be used once per turn (non-heroic actions)`);
+            }
+            spendAp(actor, LYRIAN_NON_HEROIC_AP_COST, action);
+
+            if (action === 'retreat') {
+                // "Retreat: 1 AP: You cannot be targeted by attack of opportunity."
+                actor.hasDisengaged = true;
+                trackLyrianAction(actor, action);
+                const report: LyrianActionReport = {
+                    lyrianAction: true, action, success: true,
+                    apSpent: LYRIAN_NON_HEROIC_AP_COST, rpSpent: 0,
+                    message: `${actor.name} retreats (cannot be targeted by attacks of opportunity)`,
+                    effect: 'Retreated — no attacks of opportunity this turn'
+                };
+                return simpleResult(action, actor, report,
+                    `🏃 LYRIAN RETREAT — ${actor.name}\n${report.effect}\n` +
+                    `Costs: ${LYRIAN_NON_HEROIC_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+            }
+
+            // "Stride: 1 AP: You move double your movement speed."
+            const from = actor.position;
+            actor.position = {
+                ...input.targetPosition!,
+                ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
+            };
+            const opportunityAttackers = from
+                ? engine.getOpportunityAttackers(actor.id, from, input.targetPosition!).map(p => p.id)
+                : [];
+            trackLyrianAction(actor, action);
+            const report: LyrianActionReport = {
+                lyrianAction: true, action, success: true,
+                apSpent: LYRIAN_NON_HEROIC_AP_COST, rpSpent: 0,
+                distanceFt: doubledSpeed,
+                opportunityAttackers,
+                message: `${actor.name} strides up to ${doubledSpeed}ft (double speed)`,
+                effect: `Strided up to ${doubledSpeed}ft` +
+                    (opportunityAttackers.length ? ` — opportunity attackers: ${opportunityAttackers.join(', ')}` : '')
+            };
+            return simpleResult(action, actor, report,
+                `🏃 LYRIAN STRIDE — ${actor.name}\n${report.effect}\n` +
+                `Costs: ${LYRIAN_NON_HEROIC_AP_COST} AP spent (${actor.ap ?? 0} remaining)`);
+        }
+
+        default:
+            throw new Error(`Unknown Lyrian action: ${action}`);
+    }
+}

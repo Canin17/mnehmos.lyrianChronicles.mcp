@@ -65,7 +65,19 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     ],
     preparedAction: { trigger: 'enemy enters reach', actionId: 'opportunity-attack', apCost: 0 },
     overwatchCone: { angleDeg: 90, rangeFt: 90 },
-    freeDefenseActive: true, dualWieldUsedThisTurn: true
+    freeDefenseActive: true, dualWieldUsedThisTurn: true,
+    // P6.7 — action/economy state (non-default values prove losslessness).
+    isHiding: true,
+    declaredDefense: 'block',
+    hunkeredDown: true,
+    attackedSinceLastTurn: true,
+    lyrianActionsThisTurn: ['hide'],
+    grapplingTargetId: 'ally-2',
+    grappledBy: 'ally-1',
+    grappleEscapePower: 3,
+    mountedOnId: 'mount-1',
+    hasRider: true,
+    hasEscapedMap: true
 };
 
 function baseToken(id: string, name: string) {
@@ -145,6 +157,18 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.dualWieldUsedThisTurn).toBe(false);
         // P6.6 static defaults.
         expect(p.draggingAllyId).toBeNull();
+        // P6.7 static defaults.
+        expect(p.isHiding).toBe(false);
+        expect(p.declaredDefense).toBeNull();
+        expect(p.hunkeredDown).toBe(false);
+        expect(p.attackedSinceLastTurn).toBe(false);
+        expect(p.lyrianActionsThisTurn).toEqual([]);
+        expect(p.grapplingTargetId).toBeNull();
+        expect(p.grappledBy).toBeNull();
+        expect(p.grappleEscapePower).toBe(0);
+        expect(p.mountedOnId).toBeNull();
+        expect(p.hasRider).toBe(false);
+        expect(p.hasEscapedMap).toBe(false);
         // P6.2 static defaults.
         expect(p.armorInitPenalty).toBe(0);
         expect(p.isSurprised).toBe(false);

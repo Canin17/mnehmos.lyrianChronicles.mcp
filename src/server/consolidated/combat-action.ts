@@ -8,7 +8,8 @@ import { z } from 'zod';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
-import { handleExecuteCombatAction } from '../handlers/combat-handlers.js';
+import { handleExecuteCombatAction, getEncounterRuleset } from '../handlers/combat-handlers.js';
+import { lyrianActionExtraFields } from '../handlers/combat-lyrian-actions.js';
 import { getCombatManager } from '../state/combat-manager.js';
 import { getDomainServices } from '../domain-services.js';
 import { CombatEngine } from '../../engine/combat/engine.js';
@@ -17,7 +18,14 @@ import { CombatEngine } from '../../engine/combat/engine.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['attack', 'heal', 'move', 'disengage', 'cast_spell', 'dash', 'dodge', 'help', 'ready'] as const;
+const ACTIONS = [
+    'attack', 'heal', 'move', 'disengage', 'cast_spell', 'dash', 'dodge', 'help', 'ready',
+    // P6.7 — Lyrian Chronicles v0.13.3 actions (rulebook §Actions in combat).
+    'block', 'defend', 'prepare', 'retreat', 'stand', 'crawl', 'push', 'grapple',
+    'interact_object', 'drop_object', 'grab_ally', 'aurasense', 'mount', 'dismount',
+    'hide', 'sneak', 'hunker_down', 'overwatch', 'search', 'escape_map', 'stride',
+    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack'
+] as const;
 type CombatAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -95,6 +103,75 @@ const ReadySchema = z.object({
     readiedAction: z.string().describe('Description of the readied action'),
     trigger: z.string().describe('Trigger condition for the readied action')
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P6.7 — LYRIAN ACTION DEFINITIONS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * The Lyrian-only actions (combat-lyrian-actions.ts LYRIAN_ONLY_ACTIONS minus
+ * the three ruleset-shared names prepare/retreat/dodge, which get bespoke
+ * definitions below). All of them forward to handleExecuteCombatAction, which
+ * routes them to the Lyrian executor.
+ */
+const LYRIAN_PLAIN_ACTION_NAMES = [
+    'block', 'defend', 'stand', 'crawl', 'push', 'grapple',
+    'interact_object', 'drop_object', 'grab_ally', 'aurasense', 'mount', 'dismount',
+    'hide', 'sneak', 'hunker_down', 'overwatch', 'search', 'escape_map', 'stride',
+    'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack'
+] as const;
+
+const LYRIAN_ALIASES: Record<string, string[]> = {
+    block: ['guard'],
+    stand: ['stand_up'],
+    push: ['shove'],
+    interact_object: ['interact', 'use_object'],
+    drop_object: ['drop'],
+    grab_ally: ['grab'],
+    aurasense: ['aura_sense'],
+    hide: ['conceal'],
+    hunker_down: ['hunker'],
+    escape_map: ['escape', 'flee'],
+    mount: ['get_on'],
+    dismount: ['dismount_from'],
+    light_attack: ['light'],
+    heavy_attack: ['heavy'],
+    precise_attack: ['precise'],
+    thrown_attack: ['throw'],
+    opportunity_attack: ['ao_opportunity', 'attack_of_opportunity']
+};
+
+/**
+ * Factory for the Lyrian-only action definitions: one shared schema shape
+ * (the Lyrian action fields are declared once in combat-lyrian-actions.ts and
+ * spread here) forwarding every field to handleExecuteCombatAction.
+ */
+function lyrianPlainActionDefinition(name: string, aliases: string[]): ActionDefinition {
+    return {
+        schema: z.object({
+            action: z.literal(name),
+            encounterId: z.string(),
+            actorId: z.string(),
+            ...lyrianActionExtraFields
+        }),
+        handler: async (params: Record<string, unknown>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const result = await handleExecuteCombatAction({ ...params }, ctx);
+            return extractResultData(result, name);
+        },
+        aliases
+    };
+}
+
+function lyrianPlainDefinitions(): {
+    [K in (typeof LYRIAN_PLAIN_ACTION_NAMES)[number]]: ActionDefinition
+} {
+    const out = {} as { [K in (typeof LYRIAN_PLAIN_ACTION_NAMES)[number]]: ActionDefinition };
+    for (const name of LYRIAN_PLAIN_ACTION_NAMES) {
+        out[name] = lyrianPlainActionDefinition(name, LYRIAN_ALIASES[name] ?? []);
+    }
+    return out;
+}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONTEXT HOLDER
@@ -258,6 +335,17 @@ const definitions: Record<CombatAction, ActionDefinition> = {
         schema: DodgeSchema,
         handler: async (params: z.infer<typeof DodgeSchema>, ctx?: SessionContext) => {
             if (!ctx) throw new Error('No session context');
+            // P6.7: on a Lyrian encounter Dodge is the 1 RP reaction
+            // (0 RP while Defend is active). Legacy encounters keep the 5e
+            // action (transitional until P12.4).
+            if (getEncounterRuleset(params.encounterId, ctx.sessionId) === 'lyrian') {
+                const result = await handleExecuteCombatAction({
+                    encounterId: params.encounterId,
+                    action: 'dodge',
+                    actorId: params.actorId
+                }, ctx);
+                return extractResultData(result, 'dodge');
+            }
             // Dodge grants advantage on DEX saves, attackers have disadvantage
             return {
                 success: true,
@@ -303,7 +391,73 @@ const definitions: Record<CombatAction, ActionDefinition> = {
             };
         },
         aliases: ['prepare', 'hold', 'wait']
-    }
+    },
+
+    // ── P6.7: ruleset-shared Lyrian actions ─────────────────────────────────
+    // 'prepare' and 'retreat' were legacy aliases (ready / disengage). They
+    // are now first-class Lyrian actions; on a LEGACY encounter the alias
+    // behaviour is preserved until P12.4.
+    prepare: {
+        schema: z.object({
+            action: z.literal('prepare'),
+            encounterId: z.string(),
+            actorId: z.string(),
+            readiedAction: z.string().optional(),
+            ...lyrianActionExtraFields
+        }),
+        handler: async (params: Record<string, unknown>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            if (getEncounterRuleset(params.encounterId as string, ctx.sessionId) === 'lyrian') {
+                // Lyrian Prepare: "X AP ... The AP is immediately consumed and
+                // your turn is ended." (base cost 1-2 AP).
+                const result = await handleExecuteCombatAction({ ...params }, ctx);
+                return extractResultData(result, 'prepare');
+            }
+            // Legacy 5e: Prepare WAS the Ready action (transitional until P12.4).
+            const readied = (params.readiedAction as string | undefined)
+                ?? (params.description as string | undefined) ?? '';
+            const trigger = (params.trigger as string | undefined) ?? '';
+            return {
+                success: true,
+                actionType: 'ready',
+                actorId: params.actorId,
+                readiedAction: readied,
+                trigger,
+                effect: `Readied action: "${readied}" when "${trigger}"`,
+                message: `${params.actorId} readies an action.`
+            };
+        },
+        aliases: []
+    },
+
+    retreat: {
+        schema: z.object({
+            action: z.literal('retreat'),
+            encounterId: z.string(),
+            actorId: z.string(),
+            ...lyrianActionExtraFields
+        }),
+        handler: async (params: Record<string, unknown>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            if (getEncounterRuleset(params.encounterId as string, ctx.sessionId) === 'lyrian') {
+                // Lyrian Retreat: "1 AP: You cannot be targeted by attack of
+                // opportunity." (non-heroic, once per turn).
+                const result = await handleExecuteCombatAction({ ...params }, ctx);
+                return extractResultData(result, 'retreat');
+            }
+            // Legacy 5e: 'retreat' WAS the Disengage alias (P12.4).
+            const result = await handleExecuteCombatAction({
+                encounterId: params.encounterId as string,
+                action: 'disengage',
+                actorId: params.actorId as string
+            }, ctx);
+            return extractResultData(result, 'disengage');
+        },
+        aliases: []
+    },
+
+    // ── P6.7: the Lyrian-only actions (factory-generated) ───────────────────
+    ...lyrianPlainDefinitions()
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -311,7 +465,22 @@ const definitions: Record<CombatAction, ActionDefinition> = {
 // ═══════════════════════════════════════════════════════════════════════════
 
 function extractResultData(result: McpResponse, actionType: string): Record<string, unknown> {
-    const text = result.content[0].text;
+    const fullText = result.content[0].text;
+
+    // P6.7: the Lyrian executor embeds a dedicated action report (AP/RP spent,
+    // hit/damage, trick attack, ...). Merge it into the result and strip the
+    // block from the raw text.
+    let lyrianData: Record<string, unknown> = {};
+    let text = fullText;
+    const lyrianMatch = text.match(/<!-- LYRIAN_ACTION_JSON\n([\s\S]*?)\nLYRIAN_ACTION_JSON -->/);
+    if (lyrianMatch) {
+        try {
+            lyrianData = JSON.parse(lyrianMatch[1]) as Record<string, unknown>;
+        } catch {
+            // Keep the report empty on malformed JSON.
+        }
+        text = text.replace(lyrianMatch[0], '');
+    }
 
     // Try to extract STATE_JSON
     const stateMatch = text.match(/<!-- STATE_JSON\n([\s\S]*?)\nSTATE_JSON -->/);
@@ -322,6 +491,7 @@ function extractResultData(result: McpResponse, actionType: string): Record<stri
                 success: true,
                 actionType,
                 ...stateData,
+                ...lyrianData,
                 rawText: text.replace(/<!-- STATE_JSON[\s\S]*?STATE_JSON -->/, '').trim()
             };
         } catch {
@@ -332,7 +502,8 @@ function extractResultData(result: McpResponse, actionType: string): Record<stri
     return {
         success: true,
         actionType,
-        message: text
+        ...lyrianData,
+        message: text.trim()
     };
 }
 
@@ -382,25 +553,35 @@ Validates spell, rolls damage, applies effects, handles saves - all automatic.
 - dodge - Disadvantage on attacks against you, advantage on DEX saves
 - ready - Prepare an action with a trigger
 
-Aliases: hit/strike→attack, cast/spell→cast_spell, sprint→dash, evade→dodge.`,
+🆚 LYRIAN ACTIONS (P6.7 — Lyrian encounters; rulebook §Actions in combat):
+- Attacks: light_attack (1 AP, 2d4+Power), heavy_attack (2 AP, 4d6+2xPower; 5d6 two-handed melee), precise_attack (2 AP, Pinpoint, focus x2), thrown_attack (1-2 AP light/heavy, 15ft), opportunity_attack (0 RP light / 1 RP heavy-precise, min damage = Power unless blocked)
+- Defense: dodge (1 RP reaction), block (1 RP reaction), defend (3 AP → next Dodge/Block costs 0 RP)
+- Tactical: move (1 AP per Speed), disengage (2 AP), stand (1 AP), crawl (2 AP, 5ft while Prone), push (2 AP, target may spend 1 RP), grapple (4 AP + 4 AP Upkeep, escape power to 8, no Bosses), prepare (1-2 AP, ends turn), interact_object (X AP), drop_object (0 AP), grab_ally (1 AP), aurasense (0 AP, 120ft unit-tier read), mount/dismount (1 AP; DC20 Riding = 0 AP fast variant)
+- Stealth: hide (3 AP — 2 at Stealth +10), sneak (2 AP), hunker_down (2 AP), overwatch (2 AP, 90°/90ft cone), search (2 AP, 30ft + 10ft per +5 Perception). A Hiding attacker marks the Trick Attack (double RP to react)
+- Escape: escape_map (start on a map edge, spend ALL AP as your first action)
+- Grunts only: retreat (1 AP), stride (1 AP, double speed) — once per turn
+- Shared names (move/disengage/dodge/prepare/retreat) route by the encounter ruleset — legacy 5e encounters keep their old behaviour.
+
+Aliases: hit/strike→attack, cast/spell→cast_spell, sprint→dash, evade→dodge, guard→block, shove→push, conceal→hide, escape/flee→escape_map.`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
         encounterId: z.string().describe('Encounter ID'),
         actorId: z.string().describe('ID of the acting character'),
-        targetId: z.string().optional().describe('Target ID (attack, heal, help)'),
+        // P6.7: targetId/targetPosition/damageType/trigger/readiedAction-adjacent
+        // fields come from lyrianActionExtraFields (spread at the end).
         targetIds: z.array(z.string()).optional().describe('Multiple targets (AoE spells)'),
-        targetPosition: z.object({ x: z.number(), y: z.number() }).optional().describe('Target position (move, dash)'),
         attackBonus: z.number().optional().describe('Attack bonus modifier'),
         dc: z.number().optional().describe('DC for the attack'),
         damage: z.union([z.number(), z.string()]).optional().describe('Damage amount or dice'),
-        damageType: z.string().optional().describe('Damage type (fire, slashing, etc.)'),
         range: z.number().optional().describe('Attack reach or range in feet. Omit for melee (5ft); required to attack a target farther than 5ft away'),
         amount: z.number().optional().describe('Healing amount'),
         spellName: z.string().optional().describe('Spell name'),
         slotLevel: z.number().optional().describe('Spell slot level'),
         readiedAction: z.string().optional().describe('Description of readied action'),
-        trigger: z.string().optional().describe('Trigger for readied action')
+        // P6.7: Lyrian action fields (declared once in combat-lyrian-actions.ts
+        // — withSession parses through this schema and z.object strips the rest).
+        ...lyrianActionExtraFields
     })
 };
 
@@ -492,7 +673,11 @@ export async function handleCombatAction(args: unknown, ctx: SessionContext): Pr
                     });
                     break;
                 default:
-                    output = RichFormatter.header('Combat Action', '⚔️');
+                    // P6.7: Lyrian actions carry their own report (apSpent,
+                    // rpSpent, effect, ...) — give them a proper header.
+                    output = parsed.lyrianAction
+                        ? RichFormatter.header(`Lyrian Action: ${parsed.actionType}`, '🎯')
+                        : RichFormatter.header('Combat Action', '⚔️');
             }
 
             // Add effect/message

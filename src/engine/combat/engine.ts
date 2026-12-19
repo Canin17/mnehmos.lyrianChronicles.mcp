@@ -1773,6 +1773,15 @@ export class CombatEngine {
         participant.usedAbilitiesThisRound = [];
         participant.usedHalfRapidTargets = {};
         participant.overwatchCone = null;
+        // P6.7: per-turn windows of the Lyrian basic actions — Hunker Down's
+        // cover upgrade ("until the start of your next turn"), a committed
+        // Dodge/Block defense, the Hide "target of an attack since the end of
+        // your last turn" tracker, and the action ledger gating Escape Map's
+        // first-action rule + the non-heroic once-per-turn limit.
+        participant.hunkeredDown = false;
+        participant.declaredDefense = null;
+        participant.attackedSinceLastTurn = false;
+        participant.lyrianActionsThisTurn = [];
 
         const conditions = participant.lyrianConditions ?? [];
         if (conditions.length === 0) return undefined;
@@ -1876,6 +1885,12 @@ export class CombatEngine {
                     name: upkeep.name,
                     reason: 'insufficient-resources'
                 });
+                // P6.7: Grapple — "This effect ends at the start of your next
+                // turn unless you pay Upkeep 4 AP." A dropped grapple upkeep
+                // ends the grapple.
+                if (upkeep.id.startsWith('grapple:')) {
+                    this.releaseLyrianGrapple(participant.id);
+                }
             }
         }
         participant.activeUpkeeps = kept;
@@ -2847,5 +2862,51 @@ export class CombatEngine {
             baseEvasion: actor.evasion,
             baseGuard: actor.guard
         });
+    }
+
+    /**
+     * P6.7: End an active grapple — the grappler releases ("You may end this
+     * effect at any time for 0 RP"), the grappled target escapes (escape power
+     * reached 8), or the 4 AP Upkeep was dropped at the start of the turn
+     * ("This effect ends at the start of your next turn unless you pay Upkeep
+     * 4 AP"). Clears both ends of the hold and the grappler's upkeep entry.
+     */
+    releaseLyrianGrapple(grapplerId: string): { ok: boolean; targetId: string | null; error?: string } {
+        if (!this.state) return { ok: false, targetId: null, error: 'No active combat' };
+        const grappler = this.state.participants.find(p => p.id === grapplerId);
+        if (!grappler) {
+            return { ok: false, targetId: null, error: `Participant ${grapplerId} not found` };
+        }
+        const targetId = grappler.grapplingTargetId ?? null;
+        if (!targetId) {
+            return { ok: false, targetId: null, error: `${grappler.name} is not grappling` };
+        }
+        const target = this.state.participants.find(p => p.id === targetId);
+        if (target) {
+            target.grappledBy = null;
+            target.grappleEscapePower = 0;
+            this.removeConditionsByType(target.id, ConditionType.GRAPPLED);
+        }
+        grappler.grapplingTargetId = null;
+        grappler.activeUpkeeps = (grappler.activeUpkeeps ?? [])
+            .filter(u => !u.id.startsWith('grapple:'));
+        this.emit('combat', {
+            type: 'lyrian_grapple_ended',
+            participantId: grapplerId,
+            targetId
+        });
+        return { ok: true, targetId };
+    }
+
+    /**
+     * P6.7: Dice for the Lyrian action handlers (attack accuracy/damage ride
+     * the encounter's seeded stream, snapshot/restore safe — a rolled-back
+     * call replays with the same rolls).
+     */
+    lyrianDice(): { rollD20: () => number; rollDie: (sides: number) => number } {
+        return {
+            rollD20: () => this.rng.roll('1d20'),
+            rollDie: (sides: number) => this.rng.roll(`1d${sides}`)
+        };
     }
 }

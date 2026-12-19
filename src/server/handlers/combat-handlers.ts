@@ -22,6 +22,13 @@ import { getPatternGenerator, PATTERN_DESCRIPTIONS } from '../terrain-patterns.j
 import { CREATURE_PRESETS } from '../../data/creature-presets.js';
 import { LyrianParticipantStateShape, lyrianParticipantStateFields } from '../../schema/encounter.js';
 import { assertAttackNumbersWithinBounds, assertTargetInRange, MAX_ATTACK_RANGE_FT } from '../../engine/combat/attack-rules.js';
+// P6.7: Lyrian basic/stealth/escape/mounted/grunt combat actions.
+import {
+    executeLyrianCombatAction,
+    isLyrianRoutedAction,
+    lyrianActionExtraFields,
+    type LyrianActionReport
+} from './combat-lyrian-actions.js';
 
 // Global combat state (in-memory for MVP)
 let pubsub: PubSub | null = null;
@@ -657,26 +664,38 @@ Examples:
 }`,
         inputSchema: z.object({
             encounterId: z.string().describe('The ID of the encounter'),
-            action: z.enum(['attack', 'heal', 'move', 'disengage', 'cast_spell']),
+            // P6.7: the Lyrian actions join the legacy 5e set. Shared names
+            // (move/disengage/dodge/prepare/retreat) route to the Lyrian
+            // executor ONLY on a Lyrian encounter — legacy encounters keep the
+            // 5e behaviour until P12.4.
+            action: z.enum([
+                'attack', 'heal', 'move', 'disengage', 'cast_spell',
+                'dodge', 'block', 'defend', 'prepare', 'retreat',
+                'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack',
+                'stand', 'crawl', 'push', 'grapple', 'interact_object', 'drop_object',
+                'grab_ally', 'aurasense', 'mount', 'dismount',
+                'hide', 'sneak', 'hunker_down', 'overwatch', 'search',
+                'escape_map', 'stride'
+            ]),
             actorId: z.string(),
-            targetId: z.string().optional().describe('Target ID for single-target attack/heal/cast_spell actions'),
+            // P6.7: targetId/targetPosition/damageType/trigger come from
+            // lyrianActionExtraFields (spread at the end of this schema).
             targetIds: z.array(z.string()).optional()
                 .describe('Array of target IDs for AoE spells (e.g., Fireball). Use calculate_aoe to get affected targets first.'),
             attackBonus: z.number().int().optional(),
             dc: z.number().int().optional(),
             damage: z.union([z.number(), z.string()]).optional().describe('Damage amount (number) or dice expression (e.g., "1d6+2")'),
-            damageType: z.string().optional()
-                .describe('HIGH-002: Damage type (e.g., "fire", "cold", "slashing") for resistance calculation'),
             range: z.number().int().min(5).max(MAX_ATTACK_RANGE_FT).optional()
                 .describe('Reach or range of the attack in feet. Omit for a melee attack (5ft). Required to attack a target farther than 5ft away.'),
             amount: z.number().int().optional(),
-            targetPosition: z.object({ x: z.number(), y: z.number() }).optional()
-                .describe('CRIT-003: Target position for move action'),
             // CRIT-006: Spell casting fields
             spellName: z.string().optional()
                 .describe('CRIT-006: Name of the spell to cast (must exist in spell database)'),
             slotLevel: z.number().int().min(1).max(9).optional()
-                .describe('CRIT-006: Spell slot level to use (for upcasting)')
+                .describe('CRIT-006: Spell slot level to use (for upcasting)'),
+            // P6.7: Lyrian action fields (shared with the combat_action tool
+            // schema — declared once in combat-lyrian-actions.ts).
+            ...lyrianActionExtraFields
         })
     },
     ADVANCE_TURN: {
@@ -1243,23 +1262,45 @@ export async function handleGetEncounterState(args: unknown, ctx: SessionContext
     };
 }
 
+/**
+ * Resolve (or auto-load from the database) the live CombatEngine for an
+ * encounter. Shared by handleExecuteCombatAction and the ruleset probe.
+ */
+function resolveCombatEngine(encounterId: string, sessionId: string): CombatEngine | null {
+    const existing = getCombatManager().get(`${sessionId}:${encounterId}`);
+    if (existing) return existing;
+
+    const db = getDb();
+    const repo = new EncounterRepository(db);
+    const state = repo.loadState(encounterId);
+    if (!state) return null;
+
+    const engine = new CombatEngine(encounterId, pubsub || undefined, encounterId);
+    engine.loadState(state);
+    getCombatManager().create(`${sessionId}:${encounterId}`, engine);
+    return engine;
+}
+
+/**
+ * P6.7: The encounter's ruleset. Shared action names (move/disengage/dodge/
+ * prepare/retreat) route to the Lyrian executor only on a Lyrian encounter;
+ * the combat_action tool probes this before falling back to the 5e synthetic
+ * behaviours. null when the encounter is not found.
+ */
+export function getEncounterRuleset(
+    encounterId: string,
+    sessionId: string
+): 'lyrian' | 'legacy' | null {
+    return resolveCombatEngine(encounterId, sessionId)?.getState()?.ruleset ?? null;
+}
+
 export async function handleExecuteCombatAction(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.EXECUTE_COMBAT_ACTION.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
 
     // Auto-load from database if not in memory
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     // Turn-identity advisory (issue #49). Every action routed through this
@@ -1296,6 +1337,18 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
 
     let result: CombatActionResult | undefined;
     let output = '';
+    let lyrianReport: LyrianActionReport | undefined;
+
+    // P6.7: Lyrian actions route to the Lyrian executor. Lyrian-only actions
+    // always route; the shared names (move/disengage/dodge/prepare/retreat)
+    // route only on a Lyrian encounter — legacy encounters keep the 5e
+    // behaviour until P12.4.
+    if (isLyrianRoutedAction(parsed.action, engine.getState()?.ruleset)) {
+        const lyrian = executeLyrianCombatAction(engine, parsed);
+        lyrianReport = lyrian.report;
+        result = lyrian.result;
+        output = lyrian.output;
+    }
 
     // Helper to determine action type from casting time
     const parseCastingTime = (castingTime: string): 'action' | 'bonus' | 'reaction' => {
@@ -1305,7 +1358,9 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
         return 'action';
     };
 
-    if (parsed.action === 'attack') {
+    if (lyrianReport) {
+        // The Lyrian executor already produced result + output.
+    } else if (parsed.action === 'attack') {
         // Validation & Auto-Calculation
         let attackBonus = parsed.attackBonus;
         let dc = parsed.dc;
@@ -2120,6 +2175,8 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
                 summary = `${actor?.name || parsed.actorId} cast ${parsed.spellName || 'a spell'}`;
                 if (result.damage) summary += ` (${result.damage} damage)`;
                 if (result.healAmount) summary += ` (${result.healAmount} healing)`;
+            } else if (lyrianReport) {
+                summary = lyrianReport.message;
             } else {
                 summary = `${actor?.name || parsed.actorId} performed ${parsed.action}`;
             }
@@ -2138,6 +2195,12 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
                 healingDone: result.healAmount,
                 hpChanges: Object.keys(hpChanges).length > 0 ? hpChanges : undefined
             });
+        }
+
+        // P6.7: Lyrian action report for programmatic access — the tool's
+        // extractResultData merges it into COMBAT_ACTION_JSON.
+        if (lyrianReport) {
+            output += `\n\n<!-- LYRIAN_ACTION_JSON\n${JSON.stringify(lyrianReport)}\nLYRIAN_ACTION_JSON -->`;
         }
 
         // Append current state JSON for frontend

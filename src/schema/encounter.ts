@@ -211,7 +211,29 @@ export const LyrianParticipantStateShape = {
     overwatchCone: z.record(z.string(), z.unknown()).nullable().optional()
         .describe('Overwatch: 90-degree, 90-foot cone until the start of your next turn'),
     freeDefenseActive: z.boolean().optional().describe('Defend active: next basic Dodge/Block costs 0 RP'),
-    dualWieldUsedThisTurn: z.boolean().optional().describe('Dual Wield free 0 AP off-hand attack used this turn')
+    dualWieldUsedThisTurn: z.boolean().optional().describe('Dual Wield free 0 AP off-hand attack used this turn'),
+    // P6.7 — state for the Lyrian basic/stealth/escape/mounted/grunt actions.
+    isHiding: z.boolean().optional()
+        .describe('Hiding keyword state (Hide/Sneak): enemies cannot see or target; a Hiding attacker marks the Trick Attack'),
+    declaredDefense: z.enum(['dodge', 'block']).nullable().optional()
+        .describe('Dodge/Block action committed a defense reaction; the next attack against the declarer resolves against it'),
+    hunkeredDown: z.boolean().optional()
+        .describe('Hunker Down: a nearby low cover is treated as high cover until the start of the next turn'),
+    attackedSinceLastTurn: z.boolean().optional()
+        .describe('Target of an attack since the end of the last turn — blocks the Hide action'),
+    lyrianActionsThisTurn: z.array(z.string()).optional()
+        .describe('Lyrian actions taken this turn (Escape Map first-action rule; non-heroic once-per-turn gate)'),
+    grapplingTargetId: z.string().nullable().optional()
+        .describe('Grapple: the creature this actor is grappling (4 AP + 4 AP Upkeep)'),
+    grappledBy: z.string().nullable().optional()
+        .describe('Grapple: the creature grappling this actor'),
+    grappleEscapePower: z.number().optional()
+        .describe('Grapple: accumulated escape power (Power per attempt; escapes at 8)'),
+    mountedOnId: z.string().nullable().optional()
+        .describe('Mount (P6.10): the mount participant this rider is mounted on'),
+    hasRider: z.boolean().optional().describe('Mount participant carrying a rider (an "unused mount" is mountable)'),
+    hasEscapedMap: z.boolean().optional()
+        .describe('Escaped the battle map — no Encounter Conclusion actions afterwards')
 };
 
 const LyrianParticipantStateSchema = z.object(LyrianParticipantStateShape);
@@ -228,7 +250,10 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'downedCountThisCombat', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
     'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'activeStance',
     'activeSong', 'activeTransformation', 'activeUpkeeps', 'preparedAction',
-    'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn'
+    'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn',
+    'isHiding', 'declaredDefense', 'hunkeredDown', 'attackedSinceLastTurn',
+    'lyrianActionsThisTurn', 'grapplingTargetId', 'grappledBy', 'grappleEscapePower',
+    'mountedOnId', 'hasRider', 'hasEscapedMap'
 ] as const satisfies ReadonlyArray<keyof LyrianParticipantState>;
 
 /**
@@ -311,7 +336,19 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         preparedAction: p.preparedAction ?? null,
         overwatchCone: p.overwatchCone ?? null,
         freeDefenseActive: p.freeDefenseActive ?? false,
-        dualWieldUsedThisTurn: p.dualWieldUsedThisTurn ?? false
+        dualWieldUsedThisTurn: p.dualWieldUsedThisTurn ?? false,
+        // P6.7 — Lyrian basic/stealth/escape/mounted/grunt action state.
+        isHiding: p.isHiding ?? false,
+        declaredDefense: p.declaredDefense ?? null,
+        hunkeredDown: p.hunkeredDown ?? false,
+        attackedSinceLastTurn: p.attackedSinceLastTurn ?? false,
+        lyrianActionsThisTurn: p.lyrianActionsThisTurn ?? [],
+        grapplingTargetId: p.grapplingTargetId ?? null,
+        grappledBy: p.grappledBy ?? null,
+        grappleEscapePower: p.grappleEscapePower ?? 0,
+        mountedOnId: p.mountedOnId ?? null,
+        hasRider: p.hasRider ?? false,
+        hasEscapedMap: p.hasEscapedMap ?? false
     } as T & LyrianParticipantState;
 }
 
