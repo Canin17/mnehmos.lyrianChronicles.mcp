@@ -1,0 +1,217 @@
+/**
+ * Tests for src/content/lyrian-catalog.ts (P1.11): the runtime loader,
+ * lookup helpers, scored search, and character-creation options built on
+ * the committed config/lyrian-v0.13.3-runtime.json catalog.
+ */
+import {
+    findLyrianAbility,
+    findLyrianAncestry,
+    findLyrianBreakthrough,
+    findLyrianClass,
+    findLyrianItem,
+    findLyrianKeyAbility,
+    findLyrianKeyword,
+    findLyrianLore,
+    findLyrianPrimaryRace,
+    getLyrianCatalog,
+    getLyrianCharacterOptions,
+    resetLyrianCatalogCache,
+    searchLyrianCatalog,
+} from '../../src/content/lyrian-catalog.js';
+import { LyrianRuntimeCatalogSchema } from '../../src/content/lyrian-catalog.schema.js';
+
+const catalog = getLyrianCatalog();
+
+type LookupRecord = { id: string; indexId?: string; slug: string; name?: string; title?: string };
+type FindFn = (query: string) => { id: string; slug: string } | undefined;
+
+// One fixture per find helper, taken from the real committed catalog.
+const lookupFixtures: Array<{ label: string; find: FindFn; record: LookupRecord }> = [
+    { label: 'primary race Chimera', find: findLyrianPrimaryRace, record: catalog.primaryRaces.find((r) => r.slug === 'chimera')! },
+    { label: 'ancestry Ancient Marionette', find: findLyrianAncestry, record: catalog.ancestries.find((a) => a.slug === 'ancient-marionette')! },
+    { label: 'class Abjurer', find: findLyrianClass, record: catalog.classes.find((k) => k.slug === 'abjurer')! },
+    { label: 'true ability 1st Sorrow', find: findLyrianAbility, record: catalog.trueAbilities.find((a) => a.slug === '1st-sorrow--distance-dies-first')! },
+    { label: 'key ability Acolyte Journey', find: findLyrianKeyAbility, record: catalog.keyAbilities.find((a) => a.slug === 'acolyte-s-journey')! },
+    { label: 'breakthrough 8 Eyes', find: findLyrianBreakthrough, record: catalog.breakthroughs.find((b) => b.slug === '8-eyes--spiderfolk-')! },
+    { label: 'keyword Active', find: findLyrianKeyword, record: catalog.keywords.find((k) => k.slug === 'active')! },
+    { label: 'item Adjustable Lens Refractor Gun', find: findLyrianItem, record: catalog.items.find((i) => i.slug === 'adjustable-lens-refractor-gun')! },
+    { label: 'lore Kari', find: findLyrianLore, record: catalog.lore.find((l) => l.slug === 'deities-kari')! },
+];
+
+describe('getLyrianCatalog', () => {
+    it('loads and validates the committed v0.13.3 runtime catalog', () => {
+        const loaded = getLyrianCatalog();
+        expect(loaded.provenance.provider).toBe('AngelsSword');
+        expect(loaded.provenance.rulesVersion).toBe('0.13.3');
+        expect(LyrianRuntimeCatalogSchema.safeParse(loaded).success).toBe(true);
+        expect(loaded.primaryRaces.length).toBeGreaterThan(0);
+        expect(loaded.classes.length).toBeGreaterThan(0);
+        expect(loaded.lore.length).toBeGreaterThan(0);
+    });
+
+    it('caches the parsed catalog and honors resetLyrianCatalogCache', () => {
+        expect(getLyrianCatalog()).toBe(getLyrianCatalog());
+        resetLyrianCatalogCache();
+        const reloaded = getLyrianCatalog();
+        expect(reloaded).not.toBe(catalog);
+        expect(reloaded).toEqual(catalog);
+    });
+});
+
+describe('lookup helpers', () => {
+    it.each(lookupFixtures)('$label: finds by id, indexId UUID, slug, and name', ({ find, record }) => {
+        expect(find(record.id)).toMatchObject({ id: record.id, slug: record.slug });
+        if (record.indexId) {
+            expect(find(record.indexId)).toMatchObject({ id: record.id });
+            expect(find(record.indexId.toUpperCase())).toMatchObject({ id: record.id });
+        }
+        expect(find(record.slug)).toMatchObject({ id: record.id });
+        const name = record.name ?? record.title ?? '';
+        expect(name.length).toBeGreaterThan(0);
+        expect(find(name)).toMatchObject({ id: record.id });
+        expect(find(name.toUpperCase())).toMatchObject({ id: record.id });
+        // normalized: case- and punctuation-insensitive
+        expect(find(`  ${name.toUpperCase().replace(/[A-Za-z]/g, (ch) => ch.toLowerCase())}!! `)).toMatchObject({ id: record.id });
+    });
+
+    it.each(lookupFixtures)('$label: unknown query returns undefined', ({ find }) => {
+        expect(find('no-such-record-zzz')).toBeUndefined();
+        expect(find('')).toBeUndefined();
+    });
+});
+
+describe('searchLyrianCatalog', () => {
+    it('ranks an exact name match first with score 100', () => {
+        const results = searchLyrianCatalog('Chimera');
+        expect(results[0]).toMatchObject({
+            collection: 'primaryRaces',
+            slug: 'chimera',
+            name: 'Chimera',
+            score: 100,
+        });
+    });
+
+    it('fuzzy-matches scattered characters (abjrer -> Abjurer class)', () => {
+        const results = searchLyrianCatalog('abjrer');
+        const abjurerHit = results.find((r) => r.collection === 'classes' && r.slug === 'abjurer');
+        expect(abjurerHit).toBeDefined();
+        expect(abjurerHit!.score).toBeGreaterThan(0);
+    });
+
+    it('substring search finds items by partial name', () => {
+        const results = searchLyrianCatalog('refractor', { types: ['items'] });
+        expect(results.every((r) => r.collection === 'items')).toBe(true);
+        expect(results.map((r) => r.slug)).toContain('adjustable-lens-refractor-gun');
+    });
+
+    it('returns typed summaries sorted by descending score', () => {
+        const results = searchLyrianCatalog('axias', { types: ['lore'] });
+        expect(results.length).toBeGreaterThan(1);
+        expect(results.every((r) => r.collection === 'lore' && r.name === 'Axias')).toBe(true);
+        for (let i = 1; i < results.length; i++) {
+            expect(results[i - 1].score).toBeGreaterThanOrEqual(results[i].score);
+        }
+    });
+
+    it('reaches every collection with a probe query', () => {
+        const probes: Array<{ collection: string; query: string }> = [
+            { collection: 'primaryRaces', query: 'chimera' },
+            { collection: 'ancestries', query: 'marionette' },
+            { collection: 'classes', query: 'abjurer' },
+            { collection: 'keyAbilities', query: 'acolyte' },
+            { collection: 'trueAbilities', query: 'sorrow' },
+            { collection: 'breakthroughs', query: 'spiderfolk' },
+            { collection: 'keywords', query: 'burning' },
+            { collection: 'items', query: 'refractor' },
+            { collection: 'weaponGroups', query: 'artisan' },
+            { collection: 'armorTypes', query: 'greatshield' },
+            { collection: 'lore', query: 'axias' },
+        ];
+        for (const probe of probes) {
+            const hits = searchLyrianCatalog(probe.query, { types: [probe.collection], limit: 100 });
+            expect(hits.length, `probe for ${probe.collection}`).toBeGreaterThan(0);
+            expect(hits.every((r) => r.collection === probe.collection)).toBe(true);
+        }
+    });
+
+    it('clamps limit to [1, 100]', () => {
+        expect(searchLyrianCatalog('', { limit: 5 })).toHaveLength(5);
+        expect(searchLyrianCatalog('', { limit: 0 })).toHaveLength(1);
+        expect(searchLyrianCatalog('', { limit: 500 })).toHaveLength(100);
+    });
+
+    it('filters classes by tier without touching other collections', () => {
+        const tier2 = searchLyrianCatalog('abjur', { tier: 2 });
+        expect(tier2.find((r) => r.slug === 'abjurer')).toMatchObject({
+            collection: 'classes',
+            tier: 2,
+        });
+        expect(searchLyrianCatalog('abjur', { tier: 3 }).find((r) => r.slug === 'abjurer')).toBeUndefined();
+        // tier filter never drops non-class results
+        const chimeraWithTier = searchLyrianCatalog('Chimera', { tier: 1 });
+        expect(chimeraWithTier[0]).toMatchObject({ collection: 'primaryRaces', slug: 'chimera' });
+    });
+
+    it('filters items by itemType', () => {
+        const artifice = searchLyrianCatalog('refractor', { itemType: 'Artifice' });
+        expect(artifice.length).toBeGreaterThan(0);
+        expect(artifice.every((r) => r.collection !== 'items' || r.type === 'Artifice')).toBe(true);
+        expect(searchLyrianCatalog('refractor', { itemType: 'Alchemy' })).toHaveLength(0);
+    });
+});
+
+describe('getLyrianCharacterOptions', () => {
+    const options = getLyrianCharacterOptions();
+
+    it('returns the options envelope with catalog provenance', () => {
+        expect(options.success).toBe(true);
+        expect(options.actionType).toBe('options');
+        expect(options.provenance).toEqual(catalog.provenance);
+    });
+
+    it('lists all 5 primary races with creation-relevant stats', () => {
+        expect(options.primaryRaces).toHaveLength(5);
+        const human = options.primaryRaces.find((r) => r.name === 'Human');
+        expect(human).toMatchObject({ slug: 'human' });
+        expect(human!.statBonuses).toBeDefined();
+        expect(human!.proficiencies.length).toBeGreaterThan(0);
+    });
+
+    it('groups every ancestry under its canonical primary race name', () => {
+        expect(Object.keys(options.ancestriesByPrimaryRace).sort()).toEqual(['Chimera', 'Fae', 'Youkai']);
+        expect(options.ancestriesByPrimaryRace.Chimera).toHaveLength(20);
+        expect(options.ancestriesByPrimaryRace.Fae).toHaveLength(13);
+        expect(options.ancestriesByPrimaryRace.Youkai).toHaveLength(11);
+        const total = Object.values(options.ancestriesByPrimaryRace)
+            .reduce((sum, list) => sum + list.length, 0);
+        expect(total).toBe(catalog.ancestries.length);
+        expect(options.ancestriesByPrimaryRace.Youkai[0]).toMatchObject({
+            id: expect.any(String),
+            slug: expect.any(String),
+            name: expect.any(String),
+        });
+    });
+
+    it('lists exactly the 28 tier-1 classes', () => {
+        expect(options.tier1Classes).toHaveLength(28);
+        expect(options.tier1Classes.every((k) => k.tier === 1)).toBe(true);
+        expect(options.tier1Classes.map((k) => k.name)).toContain('Acolyte');
+    });
+
+    it('lists breakthroughs, keywords, weapon groups, and armor types', () => {
+        expect(options.breakthroughs).toHaveLength(90);
+        expect(options.breakthroughs[0]).toMatchObject({
+            id: expect.any(String),
+            cost: expect.any(Number),
+            repeatable: expect.any(Boolean),
+        });
+        expect(options.keywords).toHaveLength(92);
+        expect(options.keywords.every((k) => typeof k.category === 'string' && k.category.length > 0)).toBe(true);
+        expect(options.weaponGroups.map((g) => g.name).sort()).toEqual([
+            'Artisan Weapons', 'Channeling Weapons', 'Melee Weapons', 'Ranged Weapons', 'Specialized Weapons',
+        ]);
+        expect(options.armorTypes.map((a) => a.name).sort()).toEqual([
+            'Greatshield', 'Heavy', 'Light', 'Medium', 'Shield',
+        ]);
+    });
+});
