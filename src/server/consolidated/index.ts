@@ -1,7 +1,7 @@
 /**
  * Consolidated Tools Index
  *
- * Exports all 32 consolidated tools for the v1.0 clean-break release.
+ * Exports all 33 consolidated tools for the v1.0 clean-break release.
  * Each tool uses action-based routing with fuzzy matching and guiding errors.
  */
 
@@ -61,6 +61,9 @@ export { SceneManageTool, handleSceneManage } from './scene-manage.js';
 // Batch 10 - Compendium (read-only Lyrian Chronicles rules reference)
 export { CompendiumLookupTool, handleCompendiumLookup } from './compendium-manage.js';
 
+// Batch 11 - Lyrian Skills (skill checks, Pressured Tasks, Skill Encounters)
+export { SkillManageTool, handleSkillManage } from './skill-manage.js';
+
 /**
  * Array of all consolidated tool definitions for easy iteration
  */
@@ -96,6 +99,7 @@ import { AgentManageTool, handleAgentManage } from './agent-manage.js';
 import { PerceptionManageTool, handlePerceptionManage } from './perception-manage.js';
 import { SceneManageTool, handleSceneManage } from './scene-manage.js';
 import { CompendiumLookupTool, handleCompendiumLookup } from './compendium-manage.js';
+import { SkillManageTool, handleSkillManage } from './skill-manage.js';
 import { defineToolContract } from './contracts.js';
 import type { ToolContract } from '../tool-metadata.js';
 
@@ -132,4 +136,5 @@ export const ConsolidatedTools: ToolContract[] = [
     defineToolContract(PerceptionManageTool, handlePerceptionManage),
     defineToolContract(SceneManageTool, handleSceneManage),
     defineToolContract(CompendiumLookupTool, handleCompendiumLookup),
+    defineToolContract(SkillManageTool, handleSkillManage),
 ];

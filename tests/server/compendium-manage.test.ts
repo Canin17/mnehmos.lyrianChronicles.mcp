@@ -48,7 +48,8 @@ describe('compendium_lookup tool definition', () => {
     });
 
     it('registers as consolidated tool #32 with a meta descriptor', () => {
-        expect(ConsolidatedTools).toHaveLength(32);
+        // compendium_lookup stays entry #32; skill_manage (#33, P5.4) appended after it.
+        expect(ConsolidatedTools).toHaveLength(33);
         const registry = buildConsolidatedRegistry();
         const entry = registry['compendium_lookup'];
         expect(entry).toBeDefined();

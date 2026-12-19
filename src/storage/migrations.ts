@@ -1280,6 +1280,39 @@ function runMigrations(db: Database.Database) {
       db.exec(`ALTER TABLE characters ADD COLUMN ${name} ${ddl};`);
     }
   }
+
+  // P5.4 (ADR-006 Phase 5): Skill Encounters & Pressured Task Challenges
+  // (rulebook v0.13.3 § "Skill Encounters", § "How to use Skills"). The pure
+  // engines (src/engine/lyrian/skill-encounter.ts, pressured-task.ts) own the
+  // mechanics; their state persists here as JSON and `status` mirrors the
+  // engine status on every write (SkillEncounterRepository — the one writer
+  // of both tables — derives it, so the column can never drift from the
+  // state). Idempotent: CREATE TABLE/INDEX IF NOT EXISTS on every open.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS pressured_tasks (
+      id TEXT PRIMARY KEY,
+      world_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      state_json TEXT NOT NULL, -- LyrianPressuredTaskState JSON
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY(world_id) REFERENCES worlds(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_pressured_tasks_world ON pressured_tasks(world_id);
+
+    CREATE TABLE IF NOT EXISTS skill_encounters (
+      id TEXT PRIMARY KEY,
+      world_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      state_json TEXT NOT NULL, -- LyrianSkillEncounterState JSON
+      status TEXT NOT NULL DEFAULT 'active',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY(world_id) REFERENCES worlds(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_skill_encounters_world ON skill_encounters(world_id);
+  `);
 }
 
 function createPostMigrationIndexes(db: Database.Database) {
