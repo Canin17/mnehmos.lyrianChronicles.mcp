@@ -91,7 +91,7 @@ export function rollArcanaCheck(character: Character): { roll: number; total: nu
     const roll = Math.floor(Math.random() * 20) + 1;
 
     // Calculate Intelligence modifier
-    const intModifier = Math.floor((character.stats.int - 10) / 2);
+    const intModifier = Math.floor(((character.stats?.int ?? 0) - 10) / 2);
 
     // For now, assume no proficiency bonus
     // TODO(medium): Add proficiency tracking to character schema

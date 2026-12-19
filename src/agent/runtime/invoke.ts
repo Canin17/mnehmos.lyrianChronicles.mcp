@@ -111,7 +111,7 @@ function resolveAgent(deps: AgentRuntimeDeps, input: InvokeInput): Agent | null 
 
 function resolveInvocationCompetency(agent: Agent, character: Character | NPC | null): ResolvedCompetency | null {
     if (!character) return null;
-    return resolveCompetency(character.stats.int, agent.competencyOverride);
+    return resolveCompetency(character.stats?.int ?? 0, agent.competencyOverride);
 }
 
 export async function invokeAgent(input: InvokeInput, deps: AgentRuntimeDeps): Promise<InvokeResult> {

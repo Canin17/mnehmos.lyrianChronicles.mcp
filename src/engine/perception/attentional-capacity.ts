@@ -37,7 +37,7 @@ export interface CapacityRead {
 
 function readPool(character: Character | NPC): CapacityRead {
     const pool = (character.resourcePools ?? {})[ATTENTIONAL_CAPACITY_KEY];
-    const maxFromLevel = maxByLevel(character.level);
+    const maxFromLevel = maxByLevel(character.level ?? 1);
     if (!pool) {
         return {
             current: 0,

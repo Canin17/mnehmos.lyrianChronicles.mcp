@@ -61,7 +61,7 @@ function formatPactMagic(character: Character | NPC): string | null {
 }
 
 function formatStats(character: Character | NPC): string {
-    const s = character.stats;
+    const s = character.stats ?? { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
     return [
         `STR ${s.str} (${modifier(s.str)})`,
         `DEX ${s.dex} (${modifier(s.dex)})`,

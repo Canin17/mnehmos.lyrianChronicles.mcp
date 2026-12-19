@@ -7,6 +7,8 @@ import {
     SpellcastingAbilitySchema
 } from './spell.js';
 import { ClimCurrencySchema } from './base-schemas.js';
+import { LyrianExpertiseSchema, LyrianSkillsRecordSchema } from './skills.js';
+import { findLyrianAncestry, findLyrianPrimaryRace } from '../content/lyrian-catalog.js';
 
 export const SkillProficiencySchema = z.enum([
     'acrobatics', 'animal_handling', 'arcana', 'athletics', 'deception',
@@ -45,11 +47,217 @@ export const CharacterOriginSchema = z.object({
 
 export type CharacterOrigin = z.infer<typeof CharacterOriginSchema>;
 
+// ============================================================================
+// LYRIAN CHRONICLES v0.13.3 — CHARACTER DATA (ADR-006 clean break)
+// ============================================================================
+// Canon: rulebook-0.13.3.md "Character Creation" (steps 1-3), "Resolve
+// Character Injuries" (1d10 table), "Starvation", "Astra corruption",
+// "Skybound Trial" + config/lyrian-v0.13.3-runtime.json (catalog).
+
+// ----------------------------------------------------------------------------
+// MAIN STATS & SUB STATS
+// ----------------------------------------------------------------------------
+
+/**
+ * Lyrian main stats (rulebook: "Main Stats (5, 4, 4, 3)"):
+ * - Power: damage dealt + max mana
+ * - Focus: accuracy + save DCs against your effects
+ * - Agility: Evasion, RP, initiative
+ * - Toughness: HP, save bonus, guard
+ *
+ * Base stats floor at 0, never negative: starvation reduces every main and
+ * sub stat by 1 per level and the rulebook floors it ("If this reduces, your
+ * toughness to 0, the effects of starvation become lethal"); P3.2's
+ * computeLyrianDerivedStats applies the same floor to effective stats.
+ */
+export const LyrianMainStatsSchema = z.object({
+    power: z.number().int().min(0),
+    focus: z.number().int().min(0),
+    agility: z.number().int().min(0),
+    toughness: z.number().int().min(0),
+});
+export type LyrianMainStats = z.infer<typeof LyrianMainStatsSchema>;
+
+/**
+ * Lyrian sub stats (rulebook: "Sub Stats (5, 4, 3, 2, 1)") — each affects
+ * its set of main skills (see schema/skills.ts). Same 0 floor as main stats.
+ */
+export const LyrianSubStatsSchema = z.object({
+    fitness: z.number().int().min(0),
+    cunning: z.number().int().min(0),
+    reason: z.number().int().min(0),
+    awareness: z.number().int().min(0),
+    presence: z.number().int().min(0),
+});
+export type LyrianSubStats = z.infer<typeof LyrianSubStatsSchema>;
+
+/**
+ * Character-creation stat arrays (rulebook: "Choose Main Stats and Sub
+ * Stats"). Values may be assigned to stats in any order, but every value
+ * must be used exactly as many times as it appears in the array.
+ */
+export const LYRIAN_MAIN_STAT_ARRAY = [5, 4, 4, 3] as const;
+export const LYRIAN_SUB_STAT_ARRAY = [5, 4, 3, 2, 1] as const;
+
+export interface LyrianCreationValidation {
+    valid: boolean;
+    reason?: string;
+}
+
+/** Sorted-descending multiset equality against the canon array. */
+function validateStatArray(values: readonly number[], canon: readonly number[], label: string): LyrianCreationValidation {
+    if (values.length !== canon.length) {
+        return { valid: false, reason: `${label} must assign exactly ${canon.length} stats [${canon.join(', ')}]` };
+    }
+    const sorted = [...values].sort((a, b) => b - a);
+    for (let i = 0; i < canon.length; i++) {
+        if (sorted[i] !== canon[i]) {
+            return {
+                valid: false,
+                reason: `${label} [${sorted.join(', ')}] does not match the canon array [${canon.join(', ')}] — `
+                    + 'values may be assigned in any order, but each must be used exactly as many times '
+                    + 'as it appears in the array',
+            };
+        }
+    }
+    return { valid: true };
+}
+
+/** Validate a creation main-stat assignment against LYRIAN_MAIN_STAT_ARRAY. */
+export function validateCreationMainStats(stats: LyrianMainStats): LyrianCreationValidation {
+    return validateStatArray(
+        [stats.power, stats.focus, stats.agility, stats.toughness],
+        LYRIAN_MAIN_STAT_ARRAY,
+        'Main stats',
+    );
+}
+
+/** Validate a creation sub-stat assignment against LYRIAN_SUB_STAT_ARRAY. */
+export function validateCreationSubStats(stats: LyrianSubStats): LyrianCreationValidation {
+    return validateStatArray(
+        [stats.fitness, stats.cunning, stats.reason, stats.awareness, stats.presence],
+        LYRIAN_SUB_STAT_ARRAY,
+        'Sub stats',
+    );
+}
+
+// ----------------------------------------------------------------------------
+// RACE / ANCESTRY / UNIT TIER
+// ----------------------------------------------------------------------------
+
+/**
+ * The 5 canon primary races (catalog: Human, Demon, Chimera, Fae, Youkai).
+ * Lowercase ids match the catalog's ancestry.primaryRace values.
+ */
+export const LyrianPrimaryRaceSchema = z.enum(['human', 'demon', 'chimera', 'fae', 'youkai']);
+export type LyrianPrimaryRaceName = z.infer<typeof LyrianPrimaryRaceSchema>;
+
+/**
+ * Combat unit tier (rulebook: "characters are divided into three types:
+ * Bosses, Heroics and Grunts"; PCs are the fourth tier the engine tracks).
+ * Matches P3.2's LyrianUnitTier (grunts: 2 AP / 1 RP).
+ */
+export const LyrianUnitTierSchema = z.enum(['pc', 'heroic', 'boss', 'grunt']);
+export type LyrianUnitTier = z.infer<typeof LyrianUnitTierSchema>;
+
+/**
+ * The 10 canonical injuries in 1d10 roll order (rulebook: "Resolve
+ * Character Injuries" — "Roll a 1d10 to determine which injury is
+ * received"). Slugs drop the " Injury" suffix; the record's `name`
+ * carries the display name ("Head Injury"). `type` maps 1:1 onto the
+ * P3.2 derived-stats injury flags (headInjury, muscleInjury, ...).
+ */
+export const LYRIAN_INJURY_TYPES = [
+    'main_hand',    // 1: main hand broken; drop what you hold after acting with it
+    'muscle',       // 2: "You have 2 less RP."
+    'spirit_circuit', // 3: no mana regeneration from food
+    'off_hand',     // 4: off hand broken; drop what you hold after acting with it
+    'leg',          // 5: movement speed -10
+    'head',         // 6: "You receive 1 less AP on your turn."
+    'wound',        // 7: +1 damage when you take damage; Evasion -2
+    'eye',          // 8: sight-related checks -10; hit rate -3
+    'laceration',   // 9: spending all AP in a turn -> 1d6 true damage
+    'foot',         // 10: movement speed -5
+] as const;
+export const LyrianInjuryTypeSchema = z.enum(LYRIAN_INJURY_TYPES);
+export type LyrianInjuryType = z.infer<typeof LyrianInjuryTypeSchema>;
+
+/**
+ * Structured injury record. `severity` tracks the rulebook's "injury of
+ * varying levels" for repeated downed results; v0.13.3 does not enumerate
+ * levels, so it stays optional.
+ */
+export const LyrianInjurySchema = z.object({
+    id: z.guid(),
+    type: LyrianInjuryTypeSchema,
+    name: z.string().min(1),
+    effect: z.string(),
+    severity: z.number().int().min(1).optional(),
+});
+export type LyrianInjury = z.infer<typeof LyrianInjurySchema>;
+
+export interface LyrianRaceAncestryValidation {
+    valid: boolean;
+    reason?: string;
+}
+
+function normalizeKey(value: string): string {
+    return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
+}
+
+/**
+ * Validate an ancestry against the selected primary race using the runtime
+ * catalog (rulebook: "Each subrace belongs to a primary race and you can
+ * only pick a subrace that matches your primary race"). Human and Demon
+ * have no ancestries in the catalog (Demons pick a clan on the race record
+ * instead), so any ancestry pairing fails for them.
+ */
+export function validateRaceAncestryPairing(primaryRace: string, ancestry?: string): LyrianRaceAncestryValidation {
+    const raceQuery = (primaryRace ?? '').trim();
+    if (!raceQuery) {
+        return { valid: false, reason: 'Primary race cannot be empty' };
+    }
+    const race = findLyrianPrimaryRace(raceQuery);
+    if (!race) {
+        return {
+            valid: false,
+            reason: `'${primaryRace}' is not a canon primary race (human, demon, chimera, fae, youkai)`,
+        };
+    }
+    const ancestryQuery = (ancestry ?? '').trim();
+    if (!ancestryQuery) {
+        // No ancestry selected — always legal (Human/Demon never have one).
+        return { valid: true };
+    }
+    const record = findLyrianAncestry(ancestryQuery);
+    if (!record) {
+        return { valid: false, reason: `'${ancestry}' is not a canon ancestry` };
+    }
+    if (normalizeKey(record.primaryRace) !== normalizeKey(race.name)) {
+        return {
+            valid: false,
+            reason: `Ancestry '${record.name}' belongs to ${record.primaryRace}, not ${race.name}`,
+        };
+    }
+    return { valid: true };
+}
+
+// ----------------------------------------------------------------------------
+
 export const CharacterSchema = z.object({
     id: z.string(),
     name: z.string()
         .min(1, 'Character name cannot be empty')
         .max(100, 'Character name cannot exceed 100 characters'),
+
+    // =========================================================================
+    // LEGACY 5e FIELDS — transitional compatibility for unmigrated Phase 5-11
+    // callers. Optional + @deprecated; remove in Phase 12.4.
+    // =========================================================================
+
+    /**
+     * @deprecated 5e ability scores — Lyrian characters use mainStats/subStats. Remove in Phase 12.4.
+     */
     stats: z.object({
         str: z.number().int().min(0),
         dex: z.number().int().min(0),
@@ -57,11 +265,17 @@ export const CharacterSchema = z.object({
         int: z.number().int().min(0),
         wis: z.number().int().min(0),
         cha: z.number().int().min(0),
-    }),
+    }).optional(),
     hp: z.number().int().min(0),
     maxHp: z.number().int().min(0),
-    ac: z.number().int().min(0),
-    level: z.number().int().min(1),
+    /**
+     * @deprecated 5e Armor Class — Lyrian uses derived Evasion/Guard. Remove in Phase 12.4.
+     */
+    ac: z.number().int().min(0).optional(),
+    /**
+     * @deprecated 5e levels — Lyrian uses power level (total EXP). Remove in Phase 12.4.
+     */
+    level: z.number().int().min(1).optional(),
     xp: z.number().int().min(0).default(0).describe('Current experience points'),
     characterType: CharacterTypeSchema.optional().default('pc'),
 
@@ -77,7 +291,13 @@ export const CharacterSchema = z.object({
     race: z.string().optional().default('Human')
         .describe('Character race - any string allowed (Human, Elf, Dragonborn, Mousefolk...)'),
     subclass: SubclassSchema.optional(),
+    /**
+     * @deprecated 5e spell slots — Lyrian uses mana. Remove in Phase 12.4.
+     */
     spellSlots: SpellSlotsSchema.optional(),
+    /**
+     * @deprecated 5e pact magic — Lyrian has no warlock patrons. Remove in Phase 12.4.
+     */
     pactMagicSlots: PactMagicSlotsSchema.optional(), // Warlock only
     knownSpells: z.array(z.string()).optional().default([]),
     preparedSpells: z.array(z.string()).optional().default([]),
@@ -103,6 +323,9 @@ export const CharacterSchema = z.object({
         .describe('ID of the room the character is currently in'),
 
     // HIGH-007: Legendary creature fields
+    /**
+     * @deprecated 5e legendary actions — Lyrian bosses use extra AP/RP instead. Remove in Phase 12.4.
+     */
     legendaryActions: z.number().int().min(0).optional()
         .describe('Total legendary actions per round (usually 3)'),
     legendaryActionsRemaining: z.number().int().min(0).optional()
@@ -132,8 +355,14 @@ export const CharacterSchema = z.object({
     })).optional().default({}),
 
     // Skill and Save Proficiencies
+    /**
+     * @deprecated 5e skill proficiencies — Lyrian uses skills/expertises (schema/skills.ts). Remove in Phase 12.4.
+     */
     skillProficiencies: z.array(SkillProficiencySchema).optional().default([])
         .describe('Skills the character is proficient in'),
+    /**
+     * @deprecated 5e saving throw proficiencies — Lyrian uses the Toughness save bonus. Remove in Phase 12.4.
+     */
     saveProficiencies: z.array(SaveProficiencySchema).optional().default([])
         .describe('Saving throws the character is proficient in'),
     expertise: z.array(z.string()).optional().default([])
@@ -157,8 +386,82 @@ export const CharacterSchema = z.object({
         .describe('Character alignment (free-form string, e.g. "lawful_good", "chaotic_neutral")'),
 
     // Bastion-world origin tracker (universe of origin, native-ness, arrival data).
+    /**
+     * @deprecated Bastion world-brief metadata — Lyrian campaigns use primaryRace/ancestry. Remove in Phase 12.4.
+     */
     origin: CharacterOriginSchema.optional()
         .describe('Source universe / Bastion-arrival metadata'),
+
+    // =========================================================================
+    // LYRIAN CHRONICLES v0.13.3 — first-class character data (ADR-006)
+    // =========================================================================
+    // Creation-chosen fields (mainStats/subStats/primaryRace/ancestry/mana/
+    // maxMana/skills/expertises) stay optional until a Lyrian creation flow
+    // sets them; everything else carries a canon default so existing fixtures
+    // and legacy rows keep parsing. Persistence columns land with P5.
+
+    // Creation stats — validate assignments with validateCreationMainStats /
+    // validateCreationSubStats (canon arrays [5,4,4,3] / [5,4,3,2,1]).
+    mainStats: LyrianMainStatsSchema.optional(),
+    subStats: LyrianSubStatsSchema.optional(),
+
+    // Race & ancestry — validate pairings with validateRaceAncestryPairing.
+    primaryRace: LyrianPrimaryRaceSchema.optional(),
+    ancestry: z.string().optional()
+        .describe('Ancestry (subrace) name/slug; must belong to primaryRace per the catalog'),
+
+    // Unit tier & progression.
+    unitTier: LyrianUnitTierSchema.optional().default('pc')
+        .describe('Combat unit tier (rulebook: Bosses/Heroics/Grunts + PCs)'),
+    spiritCore: z.number().int().min(0).optional().default(0)
+        .describe('Total EXP spent (rulebook: "Your spirit core value is equal to your total EXP spent. It starts at 0.")'),
+    exp: z.number().int().min(0).optional().default(0)
+        .describe('Current EXP — the Lyrian "power level" (no level system)'),
+    storedExp: z.number().int().min(0).max(1000).optional().default(0)
+        .describe('EXP stored past the 9999 cap before Skybound ("up to a maximum of 1000 stored exp")'),
+    skyboundCompleted: z.boolean().optional().default(false)
+        .describe('Skybound Trial completed — unlocks spending EXP past 9999'),
+
+    // Resources.
+    mana: z.number().int().min(0).optional()
+        .describe('Current mana (starting mana = 6 + Power; recovered by eating)'),
+    maxMana: z.number().int().min(0).optional()
+        .describe('Maximum mana (6 + Power, plus breakthroughs/class effects)'),
+    tempHp: z.number().int().min(0).optional().default(0)
+        .describe('Temporary HP (Rest interlude action grants +20% HP/Mana)'),
+    tempMana: z.number().int().min(0).optional().default(0)
+        .describe('Temporary mana (Rest interlude action grants +20% HP/Mana)'),
+    interludePoints: z.number().int().min(0).optional().default(0)
+        .describe('Interlude Points for interlude actions (do not carry over between interludes)'),
+    errandPoints: z.number().int().min(0).optional().default(0)
+        .describe('Errand Points — 1 gained per Interlude Point gained'),
+
+    // Skills & expertises (P3.3 taxonomy; distinct from the legacy 5e
+    // `expertise` string array above).
+    skills: LyrianSkillsRecordSchema.optional()
+        .describe('Lyrian skill points by skill id (missing skills read as 0)'),
+    expertises: z.array(LyrianExpertiseSchema).optional()
+        .describe('Lyrian expertises (skill + topic + invested points; +2 bonus per point)'),
+    elementalMasteries: z.array(z.string()).optional().default([])
+        .describe('Elemental damage types mastered (usually unlocked through classes; used by wands)'),
+
+    // Condition & burden tracking.
+    injuries: z.array(LyrianInjurySchema).optional().default([])
+        .describe('Injuries carried (1d10 table on downed; removed by a Recover interlude action)'),
+    starvationLevel: z.number().int().min(0).optional().default(0)
+        .describe('Days without food: -1/level to all main & sub stats, Burden Limit -5, lethal at toughness 0'),
+    hasEatenForMana: z.boolean().optional().default(false)
+        .describe('True once the eat-for-mana food use is spent (regains after a rest)'),
+    astraCorruptionLevel: z.number().int().min(0).max(7).optional().default(0)
+        .describe('Astra corruption stage 0-7 (stage 5 halves speed; 7 = replaced by a Fiend)'),
+    burdenLimit: z.number().int().min(0).optional().default(10)
+        .describe('Carrying limit (canon 10; -5 at any starvation level; over limit = Rooted)'),
+
+    // Economy & creation pools.
+    clim: z.number().int().min(0).optional().default(0)
+        .describe('Clim carried (scalar mirror of currency.clim; ADR-006 Decision #2)'),
+    creationBreakthroughExp: z.number().int().min(0).optional().default(0)
+        .describe('Creation breakthrough EXP pool (canon: 300 at creation; unspent amount is removed after creation)'),
 
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),

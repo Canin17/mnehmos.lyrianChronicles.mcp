@@ -423,7 +423,7 @@ export async function handleLookAtSurroundings(
   }
 
   // Filter visible exits based on perception
-  const perceptionModifier = getModifier(observer.stats.wis);
+  const perceptionModifier = getModifier(observer.stats?.wis ?? 0);
   const visibleExits = currentRoom.exits.filter((exit) => {
     if (exit.type === "OPEN") return true;
     if (exit.type === "LOCKED") return false; // Locked exits are not visible

@@ -138,7 +138,7 @@ export function resolveSpell(
                 let diceNotation: string;
                 if (spell.level === 0) {
                     // Cantrip - scales with character level
-                    diceNotation = getCantripDamage(effect.dice || '1d10', caster.level);
+                    diceNotation = getCantripDamage(effect.dice || '1d10', caster.level ?? 1);
                 } else {
                     // Leveled spell - may scale with slot level
                     diceNotation = calculateUpcastDice(spell, slotLevel);

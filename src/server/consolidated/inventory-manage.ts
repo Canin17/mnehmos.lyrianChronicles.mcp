@@ -548,7 +548,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
             let acChange: string | null = null;
 
             if (character) {
-                const newAc = equippedArmorClass(character.stats.dex, inventoryRepo.getInventoryWithDetails(params.characterId).items);
+                const newAc = equippedArmorClass(character.stats?.dex ?? 0, inventoryRepo.getInventoryWithDetails(params.characterId).items);
                 if (newAc !== character.ac) charRepo.update(params.characterId, { ac: newAc });
                 acChange = `AC recalculated from equipped armor (now ${newAc})`;
             }
@@ -581,7 +581,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
             let acChange: string | null = null;
 
             if (character) {
-                const newAc = equippedArmorClass(character.stats.dex, inventoryRepo.getInventoryWithDetails(params.characterId).items);
+                const newAc = equippedArmorClass(character.stats?.dex ?? 0, inventoryRepo.getInventoryWithDetails(params.characterId).items);
                 if (newAc !== character.ac) charRepo.update(params.characterId, { ac: newAc });
                 acChange = `AC recalculated from equipped armor (now ${newAc})`;
             }

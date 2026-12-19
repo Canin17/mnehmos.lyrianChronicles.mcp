@@ -271,14 +271,14 @@ function initialHitPoints(hitDie: number, constitutionModifier: number, level: n
 function levelUpHitPointRule(character: {
     characterClass?: string | null;
     race?: string | null;
-    stats: { con: number };
+    stats?: { con: number };
 }, levelsGained: number) {
     const className = character.characterClass || 'Adventurer';
     const classSource = findOpen5eClass(className);
     const classData = CLASS_DATA[className.trim().toLowerCase().replace(/^srd[-_:]/, '')];
     const hitDie = classSource?.hitDie
         ?? Number.parseInt(classData?.hitDice.replace('d', '') ?? '8', 10);
-    const constitutionModifier = Math.floor((character.stats.con - 10) / 2);
+    const constitutionModifier = Math.floor(((character.stats?.con ?? 0) - 10) / 2);
     const hitDieIncrease = Math.max(1, Math.floor(hitDie / 2) + 1 + constitutionModifier);
     const speciesSource = character.race ? findOpen5eSpecies(character.race) : undefined;
     const speciesMaxHpPerLevel = speciesSource?.mechanics
@@ -633,7 +633,7 @@ async function handleAddXp(args: z.infer<typeof AddXpSchema>): Promise<object> {
 
     const currentXp = char.xp ?? 0;
     const newXp = currentXp + args.amount;
-    const currentLevel = char.level;
+    const currentLevel = char.level ?? 1;
     const nextLevelXp = XP_TABLE[currentLevel + 1];
     const canLevelUp = nextLevelXp !== undefined && newXp >= nextLevelXp;
 
@@ -683,7 +683,7 @@ async function handleLevelUp(args: z.infer<typeof LevelUpSchema>): Promise<objec
         throw new Error(`Character ${args.characterId} not found`);
     }
 
-    const currentLevel = char.level;
+    const currentLevel = char.level ?? 1;
     const targetLevel = args.targetLevel || (currentLevel + 1);
 
     if (targetLevel <= currentLevel) {

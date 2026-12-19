@@ -221,7 +221,7 @@ export function calculateSpellSaveDC(character: Character): number {
     const config = lookupSpellConfig(character.characterClass);
     if (!config || !config.canCast) return 0;
 
-    const profBonus = Math.floor((character.level - 1) / 4) + 2;
+    const profBonus = Math.floor(((character.level ?? 1) - 1) / 4) + 2;
     const abilityMod = getAbilityModifier(character, config.ability);
 
     return 8 + profBonus + abilityMod;
@@ -235,7 +235,7 @@ export function calculateSpellAttackBonus(character: Character): number {
     const config = lookupSpellConfig(character.characterClass);
     if (!config || !config.canCast) return 0;
 
-    const profBonus = Math.floor((character.level - 1) / 4) + 2;
+    const profBonus = Math.floor(((character.level ?? 1) - 1) / 4) + 2;
     const abilityMod = getAbilityModifier(character, config.ability);
 
     return profBonus + abilityMod;
@@ -255,13 +255,13 @@ export function getSpellcastingAbilityModifier(character: Character): number {
 }
 
 function getAbilityModifier(character: Character, ability: SpellcastingAbility): number {
-    const statMap: Record<SpellcastingAbility, keyof Character['stats']> = {
+    const statMap: Record<SpellcastingAbility, keyof NonNullable<Character['stats']>> = {
         intelligence: 'int',
         wisdom: 'wis',
         charisma: 'cha'
     };
 
-    const stat = character.stats[statMap[ability]];
+    const stat = character.stats?.[statMap[ability]] ?? 0;
     return Math.floor((stat - 10) / 2);
 }
 
@@ -287,7 +287,7 @@ export function canCastSpells(character: Character): { canCast: boolean; reason?
         };
     }
 
-    if (character.level < config.startLevel) {
+    if ((character.level ?? 1) < config.startLevel) {
         return {
             canCast: false,
             reason: `${charClass} gains spellcasting at level ${config.startLevel}`
@@ -570,7 +570,7 @@ export function validateSpellCast(
     }
 
     // Check max spell level
-    const maxLevel = getMaxSpellLevel((character.characterClass || 'fighter') as CharacterClass, character.level);
+    const maxLevel = getMaxSpellLevel((character.characterClass || 'fighter') as CharacterClass, character.level ?? 1);
     const spellLevel = spell.level;
 
     if (spellLevel > maxLevel) {
@@ -702,13 +702,13 @@ export function restoreAllSpellSlots(character: Character): Character {
     const config = SPELLCASTING_CONFIG[charClass];
 
     // Handle unknown/custom classes (monsters, NPCs, etc.)
-    if (!config || !config.canCast || character.level < config.startLevel) {
+    if (!config || !config.canCast || (character.level ?? 1) < config.startLevel) {
         return character;
     }
 
     if (config.pactMagic) {
         // Warlock pact magic
-        const warlockSlots = WARLOCK_SLOTS[character.level];
+        const warlockSlots = WARLOCK_SLOTS[character.level ?? 1];
         return {
             ...character,
             pactMagicSlots: {
@@ -720,7 +720,7 @@ export function restoreAllSpellSlots(character: Character): Character {
     }
 
     // Standard spellcasting
-    const slots = getInitialSpellSlots(charClass as CharacterClass, character.level);
+    const slots = getInitialSpellSlots(charClass as CharacterClass, character.level ?? 1);
     return {
         ...character,
         spellSlots: slots
@@ -739,7 +739,7 @@ export function restorePactSlots(character: Character): Character {
         return character; // Not a warlock or unknown class
     }
 
-    const warlockSlots = WARLOCK_SLOTS[character.level];
+    const warlockSlots = WARLOCK_SLOTS[character.level ?? 1];
     return {
         ...character,
         pactMagicSlots: {

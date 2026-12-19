@@ -46,7 +46,7 @@ export function checkConcentration(
     }
 
     const dc = calculateConcentrationDC(damageAmount);
-    const constitutionModifier = Math.floor((character.stats.con - 10) / 2);
+    const constitutionModifier = Math.floor(((character.stats?.con ?? 0) - 10) / 2);
     const { roll, total } = rollConcentrationSave(constitutionModifier);
 
     const success = total >= dc;

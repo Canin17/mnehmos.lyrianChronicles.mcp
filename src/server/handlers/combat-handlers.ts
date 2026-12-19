@@ -1343,7 +1343,7 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
                     const strMod = Math.floor((character.stats.str - 10) / 2);
                     const dexMod = Math.floor((character.stats.dex - 10) / 2);
                     const abilityMod = Math.max(strMod, dexMod);
-                    const proficiency = Math.floor((character.level - 1) / 4) + 2;
+                    const proficiency = Math.floor(((character.level ?? 1) - 1) / 4) + 2;
                     attackBonus = abilityMod + proficiency;
                 }
             }

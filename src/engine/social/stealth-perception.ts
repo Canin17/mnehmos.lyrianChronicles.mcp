@@ -60,14 +60,14 @@ export function rollStealthVsPerception(
 ): OpposedRollResult {
     // Speaker's Stealth check
     const speakerRoll = rollD20();
-    const dexModifier = getModifier(speaker.stats.dex);
+    const dexModifier = getModifier(speaker.stats?.dex ?? 0);
     const speakerStealthBonus = speaker.stealthBonus || 0;
     const speakerModifier = dexModifier + speakerStealthBonus;
     const speakerTotal = speakerRoll + speakerModifier;
 
     // Listener's Perception check
     const listenerRoll = rollD20();
-    const wisModifier = getModifier(listener.stats.wis); // Fixed: should be listener's WIS, not speaker's
+    const wisModifier = getModifier(listener.stats?.wis ?? 0); // Fixed: should be listener's WIS, not speaker's
     const listenerPerceptionBonus = listener.perceptionBonus || 0;
     const listenerModifier = wisModifier + listenerPerceptionBonus + environmentModifier;
     const listenerTotal = listenerRoll + listenerModifier;

@@ -87,7 +87,7 @@ async function handleLongRest(args: z.infer<typeof LongRestSchema>): Promise<obj
     let spellSlotsRestored: { type: string; slotsRestored?: number; slotLevel?: number; level1?: number; level2?: number; level3?: number; level4?: number; level5?: number } | undefined = undefined;
     let updatedChar = { ...character, hp: newHp };
 
-    if (spellConfig.canCast && character.level >= spellConfig.startLevel) {
+    if (spellConfig.canCast && (character.level ?? 1) >= spellConfig.startLevel) {
         const restoredChar = restoreAllSpellSlots(character);
 
         if (spellConfig.pactMagic) {
@@ -147,7 +147,7 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
         throw new Error(`Character ${args.characterId} not found`);
     }
 
-    const conModifier = getAbilityModifier(character.stats.con);
+    const conModifier = getAbilityModifier(character.stats?.con ?? 0);
 
     // Spend hit dice from the character's pool: at most what is left of it,
     // however many were asked for.
@@ -166,7 +166,7 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
     let pactSlotsRestored: { slotsRestored: number; slotLevel: number } | undefined = undefined;
     let updatedChar: Record<string, unknown> = { hp: newHp, resourcePools: hitDice.resourcePools };
 
-    if (spellConfig.pactMagic && spellConfig.canCast && character.level >= spellConfig.startLevel) {
+    if (spellConfig.pactMagic && spellConfig.canCast && (character.level ?? 1) >= spellConfig.startLevel) {
         const restoredChar = restorePactSlots(character);
         pactSlotsRestored = {
             slotsRestored: restoredChar.pactMagicSlots?.max || 0,
