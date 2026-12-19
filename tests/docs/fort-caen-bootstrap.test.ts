@@ -17,6 +17,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { findLyrianAbility } from '../../src/content/lyrian-catalog.js';
 
 const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const BASTION_DOCS_DIR = join(REPO_ROOT, 'docs', 'bastion');
@@ -118,6 +119,12 @@ describe('docs/fort-caen/fort-caen-bootstrap.json', () => {
       expect(mickey.quest.gives).toBe('quest-missing-caravans');
     });
 
+    it('Mickey stat_block_note says Fort Caen guard captain, not heavens-guard (P2-4)', () => {
+      const mickey = boot.npcs.find((n: any) => n.id === 'mickey-dastardly');
+      expect(mickey.stat_block_note).toContain('Fort Caen guard captain');
+      expect(mickey.stat_block_note).not.toContain('heavens-guard');
+    });
+
     it('Hooge Farker carries full Lyrian stats, personality, goals, weaknesses, voice cues', () => {
       const hooge = boot.npcs.find((n: any) => n.id === 'hooge-farker');
       expect(hooge.stats).toBeDefined();
@@ -195,6 +202,20 @@ describe('docs/fort-caen/fort-caen-bootstrap.json', () => {
       const strat = t.abilities.find((a: any) => a.name === 'Stratagem: Lightning');
       expect(strat.keywords).toContain('Encounter Start Ability');
       expect(strat.description).toContain('+1 to initiative');
+    });
+
+    it('Tactician lyrian_keyword_refs: no unsourced sure-hit; stratagem ref resolves (P2-5/P2-6)', () => {
+      const t = boot.bestiary.find((b: any) => b.id === 'hobgoblin-tactician');
+      // Sure Hit is sourced by the Fighter's Gobbo Throw Rock, not the Tactician.
+      expect(t.lyrian_keyword_refs).not.toContain('sure-hit');
+      // The renamed ref resolves against the v0.13.3 catalog.
+      expect(t.lyrian_keyword_refs).toContain('stratagem-lightning');
+      const ability = findLyrianAbility('stratagem-lightning');
+      expect(ability).toBeDefined();
+      expect(ability!.name).toBe('Stratagem: Lightning');
+      // The Fighter keeps its sourced sure-hit ref.
+      const f = boot.bestiary.find((b: any) => b.id === 'hobgoblin-fighter');
+      expect(f.lyrian_keyword_refs).toContain('sure-hit');
     });
 
     it('Hooge Farker [Boss] matches the module exactly', () => {
@@ -397,6 +418,9 @@ describe('docs/fort-caen/fort-caen-bootstrap.json', () => {
       expect(module).toContain('300 Clim'); // gold -> Clim conversion noted
       expect(module).toContain('Grapeshot Flask');
       expect(module).toContain('Stratagem: Lightning');
+      // P2-7: the Tactician's printed Guard 7 / 14 is module-internal.
+      expect(module).toContain('Guard: 7 / 14');
+      expect(module).toMatch(/module-internal/i);
     });
   });
 });

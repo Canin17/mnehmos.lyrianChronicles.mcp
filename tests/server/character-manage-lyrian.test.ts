@@ -735,6 +735,34 @@ describe('character_manage:get / update — Lyrian sheet (P3.8)', () => {
         expect(result.content[0].text).toContain('Main Stats');
     });
 
+    it('update maps the full injury table onto derived stats (P1-5)', async () => {
+        const created = await createTestPc();
+        const result = await handleCharacterManage({
+            action: 'update',
+            characterId: created.id,
+            injuries: [
+                { id: 'b1000000-0000-4000-8000-000000000001', type: 'leg', name: 'Leg Injury', effect: 'Your movement speed is reduced by 10.' },
+                { id: 'b2000000-0000-4000-8000-000000000002', type: 'foot', name: 'Foot Injury', effect: 'Your movement speed is reduced by 5.' },
+                { id: 'b3000000-0000-4000-8000-000000000003', type: 'wound', name: 'Wound Injury', effect: 'Everytime you take damage, you take an additional 1 damage and your Evasion rating is reduced by 2.' },
+                { id: 'b4000000-0000-4000-8000-000000000004', type: 'eye', name: 'Eye Injury', effect: 'Reduces any sight-related checks by 10 and reduces your hit rate by 3.' },
+                { id: 'b5000000-0000-4000-8000-000000000005', type: 'main_hand', name: 'Main Hand Injury', effect: 'Your main hand becomes broken.' },
+            ],
+        }, ctx);
+        const data = extractJson(result.content[0].text);
+        expect(data.success).toBe(true);
+        expect(data.injuries).toHaveLength(5);
+        // createTestPc: Agility 5 → base Evasion 12, base Speed 20.
+        expect(data.derivedStats).toMatchObject({
+            speed: 5,               // 20 - 10 (Leg) - 5 (Foot)
+            evasion: 10,            // 7 + Agility 5 - 2 (Wound)
+            incomingDamageBonus: 1, // Wound
+            accuracyPenalty: 3,     // Eye
+            sightCheckPenalty: 10,  // Eye
+            mainHandInjured: true,  // Main Hand
+            offHandInjured: false,
+        });
+    });
+
     it('update validates race/ancestry pairing and stores catalog slugs', async () => {
         const created = await createTestPc();
 

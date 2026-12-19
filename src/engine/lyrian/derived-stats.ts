@@ -15,7 +15,11 @@
  * while rooted); Block — Guard becomes 2 x Toughness + Armor Block Value.
  *
  * Conditions/injuries that move these numbers (rulebook + keywords.json):
- *   Head Injury -1 AP; Muscle Injury -2 RP; Shaken max AP -1;
+ *   Head Injury -1 AP; Muscle Injury -2 RP; Leg Injury -10 / Foot Injury -5
+ *   speed; Wound Injury -2 Evasion +1 incoming damage; Eye Injury -3 hit /
+ *   -10 sight-related checks; Main/Off Hand Injury flags for the
+ *   weapon-equipment seam; Laceration Injury 1d6 true damage (P6.9 tick);
+ *   Shaken max AP -1;
  *   Weakened caps max AP at 2 and max RP at 1; Starvation -1 per level to all
  *   main & sub stats (floor 0, lethal at toughness 0) and Burden Limit -5;
  *   Slow / Astra Corruption stage 5 halve Speed; Astra Resistance =
@@ -61,6 +65,18 @@ export interface LyrianDerivedStatsInput {
     headInjury?: boolean;
     /** Muscle Injury: "You have 2 less RP." */
     muscleInjury?: boolean;
+    /** Leg Injury: "Your movement speed is reduced by 10." */
+    legInjury?: boolean;
+    /** Foot Injury: "Your movement speed is reduced by 5." */
+    footInjury?: boolean;
+    /** Wound Injury: "Everytime you take damage, you take an additional 1 damage and your Evasion rating is reduced by 2." */
+    woundInjury?: boolean;
+    /** Eye Injury: "Reduces any sight-related checks by 10 and reduces your hit rate by 3." */
+    eyeInjury?: boolean;
+    /** Main Hand Injury: "Your main hand becomes broken..." — surfaced for the weapon-equipment seam. */
+    mainHandInjury?: boolean;
+    /** Off Hand Injury: "Your off hand becomes broken..." — surfaced for the weapon-equipment seam. */
+    offHandInjury?: boolean;
     /** Shaken: "The target's maximum AP is reduced by 1." */
     shaken?: boolean;
     /** Weakened: "maximum AP goes down to 2 and maximum RP goes down to 1." */
@@ -105,10 +121,22 @@ export interface LyrianDerivedStats {
     potency: number;
     saveBonus: number;
     initiativeBonus: number;
-    /** Movement speed in ft (halved by Slowed / Astra Corruption 5). */
+    /** Movement speed in ft (halved by Slowed / Astra Corruption 5; Leg -10 / Foot -5 injuries). */
     speed: number;
     burdenLimit: number;
     astraResistance: number;
+
+    // --- Injury-table surfaced modifiers (P1-5, RB L941) ---
+    /** Wound Injury: "you take an additional 1 damage" every time you take damage. */
+    incomingDamageBonus: number;
+    /** Eye Injury: "reduces your hit rate by 3" — attack accuracy penalty. */
+    accuracyPenalty: number;
+    /** Eye Injury: "Reduces any sight-related checks by 10" — sight-based Perception checks. */
+    sightCheckPenalty: number;
+    /** Main Hand Injury: "Your main hand becomes broken..." — weapon-equipment seam flag. */
+    mainHandInjured: boolean;
+    /** Off Hand Injury: "Your off hand becomes broken..." — weapon-equipment seam flag. */
+    offHandInjured: boolean;
 }
 
 /**
@@ -173,8 +201,12 @@ export function computeLyrianDerivedStats(input: LyrianDerivedStatsInput): Lyria
     const proficiencyGuardPenalty = proficient ? 0 : 1;
     const evasionPenalty = (input.armorEvasionPenalty ?? 0) + (proficient ? 0 : 1);
 
-    // Speed: 20 base; Slow or Astra Corruption stage 5 halve it (round down).
+    // Speed: 20 base; Leg Injury -10 / Foot Injury -5 are flat effects and
+    // apply BEFORE the Slow / Astra halving (RB L23: "apply flat effects
+    // before doubling or halving").
     let speed = input.baseSpeed ?? 20;
+    if (input.legInjury) speed -= 10;
+    if (input.footInjury) speed -= 5;
     if (input.isSlowed || (input.astraCorruptionLevel ?? 0) >= 5) {
         speed = halve(speed);
     }
@@ -185,7 +217,9 @@ export function computeLyrianDerivedStats(input: LyrianDerivedStatsInput): Lyria
         maxMana: 6 + effectiveStats.power,
         maxAp,
         maxRp,
-        evasion: 7 + effectiveStats.agility - evasionPenalty,
+        // Wound Injury: "your Evasion rating is reduced by 2" — the base
+        // Evasion rating only; the Dodge reaction value is separate.
+        evasion: 7 + effectiveStats.agility - evasionPenalty - (input.woundInjury ? 2 : 0),
         dodgeEvasion: (input.isRooted ? 13 : 20) + effectiveStats.agility - evasionPenalty,
         guard: Math.max(0, (input.equipmentGuard ?? 0) + effectiveStats.toughness - proficiencyGuardPenalty),
         blockGuard: 2 * effectiveStats.toughness + (input.armorBlockValue ?? 0) + (input.shieldBlockBonus ?? 0),
@@ -195,5 +229,13 @@ export function computeLyrianDerivedStats(input: LyrianDerivedStatsInput): Lyria
         speed,
         burdenLimit: Math.max(0, 10 - (starvationLevel > 0 ? 5 : 0)),
         astraResistance: roundDown((input.spiritCore ?? 0) / 500),
+        // Injury-table surfaced modifiers (RB L941): consumed by the damage
+        // pipeline (incoming damage), the attack resolver (accuracy), the
+        // Perception/sight checks, and the weapon-equipment seam (hands).
+        incomingDamageBonus: input.woundInjury ? 1 : 0,
+        accuracyPenalty: input.eyeInjury ? 3 : 0,
+        sightCheckPenalty: input.eyeInjury ? 10 : 0,
+        mainHandInjured: input.mainHandInjury ?? false,
+        offHandInjured: input.offHandInjury ?? false,
     };
 }

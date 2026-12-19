@@ -28,7 +28,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Mnehmos/mnehmos.rpg.mcp.git"
+    "url": "git+https://github.com/Canin17/mnehmos.lyrianChronicles.mcp.git"
   },
   "keywords": [
     "mcp",
@@ -47,10 +47,10 @@
     "node": ">=20"
   },
   "bugs": {
-    "url": "https://github.com/Mnehmos/mnehmos.rpg.mcp/issues"
+    "url": "https://github.com/Canin17/mnehmos.lyrianChronicles.mcp/issues"
   },
-  "homepage": "https://github.com/Mnehmos/mnehmos.rpg.mcp#readme",
-  "description": "Complete tabletop RPG game engine via MCP - Lyrian Chronicles (v0.13.3) rules, procedural worldgen, NPC memory, 36 tools (31 consolidated + 5 meta/event)",
+  "homepage": "https://github.com/Canin17/mnehmos.lyrianChronicles.mcp#readme",
+  "description": "Complete tabletop RPG game engine via MCP - Lyrian Chronicles (v0.13.3) rules, procedural worldgen, NPC memory, 38 tools (33 consolidated + 5 meta/event)",
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",

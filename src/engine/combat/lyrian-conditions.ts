@@ -72,6 +72,12 @@
  *   effects (Elemental Bolt/Strike: "Fire: The target becomes Burning X").
  * - Saves route through P7.3 resolveLyrianSave: potency 11 + the applier's
  *   Focus (snapshotted applierFocus), 2d10 + Toughness, meets-or-beats.
+ * - Laceration Injury tick (P1-5): "If you use all of your available AP in
+ *   a turn you immediately receive 1d6 true damage." An injury, not one of
+ *   the 31 conditions — the caller owns the AP ledger and flags the injury
+ *   on the tick actor (hasLacerationInjury); the start-of-turn tick reports
+ *   the 1d6 true damage alongside Bleeding/Toxic (after the catalog-ordered
+ *   condition ticks, before the start-of-turn heals).
  */
 
 import {
@@ -163,6 +169,8 @@ export const LYRIAN_CONDITION_IDS: readonly LyrianConditionId[] = [
 export const LYRIAN_BLEEDING_DIE_SIDES = 6;
 /** "1d6 Full Pierce Poison damage at the start of their turn." (Toxic) */
 export const LYRIAN_TOXIC_DIE_SIDES = 6;
+/** "If you use all of your available AP in a turn you immediately receive 1d6 true damage." (Laceration Injury, RB L941) */
+export const LYRIAN_LACERATION_DIE_SIDES = 6;
 /** "You heal for 3+Focus (of the one who applied it) at the start of your turn." (Regrowth) */
 export const LYRIAN_REGROWTH_HEAL_BASE = 3;
 /** "heal an enemy attacker by 3+the applier's focus" (Sanctify, per trigger) */
@@ -606,9 +614,15 @@ if (Object.keys(LYRIAN_CONDITION_CATALOG).length !== LYRIAN_CONDITION_IDS.length
 // Tick events & results
 // ---------------------------------------------------------------------------
 
+/**
+ * Damage-source ids for tick events: the 31 condition ids, plus the
+ * Laceration Injury tick (P1-5) — an injury, not one of the conditions.
+ */
+export type LyrianTickDamageSourceId = LyrianConditionId | 'laceration-injury';
+
 export interface LyrianConditionDamageEvent {
     kind: 'damage';
-    conditionId: LyrianConditionId;
+    conditionId: LyrianTickDamageSourceId;
     amount: number;
     /** Dice the engine rolled (Bleeding/Toxic "1d6"); absent for flat X. */
     dice?: string;
@@ -666,6 +680,14 @@ export interface LyrianConditionTickResourceModifiers {
 export interface LyrianConditionTickActor {
     /** "A save is 2d10+Toughness." Default 0. */
     toughness?: number;
+    /**
+     * Laceration Injury (RB L941): "If you use all of your available AP in
+     * a turn you immediately receive 1d6 true damage." The caller owns the
+     * AP ledger — set this when the ticking character carries the injury
+     * and has used all of their available AP, so the start-of-turn tick
+     * reports the 1d6 true damage alongside Bleeding/Toxic.
+     */
+    hasLacerationInjury?: boolean;
 }
 
 /** Injectable die roller (Bleeding/Toxic 1d6; saves 2d10). */
@@ -1069,15 +1091,16 @@ export function consumeSanctifyStack(
 
 /**
  * Start-of-turn tick: Bleeding (1d6 true) and Toxic (1d6 Full Pierce
- * Poison) damage, Regrowth healing (3 + the applier's Focus), the AP/RP
+ * Poison) damage, the Laceration Injury tick (1d6 true, caller-flagged on
+ * the actor), Regrowth healing (3 + the applier's Focus), the AP/RP
  * modifiers (Daze regen penalty, Stun zeroing) and start-phase expirations.
- * Events fire in canonical (catalog) order. The actor facts that matter at
- * the start of turn are none — saves are end-of-turn — but the parameter
- * keeps the tick signatures uniform.
+ * Condition damage events fire in canonical (catalog) order; the Laceration
+ * Injury is an injury, not a condition, so it reports after them. Saves are
+ * end-of-turn.
  */
 export function tickStartOfTurnConditions(
     activeConditions: readonly ActiveLyrianCondition[],
-    _actor: LyrianConditionTickActor,
+    actor: LyrianConditionTickActor,
     rng?: LyrianConditionRng,
 ): LyrianConditionTickResult {
     const roll = rng ?? defaultRng();
@@ -1134,6 +1157,23 @@ export function tickStartOfTurnConditions(
                 fullPierce: true,
             });
         }
+    }
+
+    // Laceration Injury (RB L941): "If you use all of your available AP in
+    // a turn you immediately receive 1d6 true damage." The caller owns the
+    // AP ledger and flags the injury on the tick actor; the damage reports
+    // alongside Bleeding/Toxic (after the catalog-ordered condition ticks,
+    // before the start-of-turn heals).
+    if (actor.hasLacerationInjury) {
+        const face = roll.rollDie(LYRIAN_LACERATION_DIE_SIDES);
+        events.push({
+            kind: 'damage',
+            conditionId: 'laceration-injury',
+            amount: face,
+            dice: `1d${LYRIAN_LACERATION_DIE_SIDES}`,
+            faces: [face],
+            damageType: 'true',
+        });
     }
 
     // 3. Start-of-turn healing.

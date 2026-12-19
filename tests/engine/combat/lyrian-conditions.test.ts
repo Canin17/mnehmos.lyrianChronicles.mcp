@@ -541,6 +541,35 @@ describe('tickStartOfTurnConditions', () => {
         expect(tick.events[0]).toMatchObject({ amount: 4 });
     });
 
+    it('Laceration Injury deals 1d6 true damage at the start of turn (P1-5)', () => {
+        // "If you use all of your available AP in a turn you immediately
+        // receive 1d6 true damage." The caller owns the AP ledger and
+        // flags the injury on the tick actor.
+        const tick = tickStartOfTurnConditions([], { hasLacerationInjury: true }, fixedRng([3]));
+        expect(tick.events).toHaveLength(1);
+        expect(tick.events[0]).toMatchObject({
+            kind: 'damage',
+            conditionId: 'laceration-injury',
+            amount: 3,
+            dice: '1d6',
+            faces: [3],
+            damageType: 'true',
+        });
+    });
+
+    it('Laceration reports alongside Bleeding/Toxic without disturbing catalog order', () => {
+        const state: ActiveLyrianCondition[] = [
+            { id: 'bleeding', value: 0 },
+            { id: 'toxic', value: 0 },
+        ];
+        const tick = tickStartOfTurnConditions(state, { hasLacerationInjury: true }, fixedRng([2, 3, 4]));
+        expect(tick.events.map((e) => e.conditionId)).toEqual([
+            'bleeding',
+            'toxic',
+            'laceration-injury',
+        ]);
+    });
+
     it('returns empty results for an empty state and never mutates the input', () => {
         const tick = tickStartOfTurnConditions([], {});
         expect(tick.conditions).toHaveLength(0);

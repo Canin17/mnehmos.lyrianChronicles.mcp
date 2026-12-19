@@ -116,7 +116,7 @@
         "urgency": "Really wants this taken care of before the Gao Festival."
       },
       "stat_block": null,
-      "stat_block_note": "Module provides no numeric stat block for Mickey; profile-only NPC (heavens-guard captain). Seed as narrative/agent NPC.",
+      "stat_block_note": "Module provides no numeric stat block for Mickey; profile-only NPC (Fort Caen guard captain). Seed as narrative/agent NPC.",
       "llm_bindable": true
     },
     {
@@ -263,7 +263,7 @@
         }
       ],
       "tactics": "Immediately use Stratagem: Lightning. Attack the target of most opportunity (usually a healer or ranged character) and vary attacks. Best defense: Dodge for heavy attack damage, Guard for light attack damage.",
-      "lyrian_keyword_refs": ["sure-hit", "stratagem-lightning-ability"]
+      "lyrian_keyword_refs": ["stratagem-lightning"]
     },
     {
       "id": "hooge-farker-boss",

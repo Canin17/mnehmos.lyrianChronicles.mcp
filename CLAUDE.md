@@ -4,7 +4,7 @@
 
 The reference backend game engine. **38 MCP tools** (33 consolidated action-routed + 5 meta/event) for complete RPG mechanics, including LLM-driven NPCs via `agent_manage` and the Operator's constraint-perception lens via `perception_manage`.
 **Philosophy:** "LLM describes, engine validates" - Database is source of truth.
-**Status:** Alpha - 4392 tests passing (7 skipped), 227 test files, MCP Protocol fully integrated
+**Status:** Alpha - 4407 tests passing (7 skipped), 227 test files, MCP Protocol fully integrated
 **Migration:** this fork (`lyrianChronicles.mcp`) is migrating from the D&D 5e SRD to **Lyrian Chronicles v0.13.3** — a clean break per `docs/ADR-006-lyrian-chronicles-ruleset.md`. Engine-only modules (`worldgen`, `spatial`, `strategy`, `agent`, `perception`, `secret`, `quest`, `narrative`) stay intact; their hooks get adapted in later phases.
 
 ## Who consumes this engine
@@ -68,11 +68,11 @@ src/
 │   ├── runtime/  # invoke + preflight + circuit + auto-on-turn hook
 │   └── audit/    # Replay
 ├── storage/      # SQLite repos & migrations
-├── schema/       # Zod validation (29 schemas, incl. schema/agent.ts)
+├── schema/       # Zod validation (30 schemas, incl. schema/agent.ts)
 ├── utils/        # Action router, fuzzy matching
 └── math/         # Dice, algebra, physics
 
-tests/            # Mirror of src/ structure (174 files)
+tests/            # Mirror of src/ structure (227 files)
 docs/             # White paper, ADRs, LLM spatial guide
 ```
 

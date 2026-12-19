@@ -264,6 +264,54 @@ describe('derived stats / injuries & statuses', () => {
     });
 });
 
+describe('derived stats / injury table hooks (P1-5, RB L941)', () => {
+    it('Leg Injury: movement speed -10 ("Your movement speed is reduced by 10.")', () => {
+        expect(derived({ legInjury: true }).speed).toBe(10);
+    });
+
+    it('Foot Injury: movement speed -5 ("Your movement speed is reduced by 5.")', () => {
+        expect(derived({ footInjury: true }).speed).toBe(15);
+    });
+
+    it('Leg + Foot Injury stack: -15 (multiple injuries are cumulative)', () => {
+        expect(derived({ legInjury: true, footInjury: true }).speed).toBe(5);
+    });
+
+    it('Leg Injury applies flat before the Slow halving (RB L23: flat before multipliers)', () => {
+        expect(derived({ legInjury: true, isSlowed: true }).speed).toBe(5);
+    });
+
+    it('Wound Injury: Evasion -2 and +1 incoming damage surfaced on output', () => {
+        const stats = derived({ woundInjury: true });
+        expect(stats.evasion).toBe(12 - 2);
+        expect(stats.incomingDamageBonus).toBe(1);
+        // "Evasion rating" is the base rating; the Dodge reaction value
+        // (20 + Agility) is a separate rating (RB "Reactions").
+        expect(stats.dodgeEvasion).toBe(25);
+    });
+
+    it('Eye Injury: hit rate -3 and sight-related checks -10 surfaced on output', () => {
+        const stats = derived({ eyeInjury: true });
+        expect(stats.accuracyPenalty).toBe(3);
+        expect(stats.sightCheckPenalty).toBe(10);
+    });
+
+    it('Main/Off Hand Injury flags surface for the weapon-equipment seam', () => {
+        const stats = derived({ mainHandInjury: true, offHandInjury: true });
+        expect(stats.mainHandInjured).toBe(true);
+        expect(stats.offHandInjured).toBe(true);
+    });
+
+    it('no injuries: surfaced injury modifiers are zero/false', () => {
+        const stats = derived();
+        expect(stats.incomingDamageBonus).toBe(0);
+        expect(stats.accuracyPenalty).toBe(0);
+        expect(stats.sightCheckPenalty).toBe(0);
+        expect(stats.mainHandInjured).toBe(false);
+        expect(stats.offHandInjured).toBe(false);
+    });
+});
+
 describe('derived stats / starvation', () => {
     it('level 1: -1 to all main & sub stats, feeding every derived stat', () => {
         const stats = derived({ starvationLevel: 1 });

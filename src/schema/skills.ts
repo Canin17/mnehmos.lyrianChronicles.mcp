@@ -18,6 +18,7 @@
  */
 
 import { z } from 'zod';
+import { LYRIAN_WEAPON_GROUP_IDS } from '../engine/lyrian/weapons.js';
 
 // ============================================================================
 // SUB STATS
@@ -104,10 +105,13 @@ export type LyrianArtisanSkill = z.infer<typeof LyrianArtisanSkillSchema>;
  * Expertise" — artisan skills have stricter expertise restrictions than
  * main skills). Topics are slugified rulebook domain names.
  *
- * - Blacksmith: "Each weapon group can be an expertise" (all 5 weapon groups
- *   from the catalog) + "tool expertise, letting you expertise in every type
- *   of tool you can make"; Artisan Weapon expertise works on all artisan
- *   weapons (the artisan_weapons group).
+ * - Blacksmith: "Each weapon group can be an expertise. If you choose a
+ *   weapon group for your expertise, it applies to both one-handed and
+ *   two-handed variants" (RB L328) — all 31 weapon groups from
+ *   LYRIAN_WEAPON_GROUPS (the 1H/2H-variant semantics attach to the group)
+ *   plus "tool expertise, letting you expertise in every type of tool you
+ *   can make" (the umbrella topics). Artisan Weapon expertise works on all
+ *   artisan weapons (the artisan_weapons umbrella).
  * - Alchemist: "Flasks, Elixirs, Potions, Poisons and Salves".
  * - Farmer: "Food, Alchemy units and Herbs".
  * - Carpenter: "Bows, crossbows, staves, wands, slings whips and buildings".
@@ -117,6 +121,11 @@ export type LyrianArtisanSkill = z.infer<typeof LyrianArtisanSkillSchema>;
  */
 export const ARTISAN_EXPERTISE_DOMAINS: Record<LyrianArtisanSkill, readonly string[]> = {
   blacksmith: [
+    // RB L328: "Each weapon group can be an expertise. If you choose a
+    // weapon group for your expertise, it applies to both one-handed and
+    // two-handed variants." — all 31 groups from LYRIAN_WEAPON_GROUPS,
+    // plus the five category umbrellas and tool expertise.
+    ...LYRIAN_WEAPON_GROUP_IDS,
     'melee_weapons', 'ranged_weapons', 'specialized_weapons',
     'channeling_weapons', 'artisan_weapons', 'tools',
   ],

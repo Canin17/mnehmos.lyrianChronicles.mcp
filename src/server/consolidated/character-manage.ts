@@ -257,7 +257,7 @@ const UpdateSchema = z.object({
     expertises: z.array(LyrianExpertiseSchema).optional(),
     elementalMasteries: z.array(z.string()).optional(),
     injuries: z.array(LyrianInjurySchema).optional()
-        .describe('Replace the injury list (Head -1 AP / Muscle -2 RP feed derived stats)'),
+        .describe('Replace the injury list (injury effects feed derived stats: Head -1 AP, Muscle -2 RP, Leg/Foot speed, Wound, Eye, broken hands)'),
     starvationLevel: z.number().int().min(0).optional(),
     astraCorruptionLevel: z.number().int().min(0).max(7).optional(),
     burdenLimit: z.number().int().min(0).optional(),
@@ -563,20 +563,26 @@ function applyCreationStatBonuses(
 }
 
 /**
- * The 6-step Lyrian creation flow (rulebook "Character Creation"):
- *  1. primaryRace + ancestry (catalog-validated; racial bonuses/proficiencies)
- *  2. stat arrays [5,4,4,3] / [5,4,3,2,1] for PCs (allowCustomStats /
+ * The Lyrian creation flow. Engine phases run in the order below; each phase
+ * carries the rulebook "Character Creation" step it implements (the creation
+ * constants above use the same numbering — derived stats are the rulebook's
+ * step-2 subsection, the starting-resources phase grants the step 3/4/6
+ * pools, and persisting is an engine close-out):
+ *  1. [RB step 1] primaryRace + ancestry (catalog-validated; racial bonuses/proficiencies)
+ *  2. [RB step 2] stat arrays [5,4,4,3] / [5,4,3,2,1] for PCs (allowCustomStats /
  *     non-pc unitTier bypass for NPCs & enemies)
- *  3. derived stats via computeLyrianDerivedStats (P3.2)
- *  4. skills/expertises against the 10-point pool (P3.4 validateSkillAllocation)
- *  5. starting resources: 300 breakthrough / 1000 class EXP / 3 IP / 3000 Clim
+ *  3. [RB step 2, Derived Stats subsection] derived stats via computeLyrianDerivedStats (P3.2)
+ *  4. [RB step 5] skills/expertises against the 10-point pool (P3.4 validateSkillAllocation)
+ *  5. [RB steps 3/4/6] starting resources: 300 breakthrough EXP / 1000 class
+ *     EXP + 3 Interlude Points / 3000 Clim
  *  6. persist via CharacterRepository (P3.6) + return with derivedStats
+ *     (engine close-out)
  */
 async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<object> {
     const { characterRepo } = ensureDb();
     const now = new Date().toISOString();
 
-    // ── Step 1: Primary race + ancestry ────────────────────────────────────
+    // ── RB Step 1: Primary race + ancestry ─────────────────────────────────
     const primaryRaceQuery = args.primaryRace ?? 'human';
     const pairing = validateRaceAncestryPairing(primaryRaceQuery, args.ancestry);
     if (!pairing.valid) {
@@ -585,7 +591,7 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
     const race = findLyrianPrimaryRace(primaryRaceQuery)!;
     const ancestry = args.ancestry ? findLyrianAncestry(args.ancestry) : undefined;
 
-    // ── Step 2: Stat arrays ────────────────────────────────────────────────
+    // ── RB Step 2: Stat arrays ─────────────────────────────────────────────
     const unitTier: LyrianUnitTier = args.unitTier ?? 'pc';
     const mainStats: LyrianMainStats = { ...args.mainStats! };
     const subStats: LyrianSubStats = { ...(args.subStats ?? EMPTY_LYRIAN_SUB_STATS) };
@@ -603,7 +609,7 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         race, ancestry, args.humanStatBonuses, mainStats, subStats,
     );
 
-    // ── Step 3: Derived stats ──────────────────────────────────────────────
+    // ── RB Step 2 (Derived Stats subsection): derived stats ────────────────
     const derived = computeLyrianDerivedStats({
         ...mainStats,
         ...subStats,
@@ -611,7 +617,7 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         spiritCore: 0, // "Your spirit core value ... starts at 0"
     });
 
-    // ── Step 4: Starting skills & expertises ───────────────────────────────
+    // ── RB Step 5: Starting skills & expertises (10-point pool) ────────────
     const skills = args.skills ?? {};
     const expertises = args.expertises ?? [];
     const skillPointsInvested = Object.values(skills).reduce((sum, points) => sum + points, 0);
@@ -630,7 +636,8 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         throw new Error(`Skill allocation invalid: ${allocation.errors.map((e) => e.message).join('; ')}`);
     }
 
-    // ── Step 5: Starting resources ─────────────────────────────────────────
+    // ── RB Steps 3/4/6: Starting resources (300 breakthrough EXP / 1000
+    //    class EXP + 3 Interlude Points / 3000 Clim) ────────────────────────
     const isNewPc = unitTier === 'pc';
     const creationBreakthroughExp = args.creationBreakthroughExp ?? (isNewPc ? LYRIAN_CREATION_BREAKTHROUGH_EXP : 0);
     const exp = args.exp ?? (isNewPc ? LYRIAN_CREATION_CLASS_EXP : 0);
@@ -639,7 +646,7 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
     // "you gain 1 Errand Point (EP) whenever you gain an Interlude Point"
     const errandPoints = interludePoints;
 
-    // ── Step 6: Persist & return ───────────────────────────────────────────
+    // ── Engine close-out: persist & return ─────────────────────────────────
     const characterId = randomUUID();
     const character: Record<string, unknown> = {
         id: characterId,
@@ -1597,13 +1604,15 @@ async function handleGrantElementalMastery(args: z.infer<typeof GrantElementalMa
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Recompute P3.2 derived stats from a persisted character's stored state.
+ * Recompute P3.8 derived stats from a persisted character's stored state.
  * The characters table keeps base state only (stats, unit tier, Spirit Core,
  * starvation, Astra Corruption stage, injuries, conditions); every derived
  * number is engine truth (P3.2). Astra stage effects follow the P9.3 wiring:
  * stage 2+ applies the -1 main-stat penalty through `statModifiers`, stage 4+
- * sets the Weakened keyword. Injuries map onto the Head (-1 AP) / Muscle
- * (-2 RP) flags; condition names map onto Shaken/Weakened/Rooted/Slow.
+ * sets the Weakened keyword. Injuries map onto the derived-stats injury flags
+ * (Head -1 AP, Muscle -2 RP, Leg -10 / Foot -5 speed, Wound -2 Evasion +1
+ * incoming damage, Eye -3 hit / -10 sight checks, Main/Off Hand broken-hand
+ * flags); condition names map onto Shaken/Weakened/Rooted/Slow.
  */
 function computeLyrianSheetDerivedStats(character: Character | NPC) {
     const astra = getAstraCorruptionEffects(character.astraCorruptionLevel ?? 0);
@@ -1622,6 +1631,12 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
         astraCorruptionLevel: character.astraCorruptionLevel ?? 0,
         headInjury: injuryTypes.has('head'),
         muscleInjury: injuryTypes.has('muscle'),
+        legInjury: injuryTypes.has('leg'),
+        footInjury: injuryTypes.has('foot'),
+        woundInjury: injuryTypes.has('wound'),
+        eyeInjury: injuryTypes.has('eye'),
+        mainHandInjury: injuryTypes.has('main_hand'),
+        offHandInjury: injuryTypes.has('off_hand'),
         shaken: conditionNames.has('shaken'),
         weakened: conditionNames.has('weakened') || astra.weakened,
         isRooted: conditionNames.has('rooted') || conditionNames.has('root'),
@@ -1759,7 +1774,7 @@ export const CharacterManageTool = {
 4. add_xp/level_up - Advance character progression (Lyrian characters: EXP gain with the 9999 Spirit Core cap; legacy 5e characters: XP-table leveling)
 
 ⚔️ FOR COMBAT:
-- Characters need HP, AC, stats for combat participation
+- Characters need HP, AP/RP, Evasion/Guard, and stats for combat participation
 - Use combat_manage to add characters to encounters
 
 📦 EQUIPMENT NOTE:
@@ -1775,18 +1790,19 @@ export const CharacterManageTool = {
 - Use character_manage.update to change a character's durable spell choices. Do not invent spell names, slots, or class progression.
 
 🧬 LYRIAN CREATION (v0.13.3 — 6 steps):
-- Pass mainStats/subStats to run the Lyrian creation flow instead of the legacy 5e path:
-  1. primaryRace (human|demon|chimera|fae|youkai) + optional ancestry — catalog-validated;
+- Pass mainStats/subStats to run the Lyrian creation flow instead of the legacy 5e path
+  (phases tagged with the rulebook "Character Creation" step each implements):
+  1. [RB step 1] primaryRace (human|demon|chimera|fae|youkai) + optional ancestry — catalog-validated;
      racial stat bonuses & proficiencies apply automatically (Human: 2 picks via humanStatBonuses)
-  2. mainStats must match the canon array [5,4,4,3], subStats [5,4,3,2,1] (values in any order);
+  2. [RB step 2] mainStats must match the canon array [5,4,4,3], subStats [5,4,3,2,1] (values in any order);
      allowCustomStats: true or unitTier != pc skips array enforcement (NPCs/bosses)
-  3. Derived stats (HP/Mana/AP/RP/Evasion/Guard/Potency/Initiative/Speed/...) are computed
+  3. [RB step 2, Derived Stats subsection] Derived stats (HP/Mana/AP/RP/Evasion/Guard/Potency/Initiative/Speed/...) are computed
      and returned as derivedStats
-  4. Optional skills/expertises: 10-point creation pool; expertise points cost 2x
+  4. [RB step 5] Optional skills/expertises: 10-point creation pool; expertise points cost 2x
      (1 skill point = 2 expertise points), validated against the P3.4 caps
-  5. New PCs start with 300 breakthrough EXP, 1000 class EXP, 3 Interlude Points, 3000 Clim
+  5. [RB steps 3/4/6] New PCs start with 300 breakthrough EXP, 1000 class EXP, 3 Interlude Points, 3000 Clim
      (override: creationBreakthroughExp/exp/interludePoints/clim)
-  6. The character is persisted (Unit-of-Work) and returned with its computed derived stats
+  6. [engine close-out] The character is persisted (Unit-of-Work) and returned with its computed derived stats
 
 📜 LYRIAN SHEET READ/WRITE (v0.13.3):
 - get/update return the Lyrian fields (mainStats, subStats, spiritCore, exp, mana, skills, expertises, injuries, clim, ...) plus derivedStats recomputed on read (Evasion/Guard/Potency, AP/RP, Speed, Astra Resistance)

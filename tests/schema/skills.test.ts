@@ -24,6 +24,7 @@ import {
   getExpertiseBonus,
   validateArtisanExpertise,
 } from '../../src/schema/skills';
+import { LYRIAN_WEAPON_GROUP_IDS } from '../../src/engine/lyrian/weapons';
 
 // Canonical expectation: rulebook-0.13.3.md "Main Skills List" sub-stat headers.
 const EXPECTED_SUBSTAT_MAP: Record<string, string> = {
@@ -136,6 +137,32 @@ describe('Artisan skills (6) + expertise domains', () => {
     ]) {
       expect(ARTISAN_EXPERTISE_DOMAINS.blacksmith).toContain(group);
     }
+  });
+
+  it('blacksmith domains cover all 31 weapon groups (P1-6; RB L328: "each weapon group can be an expertise")', () => {
+    expect(LYRIAN_WEAPON_GROUP_IDS.length).toBe(31);
+    for (const group of LYRIAN_WEAPON_GROUP_IDS) {
+      expect(ARTISAN_EXPERTISE_DOMAINS.blacksmith).toContain(group);
+    }
+    // The five category umbrellas + tool expertise stay valid.
+    for (const umbrella of [
+      'melee_weapons', 'ranged_weapons', 'specialized_weapons',
+      'channeling_weapons', 'artisan_weapons', 'tools',
+    ]) {
+      expect(ARTISAN_EXPERTISE_DOMAINS.blacksmith).toContain(umbrella);
+    }
+  });
+
+  it('validates per-weapon-group blacksmith expertise (RB L328: applies to 1H and 2H variants)', () => {
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'longsword', points: 2 }).valid).toBe(true);
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'bow', points: 2 }).valid).toBe(true);
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'katana', points: 2 }).valid).toBe(true);
+    // Display names normalize onto the group slugs.
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'Longsword', points: 2 }).valid).toBe(true);
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'Light Sword', points: 2 }).valid).toBe(true);
+    // Bogus domains still fail.
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'hand_crossbow', points: 2 }).valid).toBe(false);
+    expect(validateArtisanExpertise({ skill: 'blacksmith', topic: 'gathering', points: 2 }).valid).toBe(false);
   });
 
   it('validates artisan expertise topics against their domains', () => {
