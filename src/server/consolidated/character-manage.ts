@@ -7,9 +7,10 @@
  * - update_character -> action: 'update'
  * - list_characters -> action: 'list'
  * - delete_character -> action: 'delete'
- * - add_xp -> action: 'add_xp'
+ * - add_xp -> action: 'add_xp' (Lyrian characters: LyrianProgressionService.addExp, P4.5)
  * - get_level_progression -> action: 'get_progression'
  * - level_up -> action: 'level_up'
+ * - complete_skybound_trial -> action: 'complete_skybound_trial' (P4.5)
  */
 
 import { z } from 'zod';
@@ -58,6 +59,7 @@ import {
     LyrianProgressionService,
     LyrianBreakthroughNotFoundError,
     LyrianClassNotFoundError,
+    LYRIAN_SPIRIT_CORE_EXP_CAP,
 } from '../../services/lyrian-progression.service.js';
 import { provisionStartingEquipment } from '../../services/starting-equipment.service.js';
 import { CLASS_DATA, getSpellSlots, isSpellcaster } from '../../data/class-starting-data.js';
@@ -74,7 +76,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -351,6 +353,13 @@ const BuyBreakthroughSchema = z.object({
 const FinalizeCreationSchema = z.object({
     action: z.literal('finalize_creation'),
     characterId: z.string().describe('Character ID finalizing character creation'),
+});
+
+const CompleteSkyboundTrialSchema = z.object({
+    action: z.literal('complete_skybound_trial'),
+    characterId: z.string().describe('Character ID undertaking the Skybound Trial'),
+    helperSpiritCores: z.array(z.number().int().min(0)).optional()
+        .describe('Spirit Core of each trial helper — "Due to the nature of the test, help from characters above 10000 SC is prohibited" (a helper above 10000 rejects the trial)'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1126,13 +1135,33 @@ async function handleDelete(args: z.infer<typeof DeleteSchema>): Promise<object>
 }
 
 async function handleAddXp(args: z.infer<typeof AddXpSchema>): Promise<object> {
-    const { characterRepo } = ensureDb();
+    const { db, characterRepo } = ensureDb();
     const char = characterRepo.findById(args.characterId);
 
     if (!char) {
         throw new Error(`Character ${args.characterId} not found`);
     }
 
+    // P4.5 Lyrian trigger (same mainStats gate as P3.7/P3.8): Lyrian
+    // characters gain EXP through the progression service — 9999 Spirit Core
+    // cap, stored-EXP overflow (max 1000), Skybound Trial uncapping.
+    if (char.mainStats) {
+        const service = new LyrianProgressionService(db);
+        const result = service.addExp(char.id, args.amount);
+        return {
+            success: true,
+            characterId: result.characterId,
+            character: result.character,
+            amount: result.amount,
+            expGained: result.expGained,
+            storedExpGained: result.storedExpGained,
+            storedExpLost: result.storedExpLost,
+            skybound: result.skybound,
+            message: result.message,
+        };
+    }
+
+    // Legacy 5e XP-table path (@deprecated Remove in Phase 12.4).
     const currentXp = char.xp ?? 0;
     const newXp = currentXp + args.amount;
     const currentLevel = char.level ?? 1;
@@ -1183,6 +1212,17 @@ async function handleLevelUp(args: z.infer<typeof LevelUpSchema>): Promise<objec
 
     if (!char) {
         throw new Error(`Character ${args.characterId} not found`);
+    }
+
+    // P4.5: Lyrian characters have no levels ("Current EXP — the Lyrian
+    // 'power level' (no level system)") — progression is EXP + Spirit Core
+    // spending plus the Skybound Trial, so leveling is replaced for them.
+    if (char.mainStats) {
+        throw new Error(
+            `Lyrian characters do not level up — progression is EXP and Spirit Core spending `
+            + `(unlock_class, unlock_class_ability, buy_breakthrough) plus the Skybound Trial `
+            + `(complete_skybound_trial) to break past ${LYRIAN_SPIRIT_CORE_EXP_CAP} Spirit Core`,
+        );
     }
 
     const currentLevel = char.level ?? 1;
@@ -1444,6 +1484,38 @@ async function handleFinalizeCreation(args: z.infer<typeof FinalizeCreationSchem
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN EXP GAIN + SKYBOUND TRIAL (P4.5)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon: rulebook-0.13.3.md § Progression + § Skybound Trial. The service
+// owns the rules (9999 spend ceiling, 1000 stored-EXP overflow cap, helper
+// 10000 SC prohibition, stored-EXP release, skill-cap unlock); this handler
+// wires the actions and renders the sheet. All persistence runs inside the
+// call's Unit-of-Work.
+
+async function handleCompleteSkyboundTrial(args: z.infer<typeof CompleteSkyboundTrialSchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    const result = service.completeSkyboundTrial(args.characterId, {
+        helperSpiritCores: args.helperSpiritCores,
+    });
+    const response: Record<string, unknown> = {
+        success: true,
+        characterId: result.characterId,
+        character: result.character,
+        releasedExp: result.releasedExp,
+        helperSpiritCores: result.helperSpiritCores,
+        skillCap: result.skillCap,
+        message: result.message,
+    };
+    // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+    if (result.character.mainStats) {
+        response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+    }
+    return response;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1568,6 +1640,12 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleFinalizeCreation,
         aliases: ['finalize'],
         description: 'Finalize character creation: leftover creation breakthrough EXP is removed'
+    },
+    complete_skybound_trial: {
+        schema: CompleteSkyboundTrialSchema,
+        handler: handleCompleteSkyboundTrial,
+        aliases: ['skybound_trial', 'skybound'],
+        description: 'Complete the Skybound Trial: helpers above 10000 SC are prohibited; stored EXP is released into EXP and the 9999 spend cap + skill caps are removed'
     }
 };
 
@@ -1589,7 +1667,7 @@ export const CharacterManageTool = {
 1. create - Define character with class/race/stats (auto-provisions equipment)
 2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types
 3. get/update - View or modify properties
-4. add_xp/level_up - Advance character progression
+4. add_xp/level_up - Advance character progression (Lyrian characters: EXP gain with the 9999 Spirit Core cap; legacy 5e characters: XP-table leveling)
 
 ⚔️ FOR COMBAT:
 - Characters need HP, AC, stats for combat participation
@@ -1651,8 +1729,20 @@ export const CharacterManageTool = {
 - finalize_creation — End character creation: leftover creation breakthrough EXP is removed
   (canon creation step 3), after which normal EXP is the default breakthrough spending mode.
 
+🌌 LYRIAN EXP & SKYBOUND TRIAL (v0.13.3):
+- add_xp — Lyrian characters gain EXP: "When you get EXP, it is added to your EXP count."
+  Pre-trial, the gain fills EXP to the 9999 spend ceiling (9999 - Spirit Core) and the
+  overflow is stored up to a maximum of 1000 stored EXP — overflow past the stored cap is
+  lost and reported. Post-trial, EXP gains are uncapped.
+- complete_skybound_trial — Complete the Skybound Trial: "Until the trial is completed, EXP
+  cannot be spent past 9999 exp." Helpers above 10000 Spirit Core are prohibited
+  (helperSpiritCores). Completion releases all stored EXP into EXP, unlocks spending past
+  9999, and removes the main-skill cap (Skybound tier).
+- level_up/get_progression remain the legacy 5e XP-table actions (remove in Phase 12.4);
+  Lyrian characters progress through EXP + Spirit Core spending instead.
+
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1736,6 +1826,9 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         // withSession stripping reason as the fields above.
         breakthrough: z.string().optional(),
         useCreationPool: z.boolean().optional(),
+        // Lyrian Skybound Trial fields (P4.5) — declared here too for the same
+        // withSession stripping reason as the fields above.
+        helperSpiritCores: z.array(z.number().int()).optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -1896,17 +1989,35 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
             output = RichFormatter.header('Character Deleted', '🗑️');
             output += `ID: ${data.characterId}\n`;
         } else if (action === 'add_xp' || action === 'xp') {
-            output = RichFormatter.header(`XP Added: ${data.name}`, '⭐');
-            output += RichFormatter.keyValue({
-                'Previous XP': data.oldXp,
-                'Added': data.newXp - data.oldXp,
-                'Total XP': data.newXp,
-                'Current Level': data.level
-            });
-            if (data.canLevelUp) {
-                output += RichFormatter.alert('LEVEL UP AVAILABLE!', 'success');
-            } else if (data.nextLevelXp) {
-                output += `*${data.nextLevelXp - data.newXp} XP until Level ${data.level + 1}*\n`;
+            if (data.expGained !== undefined) {
+                // Lyrian EXP gain (P4.5): EXP / Spirit Core / stored-EXP
+                // overflow with the 9999 Skybound cap.
+                output = RichFormatter.header(`EXP Gained: ${data.character?.name ?? 'Character'}`, '⭐');
+                output += RichFormatter.keyValue({
+                    'Character': data.character?.name,
+                    'EXP gained': data.expGained,
+                    ...(data.storedExpGained > 0 ? { 'Overflow stored (stored EXP)': data.storedExpGained } : {}),
+                    ...(data.storedExpLost > 0 ? { 'Overflow lost (past 1000 stored)': data.storedExpLost } : {}),
+                    'EXP': data.character?.exp,
+                    'Stored EXP': data.character?.storedExp,
+                    'Spirit Core': data.character?.spiritCore,
+                    'Skybound Trial': data.skybound ? 'complete — EXP uncapped' : 'pending — 9999 EXP cap',
+                });
+                output += RichFormatter.alert(data.message || 'EXP added', 'success');
+            } else {
+                // Legacy 5e XP-table path (@deprecated Remove in Phase 12.4).
+                output = RichFormatter.header(`XP Added: ${data.name}`, '⭐');
+                output += RichFormatter.keyValue({
+                    'Previous XP': data.oldXp,
+                    'Added': data.newXp - data.oldXp,
+                    'Total XP': data.newXp,
+                    'Current Level': data.level
+                });
+                if (data.canLevelUp) {
+                    output += RichFormatter.alert('LEVEL UP AVAILABLE!', 'success');
+                } else if (data.nextLevelXp) {
+                    output += `*${data.nextLevelXp - data.newXp} XP until Level ${data.level + 1}*\n`;
+                }
             }
         } else if (action === 'get_progression' || action === 'progression') {
             output = RichFormatter.header(`Level ${data.level} Progression`, '📊');
@@ -2005,6 +2116,17 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 'EXP remaining': data.character?.exp,
             });
             output += RichFormatter.alert(data.message || 'Character creation finalized', 'success');
+        } else if (action === 'complete_skybound_trial' || action === 'skybound_trial' || action === 'skybound') {
+            output = RichFormatter.header(`Skybound Trial Complete: ${data.character?.name ?? 'Character'}`, '🌌');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Stored EXP released': data.releasedExp ?? 0,
+                'EXP': data.character?.exp,
+                'Spirit Core': data.character?.spiritCore,
+                'Skill cap': data.skillCap?.skillPoints === null ? 'uncapped (Skybound tier)' : `${data.skillCap?.skillPoints ?? '?'}`,
+                'Trial helpers (SC)': (data.helperSpiritCores ?? []).join(', ') || 'none',
+            });
+            output += RichFormatter.alert(data.message || 'Skybound Trial complete', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

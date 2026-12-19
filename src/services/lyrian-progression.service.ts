@@ -1,13 +1,15 @@
 /**
- * Lyrian Chronicles v0.13.3 progression service (P4.2/P4.3/P4.4) — class
+ * Lyrian Chronicles v0.13.3 progression service (P4.2/P4.3/P4.4/P4.5) — class
  * unlocking, the ordered 7-step class ladder, breakthrough purchases
- * (creation pool vs normal EXP), and character-creation finalization.
+ * (creation pool vs normal EXP), character-creation finalization, EXP gain
+ * with the 9999 Spirit Core cap, and the Skybound Trial.
  *
  * Canon: rulebook-0.13.3.md § Classes ("Unlocking new classes",
  * "Unlocking more abilities"), § Interlude Actions ("Mentor Class",
  * "Learning from a Mentor"), § Breakthroughs, § Character Creation
- * (step 3: the 300 EXP breakthrough pool), § Skybound Trial, and
- * config/lyrian-v0.13.3-runtime.json (catalog).
+ * (step 3: the 300 EXP breakthrough pool), § Progression ("When you get EXP,
+ * it is added to your EXP count. Any EXP you spend is added to your Spirit
+ * Core."), § Skybound Trial, and config/lyrian-v0.13.3-runtime.json (catalog).
  *
  * - Unlock a class during an interlude: 1 Interlude Point + tier × 100 EXP
  *   (T1 100 / T2 200 / T3 300); key abilities are learned immediately.
@@ -46,6 +48,7 @@ import {
     type LyrianClassProgress,
 } from '../storage/repos/class-progression.repo.js';
 import { halve } from '../engine/lyrian/rules-math.js';
+import { getSkillCap } from '../engine/lyrian/skill-caps.js';
 import type { Character, NPC, LyrianMainStats, LyrianSubStats } from '../schema/character.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -54,6 +57,14 @@ import type { Character, NPC, LyrianMainStats, LyrianSubStats } from '../schema/
 
 /** Rulebook: "Until the trial is completed, EXP cannot be spent past 9999 exp." */
 export const LYRIAN_SPIRIT_CORE_EXP_CAP = 9999;
+
+/** Rulebook § Skybound Trial: "Any excess EXP obtained before completing the
+ *  trial is stored, up to a maximum of 1000 stored exp." */
+export const LYRIAN_STORED_EXP_CAP = 1000;
+
+/** Rulebook § Skybound Trial: "Due to the nature of the test, help from
+ *  characters above 10000 SC is prohibited." */
+export const LYRIAN_SKYBOUND_TRIAL_HELPER_SC_CAP = 10000;
 
 /** Rulebook: "You may spend 100 EXP in a class that is not yet maxed to learn
  *  the next ability in that class." Every ladder step costs the same 100 EXP. */
@@ -662,6 +673,50 @@ export interface FinalizeCreationResult {
     message: string;
 }
 
+// ----------------------------------------------------------------------------
+// LYRIAN EXP GAIN + SKYBOUND TRIAL (P4.5)
+// ----------------------------------------------------------------------------
+
+export interface AddExpResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the gain (CharacterRepository.update). */
+    character: Character | NPC;
+    /** EXP requested. */
+    amount: number;
+    /** EXP that landed in the normal `exp` pool. */
+    expGained: number;
+    /** Overflow EXP routed into `storedExp` (pre-trial only). */
+    storedExpGained: number;
+    /** Overflow EXP lost past the 1000 stored-EXP cap. */
+    storedExpLost: number;
+    /** True when the Skybound Trial made the gain uncapped. */
+    skybound: boolean;
+    message: string;
+}
+
+export interface CompleteSkyboundTrialOptions {
+    /** Spirit Core values of the trial's helpers — "Due to the nature of the
+     *  test, help from characters above 10000 SC is prohibited." */
+    helperSpiritCores?: number[];
+}
+
+export interface CompleteSkyboundTrialResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the trial (flag set, stored EXP released). */
+    character: Character | NPC;
+    /** Stored EXP released into `exp` by the trial. */
+    releasedExp: number;
+    /** The validated helper Spirit Core values. */
+    helperSpiritCores: number[];
+    /** Main-skill investment caps after the trial (P3.4 getSkillCap) —
+     *  `null` = uncapped ("At Skybound tier (10k spirit core), this limit
+     *  is removed"). */
+    skillCap: { skillPoints: number | null; expertisePoints: number | null };
+    message: string;
+}
+
 /** Unknown breakthrough lookup; carries close-match suggestions for the caller. */
 export class LyrianBreakthroughNotFoundError extends Error {
     readonly suggestions: string[];
@@ -1194,6 +1249,140 @@ export class LyrianProgressionService {
             message: leftover > 0
                 ? `Character creation finalized — ${leftover} leftover creation breakthrough EXP removed`
                 : 'Character creation finalized — creation breakthrough pool already empty',
+        };
+    }
+
+    /**
+     * Gain EXP (rulebook § Progression: "When you get EXP, it is added to
+     * your EXP count"; § Skybound Trial: "Until the trial is completed, EXP
+     * cannot be spent past 9999 exp. Any excess EXP obtained before
+     * completing the trial is stored, up to a maximum of 1000 stored exp.").
+     *
+     * Pre-trial, the gain is split: the normal `exp` pool fills up to
+     * `9999 - spiritCore` (the pre-trial spend ceiling), and the overflow is
+     * routed into `storedExp`, capped at 1000 — overflow past the stored cap
+     * is lost and reported. Post-trial, the whole gain lands in `exp`
+     * uncapped. Spirit Core only grows by SPENDING, never by gaining.
+     */
+    addExp(characterId: string, amount: number): AddExpResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+        if (!Number.isInteger(amount) || amount < 1) {
+            throw new Error(`EXP amount must be a positive integer (got ${String(amount)})`);
+        }
+
+        const exp = character.exp ?? 0;
+        const spiritCore = character.spiritCore ?? 0;
+        const storedExp = character.storedExp ?? 0;
+        const skybound = character.skyboundCompleted ?? false;
+
+        let expGained = amount;
+        let storedExpGained = 0;
+        let storedExpLost = 0;
+        let newExp = exp + amount;
+        let newStoredExp = storedExp;
+
+        if (!skybound) {
+            // Pre-trial: normal EXP fills to the 9999 spend ceiling, the
+            // excess is stored up to 1000, and anything past that is lost.
+            const expRoom = Math.max(0, LYRIAN_SPIRIT_CORE_EXP_CAP - spiritCore);
+            const total = exp + amount;
+            if (total > expRoom) {
+                expGained = Math.max(0, expRoom - exp);
+                newExp = exp + expGained;
+                const overflow = total - expRoom;
+                const storedRoom = Math.max(0, LYRIAN_STORED_EXP_CAP - storedExp);
+                storedExpGained = Math.min(overflow, storedRoom);
+                storedExpLost = overflow - storedExpGained;
+                newStoredExp = storedExp + storedExpGained;
+            }
+        }
+
+        const updated = this.characterRepo.update(characterId, {
+            exp: newExp,
+            storedExp: newStoredExp,
+        });
+        if (!updated) {
+            throw new Error(`Failed to persist EXP gain for character ${characterId}`);
+        }
+
+        const message = skybound
+            ? `Gained ${amount} EXP (Skybound Trial complete — uncapped): EXP ${exp} → ${newExp}`
+            : `Gained ${amount} EXP: ${expGained} to EXP (${exp} → ${newExp})`
+                + (storedExpGained > 0 ? `, ${storedExpGained} overflow stored (stored EXP ${storedExp} → ${newStoredExp})` : '')
+                + (storedExpLost > 0
+                    ? ` — ${storedExpLost} overflow EXP LOST past the ${LYRIAN_STORED_EXP_CAP} stored-EXP cap`
+                    : '');
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            amount,
+            expGained,
+            storedExpGained,
+            storedExpLost,
+            skybound,
+            message,
+        };
+    }
+
+    /**
+     * Complete the Skybound Trial (rulebook § Skybound Trial): the deadly
+     * challenge that breaks the 9999 EXP limit.
+     *
+     *  - "Due to the nature of the test, help from characters above 10000 SC
+     *    is prohibited" — every helper Spirit Core must be ≤ 10000.
+     *  - Sets `skyboundCompleted = true` and releases all `storedExp` into
+     *    `exp` ("exp += storedExp; storedExp = 0").
+     *  - Unlocks uncapped normal skill investment — P3.4 getSkillCap reports
+     *    the main-skill caps as `null` once the trial is complete.
+     */
+    completeSkyboundTrial(
+        characterId: string,
+        options: CompleteSkyboundTrialOptions = {},
+    ): CompleteSkyboundTrialResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+
+        const helperSpiritCores = options.helperSpiritCores ?? [];
+        for (const helperSc of helperSpiritCores) {
+            if (helperSc > LYRIAN_SKYBOUND_TRIAL_HELPER_SC_CAP) {
+                throw new Error(
+                    `Skybound Trial helper Spirit Core ${helperSc} exceeds the `
+                    + `${LYRIAN_SKYBOUND_TRIAL_HELPER_SC_CAP} limit — "Due to the nature of the `
+                    + `test, help from characters above 10000 SC is prohibited"`,
+                );
+            }
+        }
+
+        const storedExp = character.storedExp ?? 0;
+        const updated = this.characterRepo.update(characterId, {
+            skyboundCompleted: true,
+            exp: (character.exp ?? 0) + storedExp,
+            storedExp: 0,
+        });
+        if (!updated) {
+            throw new Error(`Failed to complete the Skybound Trial for character ${characterId}`);
+        }
+
+        // P3.4: the trial removes the main-skill cap — verify the unlock.
+        const skillCap = getSkillCap('main', updated.spiritCore ?? 0, true);
+
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            releasedExp: storedExp,
+            helperSpiritCores,
+            skillCap,
+            message: `Skybound Trial complete — ${storedExp} stored EXP released into EXP `
+                + `(EXP ${(character.exp ?? 0)} → ${(character.exp ?? 0) + storedExp}); Spirit Core `
+                + `${updated.spiritCore ?? 0}; EXP may now be spent past `
+                + `${LYRIAN_SPIRIT_CORE_EXP_CAP} and skill caps are uncapped`,
         };
     }
 
