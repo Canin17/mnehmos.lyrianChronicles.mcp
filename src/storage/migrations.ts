@@ -1235,6 +1235,51 @@ function runMigrations(db: Database.Database) {
     console.error('[Migration] Adding cost_source column to agent_calls table');
     db.exec(`ALTER TABLE agent_calls ADD COLUMN cost_source TEXT;`);
   }
+
+  // P3.5 (ADR-006 Phase 3): Lyrian character columns. CharacterSchema
+  // (src/schema/character.ts) persists these; campaign databases created
+  // before the Lyrian migration predate them. The PRAGMA read is fresh (not
+  // the charColumns snapshot from the top of this function) and each ALTER is
+  // guarded, so re-running migrate() on a database that already carries any
+  // of them — e.g. clim from the P2.2 currency work — is a no-op instead of
+  // "duplicate column name". Defaults follow the rulebook v0.13.3 canon
+  // (unit_tier 'pc', burden_limit 10, JSON columns start empty).
+  const lyrianCharacterColumns: Array<[string, string]> = [
+    ['main_stats_json', 'TEXT'],
+    ['sub_stats_json', 'TEXT'],
+    ['primary_race', 'TEXT'],
+    ['ancestry', 'TEXT'],
+    ["unit_tier", "TEXT NOT NULL DEFAULT 'pc'"],
+    ['spirit_core', 'INTEGER NOT NULL DEFAULT 0'],
+    ['exp', 'INTEGER NOT NULL DEFAULT 0'],
+    ['stored_exp', 'INTEGER NOT NULL DEFAULT 0'],
+    ['skybound_completed', 'INTEGER NOT NULL DEFAULT 0'],
+    ['mana', 'INTEGER NOT NULL DEFAULT 0'],
+    ['max_mana', 'INTEGER NOT NULL DEFAULT 0'],
+    ['temp_hp', 'INTEGER NOT NULL DEFAULT 0'],
+    ['temp_mana', 'INTEGER NOT NULL DEFAULT 0'],
+    ['interlude_points', 'INTEGER NOT NULL DEFAULT 0'],
+    ['errand_points', 'INTEGER NOT NULL DEFAULT 0'],
+    ["skills_json", "TEXT NOT NULL DEFAULT '{}'"],
+    ["expertises_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ["elemental_masteries_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ["injuries_json", "TEXT NOT NULL DEFAULT '[]'"],
+    ['starvation_level', 'INTEGER NOT NULL DEFAULT 0'],
+    ['has_eaten_for_mana', 'INTEGER NOT NULL DEFAULT 0'],
+    ['astra_corruption_level', 'INTEGER NOT NULL DEFAULT 0'],
+    ['burden_limit', 'INTEGER NOT NULL DEFAULT 10'],
+    ['clim', 'INTEGER NOT NULL DEFAULT 0'],
+    ['creation_breakthrough_exp', 'INTEGER NOT NULL DEFAULT 0'],
+  ];
+  const existingLyrianColumns = new Set(
+    (db.prepare('PRAGMA table_info(characters)').all() as { name: string }[]).map(c => c.name)
+  );
+  for (const [name, ddl] of lyrianCharacterColumns) {
+    if (!existingLyrianColumns.has(name)) {
+      console.error(`[Migration] Adding ${name} column to characters table`);
+      db.exec(`ALTER TABLE characters ADD COLUMN ${name} ${ddl};`);
+    }
+  }
 }
 
 function createPostMigrationIndexes(db: Database.Database) {
