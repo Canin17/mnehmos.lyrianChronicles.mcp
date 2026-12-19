@@ -54,6 +54,10 @@ import {
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
 import { getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
 import { validateSkillAllocation } from '../../engine/lyrian/skill-caps.js';
+import {
+    LyrianProgressionService,
+    LyrianClassNotFoundError,
+} from '../../services/lyrian-progression.service.js';
 import { provisionStartingEquipment } from '../../services/starting-equipment.service.js';
 import { CLASS_DATA, getSpellSlots, isSpellcaster } from '../../data/class-starting-data.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
@@ -69,7 +73,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -303,6 +307,20 @@ const OptionsSchema = z.object({
     action: z.literal('options'),
     category: OptionCategorySchema.optional().default('all'),
     query: z.string().optional().describe('Optional case-insensitive name filter')
+});
+
+const UnlockClassSchema = z.object({
+    action: z.literal('unlock_class'),
+    characterId: z.string().describe('Character ID unlocking the class'),
+    class: z.string().describe('Lyrian class to unlock (name, slug, or id; catalog-resolved — close matches are suggested on a miss)'),
+    mentored: z.boolean().optional()
+        .describe('Mentor Class errand: spend 1 Errand Point (EP) instead of 1 Interlude Point (the mentor spends the IP); the student still pays the EXP'),
+    overrideRequirements: z.boolean().optional()
+        .describe('GM override: skip the class requirements check'),
+    unusableKeyAbilities: z.array(z.string()).optional()
+        .describe('Key ability ids/slugs/names the character literally cannot use — full EXP refund (canon: Living Lightning for Arachne/Centaur)'),
+    partialKeyAbilities: z.array(z.string()).optional()
+        .describe('Key ability ids/slugs/names the character has everything of but not exactly — half EXP refund'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1234,6 +1252,52 @@ async function handleOptions(args: z.infer<typeof OptionsSchema>): Promise<objec
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN CLASS UNLOCK (P4.2)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon: rulebook-0.13.3.md § Classes "Unlocking new classes" + § Interlude
+// Actions "Mentor Class". The service owns the rules (costs, key-ability
+// refunds, requirements, Spirit Core cap); this handler wires the action and
+// renders the sheet. All persistence runs inside the call's Unit-of-Work.
+
+async function handleUnlockClass(args: z.infer<typeof UnlockClassSchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    try {
+        const result = service.unlockClass(args.characterId, args.class, {
+            mentored: args.mentored,
+            overrideRequirements: args.overrideRequirements,
+            unusableKeyAbilities: args.unusableKeyAbilities,
+            partialKeyAbilities: args.partialKeyAbilities,
+        });
+
+        const response: Record<string, unknown> = {
+            success: true,
+            character: result.character,
+            classUnlocked: { id: result.classId, name: result.className, tier: result.tier },
+            mentored: result.mentored,
+            requirements: result.requirements,
+            keyAbilities: result.keyAbilities,
+            costs: result.costs,
+            classProgress: result.classProgress,
+            message: result.message,
+        };
+        // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+        if (result.character.mainStats) {
+            response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+        }
+        return response;
+    } catch (error) {
+        if (error instanceof LyrianClassNotFoundError) {
+            // Structured close matches — the rich-text error branch below
+            // renders data.suggestions.
+            return { error: true, message: error.message, suggestions: error.suggestions };
+        }
+        throw error;
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1334,6 +1398,12 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleOptions,
         aliases: ['creation_options', 'catalog'],
         description: 'Read Lyrian v0.13.3 character-creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types'
+    },
+    unlock_class: {
+        schema: UnlockClassSchema,
+        handler: handleUnlockClass,
+        aliases: ['unlock'],
+        description: 'Unlock a Lyrian class at an interlude (1 IP + tier x 100 EXP; mentored: 1 EP)'
     }
 };
 
@@ -1392,8 +1462,17 @@ export const CharacterManageTool = {
 - update accepts every Lyrian field; race/ancestry pairings and skill caps are engine-validated; clim mirrors into currency.clim
 - Lyrian sheets render with pure Lyrian terminology (zero AC / STR-DEX-CON / spell slots / gold)
 
+📜 LYRIAN CLASS UNLOCK (v0.13.3):
+- unlock_class — Unlock a Lyrian class during an interlude: 1 Interlude Point + tier x 100 EXP
+  (T1 100 / T2 200 / T3 300). Key abilities are learned immediately; duplicate/unusable/partial
+  key abilities refund EXP (full/half per the rulebook). mentored: true pays 1 Errand Point instead.
+- Requirements are engine-checked against persisted state (mastered classes, breakthroughs, race/ancestry,
+  elemental masteries, skill points); clauses the engine cannot verify are surfaced for GM review;
+  overrideRequirements: true waives the check (GM).
+- Spirit Core = total EXP spent; spending past 9999 EXP requires completing the Skybound Trial.
+
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1460,6 +1539,12 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update`,
         starvationLevel: z.number().int().optional(),
         astraCorruptionLevel: z.number().int().optional(),
         burdenLimit: z.number().int().optional(),
+        // Lyrian class unlock fields (P4.2) — declared here too for the same
+        // withSession stripping reason as the fields above.
+        mentored: z.boolean().optional(),
+        overrideRequirements: z.boolean().optional(),
+        unusableKeyAbilities: z.array(z.string()).optional(),
+        partialKeyAbilities: z.array(z.string()).optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -1651,6 +1736,37 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 'HP Increase': data.hpIncrease || 0,
                 'New Max HP': data.newMaxHp
             });
+        } else if (action === 'unlock_class' || action === 'unlock') {
+            output = RichFormatter.header(`Class Unlocked: ${data.classUnlocked?.name ?? 'Unknown'}`, '📜');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Class': `${data.classUnlocked?.name ?? 'Unknown'} (Tier ${data.classUnlocked?.tier ?? '?'})`,
+                'Unlock': data.mentored ? 'Mentor Class (1 Errand Point)' : 'Interlude (1 Interlude Point)',
+                'EXP spent': data.costs?.expNet ?? 0,
+                ...((data.costs?.expRefunded ?? 0) > 0 ? { 'EXP refunded': data.costs.expRefunded } : {}),
+                'Spirit Core': data.character?.spiritCore,
+                'EXP remaining': data.character?.exp,
+                'IP / EP remaining': `${data.character?.interludePoints} / ${data.character?.errandPoints}`,
+            });
+            if (data.keyAbilities?.length) {
+                output += RichFormatter.section('Key Abilities');
+                output += RichFormatter.list(data.keyAbilities.map(
+                    (ka: { name: string; status: string }) => `${ka.name} — ${ka.status}`,
+                ));
+            }
+            if (data.requirements) {
+                const reqState = data.requirements.overridden
+                    ? 'GM override'
+                    : data.requirements.met ? 'met' : 'not met';
+                output += `Requirements: ${data.requirements.text} (${reqState})\n`;
+                if (data.requirements.unverifiable?.length) {
+                    output += RichFormatter.alert(
+                        `GM review (engine cannot verify): ${data.requirements.unverifiable.join(' | ')}`,
+                        'info',
+                    );
+                }
+            }
+            output += RichFormatter.alert(data.message || 'Class unlocked', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

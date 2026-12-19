@@ -1,0 +1,651 @@
+/**
+ * Lyrian Chronicles v0.13.3 progression service (P4.2) — class unlocking.
+ *
+ * Canon: rulebook-0.13.3.md § Classes ("Unlocking new classes",
+ * "Unlocking more abilities"), § Interlude Actions ("Mentor Class",
+ * "Learning from a Mentor"), § Skybound Trial, and
+ * config/lyrian-v0.13.3-runtime.json (catalog).
+ *
+ * - Unlock a class during an interlude: 1 Interlude Point + tier × 100 EXP
+ *   (T1 100 / T2 200 / T3 300); key abilities are learned immediately.
+ * - Mentor Class: the student spends 1 Errand Point (EP) instead of an IP
+ *   (the mentor spends the IP); the student still pays the EXP, immediately.
+ * - Key ability refunds (rulebook "Unlocking more abilities"): a duplicate
+ *   ability refunds its EXP even when learning a new class (the Interlude
+ *   Point is still spent as normal); "the abilities don't exactly match, but
+ *   you still have everything else the ability has to give" refunds half; an
+ *   ability the character "literally cannot use" is refunded too (the
+ *   rulebook's listed case: Arachne/Centaur getting Living Lightning).
+ * - Spirit Core = total EXP spent; "Until the trial is completed, EXP cannot
+ *   be spent past 9999 exp" (Skybound Trial).
+ *
+ * Persistence: the character row (exp / spiritCore / IP / EP) via
+ * CharacterRepository, the class track via ClassProgressionRepo (recorded at
+ * unlockedStep 0 — the 7-step ladder starts empty; steps cost 100 EXP each).
+ * One writer per table; all writes land in the tool call's Unit-of-Work.
+ */
+import Database from 'better-sqlite3';
+import {
+    findLyrianAncestry,
+    findLyrianBreakthrough,
+    findLyrianClass,
+    findLyrianKeyAbility,
+    searchLyrianCatalog,
+} from '../content/lyrian-catalog.js';
+import type { LyrianClass } from '../content/lyrian-catalog.schema.js';
+import { CharacterRepository } from '../storage/repos/character.repo.js';
+import {
+    ClassProgressionRepo,
+    EXP_PER_CLASS_TIER,
+    type LyrianClassProgress,
+} from '../storage/repos/class-progression.repo.js';
+import { halve } from '../engine/lyrian/rules-math.js';
+import type { Character, NPC } from '../schema/character.js';
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CONSTANTS & TYPES
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Rulebook: "Until the trial is completed, EXP cannot be spent past 9999 exp." */
+export const LYRIAN_SPIRIT_CORE_EXP_CAP = 9999;
+
+function normalizeKey(value: string): string {
+    return (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
+}
+
+// ----------------------------------------------------------------------------
+// CLASS REQUIREMENTS (rulebook: "a class of which you meet the requirements")
+// ----------------------------------------------------------------------------
+// Catalog `requirements` are free text. The engine verifies the facts it can
+// persist (mastered classes, breakthroughs, race/ancestry, elemental
+// masteries, skill points) and surfaces the rest for GM review;
+// overrideRequirements lets the GM waive the check entirely.
+
+export interface LyrianRequirementContext {
+    primaryRace?: string;
+    ancestry?: string;
+    elementalMasteries?: string[];
+    skills?: Record<string, number | undefined>;
+    /** Catalog slugs of the character's Mastered classes. */
+    masteredClassSlugs: Set<string>;
+    /** Catalog slugs of breakthroughs the character has taken. */
+    ownedBreakthroughSlugs: Set<string>;
+}
+
+export interface LyrianRequirementFact {
+    kind: string;
+    text: string;
+    satisfied: boolean;
+    detail: string;
+}
+
+export interface LyrianRequirementClause {
+    text: string;
+    /** true = met, false = unmet, null = the engine cannot verify (GM call). */
+    satisfied: boolean | null;
+    facts: LyrianRequirementFact[];
+}
+
+export interface LyrianRequirementsCheck {
+    text: string;
+    met: boolean;
+    overridden: boolean;
+    /** Clause texts the engine cannot verify from persisted state. */
+    unverifiable: string[];
+    clauses: LyrianRequirementClause[];
+}
+
+const ELEMENTAL_MASTERY_WORDS = new Set([
+    'frost', 'fire', 'wind', 'earth', 'water', 'lightning', 'arcane', 'holy', 'dark', 'astra', 'light',
+]);
+
+/** Clauses are joined by sentence ends, ";", "+", "plus"; within a sentence
+ *  commas/"and" only split when BOTH sides carry a fact verb ("Thief mastered
+ *  and mage mastered."), so shared-verb lists ("Mage, Artificer or Aeromancer
+ *  mastered.") stay one disjunction. */
+const FACT_VERB = /\b(?:mastered|mastery|breakthrough)\b/i;
+
+function splitSentences(text: string): string[] {
+    return text
+        .split(/\.\s+|\n+|\s;\s|\s\+\s|\splus\s/i)
+        .map((sentence) => sentence.trim())
+        .filter(Boolean);
+}
+
+function splitVerbAnchored(sentence: string): string[] {
+    const parts = sentence.split(/\s*,\s*|\s+and\s+|\s+plus\s+|\s\+\s+/i);
+    const clauses: string[] = [];
+    let current = parts[0] ?? '';
+    for (let i = 1; i < parts.length; i += 1) {
+        if (FACT_VERB.test(current) && FACT_VERB.test(parts[i])) {
+            clauses.push(current.trim());
+            current = parts[i];
+        } else {
+            // Shared-verb list or a verb-less remainder: same clause.
+            current = `${current}, ${parts[i]}`;
+        }
+    }
+    if (current.trim()) clauses.push(current.trim());
+    return clauses;
+}
+
+function anyClassFact(text: string, tier: number | undefined, ctx: LyrianRequirementContext): LyrianRequirementFact {
+    const pool = tier !== undefined
+        ? [...ctx.masteredClassSlugs].filter((slug) => findLyrianClass(slug)?.tier === tier)
+        : [...ctx.masteredClassSlugs];
+    return {
+        kind: 'any_class',
+        text,
+        satisfied: pool.length > 0,
+        detail: pool.length > 0
+            ? `${pool.length} mastered class${tier !== undefined ? ` of tier ${tier}` : ''}`
+            : (tier !== undefined ? `no tier ${tier} class mastered` : 'no class mastered'),
+    };
+}
+
+function elementalFact(element: string, ctx: LyrianRequirementContext): LyrianRequirementFact {
+    const normalized = normalizeKey(element);
+    const mastered = (ctx.elementalMasteries ?? []).some((mastery) => normalizeKey(mastery) === normalized);
+    return {
+        kind: 'elemental_mastery',
+        text: `${element} mastery`,
+        satisfied: mastered,
+        detail: mastered ? `${element} mastered` : `${element} not mastered`,
+    };
+}
+
+/** Extract the engine-verifiable facts from one clause; mask resolved spans
+ *  so later fact regexes (race, ancestry) don't re-read class names. */
+function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequirementFact[] {
+    const facts: LyrianRequirementFact[] = [];
+    const seen = new Set<string>();
+    const addFact = (fact: LyrianRequirementFact): void => {
+        // Any-class facts dedupe on tier (not text): "Any class mastered" and
+        // "Any tier 2 class mastered" are the same kind of gate.
+        const key = fact.kind === 'any_class'
+            ? `any_class:${/\btier\s+(\d+)\b/.exec(fact.text)?.[1] ?? 'any'}`
+            : `${fact.kind}:${normalizeKey(fact.text)}`;
+        if (!seen.has(key)) {
+            seen.add(key);
+            facts.push(fact);
+        }
+    };
+
+    let masked = clause;
+
+    // "N classes mastered" (incl. "At least 1 class mastered", "Two classes
+    // mastered, of which 1 must be a tier 2 class"). Runs BEFORE the
+    // named-class masking pass so digit-anchored facts are never masked.
+    const countRe = /\b(?:at\s+least\s+)?(\d+|one|two|three|four|five|six)\s+(?:other\s+)?classe?s\s+mastered\b/gi;
+    for (const match of clause.matchAll(countRe)) {
+        const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+        const needed = words[match[1].toLowerCase()] ?? Number(match[1]);
+        const ofWhich = /of\s+which\s+(\d+)\s+must\s+be\s+a\s+tier\s+(\d+)\s+class/i.exec(clause);
+        let satisfied = ctx.masteredClassSlugs.size >= needed;
+        if (satisfied && ofWhich) {
+            const tierNeeded = Number(ofWhich[2]);
+            const tierCount = [...ctx.masteredClassSlugs]
+                .filter((slug) => findLyrianClass(slug)?.tier === tierNeeded).length;
+            satisfied = tierCount >= Number(ofWhich[1]);
+        }
+        addFact({
+            kind: 'mastered_count',
+            text: match[0],
+            satisfied,
+            detail: `${ctx.masteredClassSlugs.size} class(es) mastered, ${needed} required`,
+        });
+    }
+
+    // "Any class mastered" / "any tier 2 mastered" / "Any mastered class".
+    const anyRe = /\bany\s+(?:tier\s+(\d+)\s+)?(?:classe?\s+)?mastered\b|\bany\s+mastered\s+classe?s\b/gi;
+    for (const match of clause.matchAll(anyRe)) {
+        const tierMatch = /\btier\s+(\d+)\b/.exec(match[0]);
+        addFact(anyClassFact(match[0], tierMatch ? Number(tierMatch[1]) : undefined, ctx));
+    }
+
+    // Named-class mastery lists ("Mage, Artificer or Aeromancer mastered.").
+    // Name words exclude fact verbs/connectors: under the `i` flag [A-Za-z]
+    // matches every word, so a bare word class would swallow "mastered or
+    // Wind" and capture whole clauses as one "name".
+    const nameWord = "(?<![\\w])(?!(?:mastered|mastery|or|and|plus)\\b)[A-Za-z][A-Za-z0-9'’-]*";
+    const namedRe = new RegExp(
+        `(${nameWord}(?:\\s+${nameWord})*(?:\\s*(?:,| or | and |\\+)\\s*${nameWord}(?:\\s+${nameWord})?)*)\\s+(?:mastered|mastery)\\b`,
+        'gi',
+    );
+    for (const match of clause.matchAll(namedRe)) {
+        const listText = match[1].trim();
+        const anyTier = /^any\s+(?:tier\s+(\d+)\s+)?classe?$/i.exec(listText);
+        if (anyTier) {
+            addFact(anyClassFact(listText, anyTier[1] ? Number(anyTier[1]) : undefined, ctx));
+        } else {
+            for (const name of listText.split(/\s*(?:,| or | and |\+)\s*/i)) {
+                const trimmedName = name.trim();
+                if (!trimmedName) continue;
+                const klass = findLyrianClass(trimmedName);
+                if (klass) {
+                    const satisfied = ctx.masteredClassSlugs.has(klass.slug);
+                    addFact({
+                        kind: 'named_class',
+                        text: `${trimmedName} mastered`,
+                        satisfied,
+                        detail: satisfied
+                            ? `${klass.name} mastered`
+                            : `${klass.name} not mastered`,
+                    });
+                } else if (ELEMENTAL_MASTERY_WORDS.has(normalizeKey(trimmedName))) {
+                    // "Wind mastered" / "Frost mastery" — element, not class.
+                    addFact(elementalFact(trimmedName, ctx));
+                }
+                // Unresolvable names are GM jurisdiction: no fact, clause
+                // stays unverifiable unless another fact decides it.
+            }
+        }
+        masked = masked.replace(match[0], '·'.repeat(match[0].length));
+    }
+
+    // Elemental mastery ("Wind mastered", "Frost mastery", "Lightning element mastered").
+    const elemRe = /\b(frost|fire|wind|earth|water|lightning|arcane|holy|dark|astra|light)\s+(?:element\s+)?(?:mastered|mastery)\b/gi;
+    for (const match of masked.matchAll(elemRe)) {
+        addFact(elementalFact(match[1], ctx));
+    }
+
+    // Breakthroughs ("Must have the Touched by Death breakthrough.").
+    const btRe = /(?:must\s+have\s+|have\s+|the\s+)?[""'']?([A-Za-z][A-Za-z0-9''\s()-]*?)[""'']?\s+breakthrough\b/gi;
+    for (const match of masked.matchAll(btRe)) {
+        const record = findLyrianBreakthrough(match[1].trim());
+        if (!record) continue; // unresolved name: GM jurisdiction
+        const owned = ctx.ownedBreakthroughSlugs.has(record.slug);
+        addFact({
+            kind: 'breakthrough',
+            text: match[0].trim(),
+            satisfied: owned,
+            detail: owned ? `${record.name} taken` : `${record.name} not taken`,
+        });
+    }
+
+    // Races ("Human.", "Fae only.", "or be human", "or Demon").
+    const raceRe = /\b(human|demon|chimera|fae|youkai)\b/gi;
+    for (const match of masked.matchAll(raceRe)) {
+        const race = match[1].toLowerCase();
+        const satisfied = normalizeKey(ctx.primaryRace ?? '') === race;
+        addFact({
+            kind: 'race',
+            text: match[0],
+            satisfied,
+            detail: satisfied ? `${race} confirmed` : `character is ${ctx.primaryRace ?? 'unknown'}, not ${race}`,
+        });
+    }
+
+    // Ancestries ("Be a rabbitfolk", "or be a Jiangshi").
+    const ancRe = /\bbe\s+a\s+([a-z]+)\b/gi;
+    for (const match of masked.matchAll(ancRe)) {
+        const record = findLyrianAncestry(match[1]);
+        if (!record) continue;
+        const satisfied = normalizeKey(ctx.ancestry ?? '') === normalizeKey(record.slug)
+            || normalizeKey(ctx.ancestry ?? '') === normalizeKey(record.name);
+        addFact({
+            kind: 'ancestry',
+            text: match[0],
+            satisfied,
+            detail: satisfied ? `${record.name} confirmed` : `ancestry is ${ctx.ancestry ?? 'none'}, not ${record.name}`,
+        });
+    }
+
+    // Skill points ("5 skill points in the history skill",
+    // "10 Points in the Athletics (Jumping) expertise skill").
+    const skillRe = /(\d+)\s+(?:skill\s+)?points?\s+(?:in\s+)?(?:the\s+|an\s+)?([a-z_]+)/gi;
+    for (const match of masked.matchAll(skillRe)) {
+        const needed = Number(match[1]);
+        const skill = match[2].toLowerCase();
+        const have = ctx.skills?.[skill] ?? 0;
+        addFact({
+            kind: 'skill_points',
+            text: match[0],
+            satisfied: have >= needed,
+            detail: `${skill}: ${have}/${needed}`,
+        });
+    }
+
+    return facts;
+}
+
+function evaluateClause(text: string, ctx: LyrianRequirementContext): LyrianRequirementClause {
+    const facts = extractFacts(text, ctx);
+    if (facts.length === 0) return { text, satisfied: null, facts };
+    return { text, satisfied: facts.some((fact) => fact.satisfied), facts };
+}
+
+/** "X mastered. Alternatively, Y." — the alternative rescues the group. */
+function groupSentences(sentences: string[]): string[][] {
+    const groups: string[][] = [];
+    for (const sentence of sentences) {
+        if (/^alternatively\b/i.test(sentence) && groups.length > 0) {
+            groups[groups.length - 1].push(sentence);
+        } else {
+            groups.push([sentence]);
+        }
+    }
+    return groups;
+}
+
+/**
+ * Evaluate a catalog `requirements` string against the character's persisted
+ * state. `met` is false only when an engine-verifiable clause is unmet;
+ * clauses the engine cannot verify (learned abilities, mystic eye slots,
+ * proficiencies, ...) are surfaced for GM review instead of blocking.
+ */
+export function evaluateClassRequirements(
+    text: string,
+    ctx: LyrianRequirementContext,
+): LyrianRequirementsCheck {
+    const trimmed = (text ?? '').trim();
+    if (!trimmed || /^(none|n\/a|—|-)?\s*\.?$/i.test(trimmed)) {
+        return { text: trimmed, met: true, overridden: false, unverifiable: [], clauses: [] };
+    }
+
+    const clauses: LyrianRequirementClause[] = [];
+    const unmetGroups: string[] = [];
+    const unverifiableGroups: string[] = [];
+    for (const group of groupSentences(splitSentences(trimmed))) {
+        const evaluated = group.flatMap(splitVerbAnchored).map((clause) => evaluateClause(clause, ctx));
+        clauses.push(...evaluated);
+        if (evaluated.some((clause) => clause.satisfied === true)) continue;
+        if (evaluated.some((clause) => clause.satisfied === null)) {
+            unverifiableGroups.push(group.join(' '));
+        } else {
+            unmetGroups.push(group.join(' '));
+        }
+    }
+
+    return {
+        text: trimmed,
+        met: unmetGroups.length === 0,
+        overridden: false,
+        unverifiable: unverifiableGroups,
+        clauses,
+    };
+}
+
+// ----------------------------------------------------------------------------
+// UNLOCK CLASS
+// ----------------------------------------------------------------------------
+
+export interface UnlockClassOptions {
+    /** Mentor Class errand (rulebook § Interlude Actions): the student spends
+     *  1 Errand Point instead of 1 Interlude Point (the mentor spends the IP);
+     *  the student still pays the EXP, immediately. */
+    mentored?: boolean;
+    /** GM override: skip the class requirements check. */
+    overrideRequirements?: boolean;
+    /** Key ability ids/slugs/names the character literally cannot use →
+     *  full EXP refund (canon case: Living Lightning for Arachne/Centaur). */
+    unusableKeyAbilities?: string[];
+    /** Key ability ids/slugs/names the character has everything of but not
+     *  exactly → half EXP refund (rulebook: "the abilities don't exactly
+     *  match, but you still have everything else the ability has to give"). */
+    partialKeyAbilities?: string[];
+}
+
+export type LyrianKeyAbilityStatus = 'learned' | 'duplicate' | 'unusable' | 'partial';
+
+export interface UnlockClassKeyAbility {
+    /** Catalog indexId as listed in the class's keyAbilityIds. */
+    id: string;
+    slug: string;
+    name: string;
+    status: LyrianKeyAbilityStatus;
+}
+
+export interface UnlockClassCosts {
+    interludePointsSpent: number;
+    errandPointsSpent: number;
+    /** tier × 100 — the rulebook's listed cost. */
+    expGross: number;
+    /** 0, half, or the full gross (duplicate/unusable key ability refunds). */
+    expRefunded: number;
+    /** What the character actually pays: EXP deducted, Spirit Core gained. */
+    expNet: number;
+    refundKind: 'none' | 'half' | 'full';
+}
+
+export interface UnlockClassResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the spend (CharacterRepository.update). */
+    character: Character | NPC;
+    classId: string;
+    className: string;
+    tier: number;
+    mentored: boolean;
+    requirements: LyrianRequirementsCheck;
+    keyAbilities: UnlockClassKeyAbility[];
+    costs: UnlockClassCosts;
+    /** The class track row recorded at unlockedStep 0. */
+    classProgress: LyrianClassProgress;
+    message: string;
+}
+
+/** Unknown class lookup; carries close-match suggestions for the caller. */
+export class LyrianClassNotFoundError extends Error {
+    readonly suggestions: string[];
+
+    constructor(query: string, suggestions: string[]) {
+        super(
+            `'${query}' is not a canon Lyrian class`
+            + (suggestions.length > 0 ? `. Did you mean: ${suggestions.join(', ')}?` : ''),
+        );
+        this.name = 'LyrianClassNotFoundError';
+        this.suggestions = suggestions;
+    }
+}
+
+export class LyrianProgressionService {
+    private readonly characterRepo: CharacterRepository;
+    private readonly classRepo: ClassProgressionRepo;
+
+    constructor(db: Database.Database) {
+        this.characterRepo = new CharacterRepository(db);
+        this.classRepo = new ClassProgressionRepo(db);
+    }
+
+    /**
+     * Unlock a Lyrian class (rulebook § Classes "Unlocking new classes"):
+     *  - 1 Interlude Point + tier × 100 EXP (mentored: 1 Errand Point);
+     *  - key abilities learned immediately, with the rulebook's
+     *    duplicate/unusable/partial EXP refunds;
+     *  - requirements checked against persisted state (GM overridable);
+     *  - Spirit Core gains the net EXP, capped at 9999 pre-Skybound;
+     *  - the class track is recorded at unlockedStep 0 (ClassProgressionRepo).
+     */
+    unlockClass(
+        characterId: string,
+        classQuery: string,
+        options: UnlockClassOptions = {},
+    ): UnlockClassResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+
+        // ── Class lookup (close-match suggestions on a miss) ───────────────
+        const klass = findLyrianClass(classQuery);
+        if (!klass) {
+            const suggestions = searchLyrianCatalog(classQuery, { types: ['classes'], limit: 5 })
+                .map((result) => `${result.name} (Tier ${result.tier})`);
+            throw new LyrianClassNotFoundError(classQuery, suggestions);
+        }
+
+        if (this.classRepo.getClass(characterId, klass.slug)) {
+            throw new Error(`Character already owns the class '${klass.name}' (${klass.slug})`);
+        }
+
+        // Tier gate: the catalog schema pins 1|2|3; the repo re-validates.
+        if (![1, 2, 3].includes(klass.tier)) {
+            throw new Error(`Class tier must be 1, 2 or 3 (got ${String(klass.tier)})`);
+        }
+
+        // ── Requirements (surfaced; GM may override) ───────────────────────
+        const requirements: LyrianRequirementsCheck = options.overrideRequirements
+            ? { text: klass.requirements, met: true, overridden: true, unverifiable: [], clauses: [] }
+            : evaluateClassRequirements(klass.requirements, this.requirementContext(characterId, character));
+        if (!requirements.met) {
+            const unmet = requirements.clauses
+                .filter((clause) => clause.satisfied === false)
+                .map((clause) => clause.text);
+            throw new Error(
+                `'${klass.name}' (Tier ${klass.tier}) requirements not met: ${unmet.join(' | ') || requirements.text}`
+                + ' — pass overrideRequirements: true for a GM override',
+            );
+        }
+
+        // ── Key abilities: classify, then aggregate the refund ─────────────
+        const keyAbilities = this.classifyKeyAbilities(klass, characterId, options);
+        const refundable = keyAbilities.filter((ka) => ka.status !== 'learned');
+        const allDuplicateOrUnusable = keyAbilities.length > 0
+            && keyAbilities.every((ka) => ka.status === 'duplicate' || ka.status === 'unusable');
+        const refundKind: UnlockClassCosts['refundKind'] = allDuplicateOrUnusable
+            ? 'full'
+            : refundable.length > 0 ? 'half' : 'none';
+        const expGross = klass.tier * EXP_PER_CLASS_TIER;
+        const expRefunded = refundKind === 'full' ? expGross : refundKind === 'half' ? halve(expGross) : 0;
+        const expNet = expGross - expRefunded;
+
+        // ── Resource sufficiency (the listed cost is paid, then refunded) ──
+        const mentored = options.mentored ?? false;
+        const exp = character.exp ?? 0;
+        if (exp < expGross) {
+            throw new Error(
+                `Not enough EXP to unlock '${klass.name}' (Tier ${klass.tier}): `
+                + `costs ${expGross} EXP, the character has ${exp}`,
+            );
+        }
+        const interludePoints = character.interludePoints ?? 0;
+        const errandPoints = character.errandPoints ?? 0;
+        if (mentored) {
+            if (errandPoints < 1) {
+                throw new Error(
+                    `Mentored unlock of '${klass.name}' costs 1 Errand Point (EP) — the character has ${errandPoints} EP`,
+                );
+            }
+        } else if (interludePoints < 1) {
+            throw new Error(
+                `Unlocking '${klass.name}' costs 1 Interlude Point (IP) — the character has ${interludePoints} IP`,
+            );
+        }
+
+        // ── Spirit Core 9999 spend gate (Skybound Trial) ───────────────────
+        const spiritCore = character.spiritCore ?? 0;
+        if (!character.skyboundCompleted && spiritCore + expNet > LYRIAN_SPIRIT_CORE_EXP_CAP) {
+            throw new Error(
+                `Spirit Core spend cap: ${spiritCore} + ${expNet} EXP = ${spiritCore + expNet} exceeds `
+                + `the ${LYRIAN_SPIRIT_CORE_EXP_CAP} EXP cap — "Until the trial is completed, EXP cannot be `
+                + `spent past 9999 exp" (complete the Skybound Trial)`,
+            );
+        }
+
+        // ── Persist: class track + character row (one writer per table) ────
+        const classProgress = this.classRepo.unlockClass({
+            characterId,
+            classId: klass.slug,
+            tier: klass.tier,
+            expSpent: expNet,
+        });
+        const updated = this.characterRepo.update(characterId, {
+            exp: exp - expNet,
+            spiritCore: spiritCore + expNet,
+            interludePoints: interludePoints - (mentored ? 0 : 1),
+            errandPoints: errandPoints - (mentored ? 1 : 0),
+        });
+        if (!updated) {
+            throw new Error(`Failed to persist class unlock for character ${characterId}`);
+        }
+
+        const refundNote = expRefunded > 0
+            ? ` (${refundKind} refund of ${expRefunded} EXP for duplicate/unusable key abilities)`
+            : '';
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            classId: klass.slug,
+            className: klass.name,
+            tier: klass.tier,
+            mentored,
+            requirements,
+            keyAbilities,
+            costs: {
+                interludePointsSpent: mentored ? 0 : 1,
+                errandPointsSpent: mentored ? 1 : 0,
+                expGross,
+                expRefunded,
+                expNet,
+                refundKind,
+            },
+            classProgress,
+            message: `Unlocked ${klass.name} (Tier ${klass.tier})`
+                + `${mentored ? ' via Mentor Class (1 EP)' : ' (1 IP)'}: `
+                + `spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`,
+        };
+    }
+
+    /**
+     * Key abilities the character learns on unlock, classified for the
+     * rulebook's refund rules. Duplicates are derived from the key abilities
+     * of the character's OTHER unlocked classes (rulebook: "This applies even
+     * when learning a new class"); unusable/partial are caller-declared —
+     * the rulebook lists the unusable cases explicitly ("Ararchne/Centaur
+     * getting Living Lightning").
+     */
+    private classifyKeyAbilities(
+        klass: LyrianClass,
+        characterId: string,
+        options: UnlockClassOptions,
+    ): UnlockClassKeyAbility[] {
+        const unusable = this.resolveKeyAbilityIds(options.unusableKeyAbilities ?? []);
+        const partial = this.resolveKeyAbilityIds(options.partialKeyAbilities ?? []);
+
+        const owned = new Set<string>();
+        for (const entry of this.classRepo.getClasses(characterId)) {
+            if (entry.classId === klass.slug) continue;
+            const other = findLyrianClass(entry.classId);
+            for (const id of other?.keyAbilityIds ?? []) owned.add(id);
+        }
+
+        return klass.keyAbilityIds.map((id) => {
+            const record = findLyrianKeyAbility(id);
+            let status: LyrianKeyAbilityStatus = 'learned';
+            if (unusable.has(id)) status = 'unusable';
+            else if (partial.has(id)) status = 'partial';
+            else if (owned.has(id)) status = 'duplicate';
+            return { id, slug: record?.slug ?? '', name: record?.name ?? id, status };
+        });
+    }
+
+    /** Normalize caller-supplied key ability ids/slugs/names to catalog indexIds. */
+    private resolveKeyAbilityIds(queries: string[]): Set<string> {
+        const ids = new Set<string>();
+        for (const query of queries) {
+            const record = findLyrianKeyAbility(query);
+            ids.add(record?.indexId ?? normalizeKey(query));
+        }
+        return ids;
+    }
+
+    private requirementContext(
+        characterId: string,
+        character: Character | NPC,
+    ): LyrianRequirementContext {
+        return {
+            primaryRace: character.primaryRace,
+            ancestry: character.ancestry,
+            elementalMasteries: character.elementalMasteries ?? [],
+            skills: (character.skills ?? {}) as Record<string, number | undefined>,
+            masteredClassSlugs: new Set(
+                this.classRepo.getMasteredClasses(characterId).map((entry) => entry.classId),
+            ),
+            ownedBreakthroughSlugs: new Set(
+                this.classRepo.getBreakthroughs(characterId).map((entry) => entry.breakthroughId),
+            ),
+        };
+    }
+}
