@@ -48,8 +48,14 @@ import {
     type LyrianClassProgress,
 } from '../storage/repos/class-progression.repo.js';
 import { halve } from '../engine/lyrian/rules-math.js';
-import { getSkillCap } from '../engine/lyrian/skill-caps.js';
+import {
+    getSkillCap,
+    normalizeExpertiseTopic,
+    validateSkillAllocation,
+    type SkillCaps,
+} from '../engine/lyrian/skill-caps.js';
 import type { Character, NPC, LyrianMainStats, LyrianSubStats } from '../schema/character.js';
+import { validateArtisanExpertise, type LyrianExpertise } from '../schema/skills.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS & TYPES
@@ -714,6 +720,85 @@ export interface CompleteSkyboundTrialResult {
      *  `null` = uncapped ("At Skybound tier (10k spirit core), this limit
      *  is removed"). */
     skillCap: { skillPoints: number | null; expertisePoints: number | null };
+    message: string;
+}
+
+// ----------------------------------------------------------------------------
+// SKILL ALLOCATION + ELEMENTAL MASTERY (P4.6)
+// ----------------------------------------------------------------------------
+
+/**
+ * The canon elemental masteries — the elemental damage types of § Damage
+ * Types: Magic (Arcane, Fire, Water, Earth, Wind, Lightning, Frost) +
+ * Divine (Holy, Dark). Astra is its own damage category ("Only commonly
+ * done by Fiends"); Physical/Poison are not elemental. § Elemental Mastery:
+ * "Some classes or abilities give a character mastery of an element, like
+ * for example a mage's Arcane Mastery. Mastery of an element allows a
+ * character to use it with channeling weapons. In addition, this mastery
+ * lets them create minor magical effects relating to the element... These
+ * tricks do not do damage and the effects should never be big enough to
+ * affect something in combat." Catalog sources: the Elemental Affinity
+ * breakthrough ("You gain Elemental Mastery in an element of your choice...
+ * more than once, choosing a different element each time"), Ryujin's
+ * Mastery (Fire, Water, Ice, Wind, Lightning, Earth), and the six
+ * "Elemental Mastery: X" true abilities.
+ */
+export const LYRIAN_ELEMENTAL_MASTERIES = [
+    'fire', 'water', 'earth', 'wind', 'lightning', 'frost', 'arcane', 'holy', 'dark',
+] as const;
+export type LyrianElementalMastery = (typeof LYRIAN_ELEMENTAL_MASTERIES)[number];
+
+/** "Ice" — the name Ryujin's Mastery offers — is the Frost damage type. */
+const ELEMENT_ALIASES: Record<string, LyrianElementalMastery> = { ice: 'frost' };
+
+function resolveElementalMastery(element: string): LyrianElementalMastery | undefined {
+    const normalized = normalizeKey(element);
+    if ((LYRIAN_ELEMENTAL_MASTERIES as readonly string[]).includes(normalized)) {
+        return normalized as LyrianElementalMastery;
+    }
+    return ELEMENT_ALIASES[normalized];
+}
+
+export interface AllocateSkillsOptions {
+    /** Skill points added directly to each Lyrian skill (1 pt = +1 skill pt). */
+    skills?: Record<string, number>;
+    /** Expertise points added per {skill, topic} — each granted expertise pt
+     *  costs half a skill pt ("Any skill point added as expertise grants 2
+     *  points instead of 1"). */
+    expertises?: readonly LyrianExpertise[];
+    /** Optional skill-point budget the allocation must fit ("Players start
+     *  with 10 skill points that can be distributed at their choice").
+     *  Charged with the creation-pool formula (P3.7) generalized:
+     *  2×skillPts + expertisePts ≤ 2×points. */
+    points?: number;
+}
+
+export interface AllocateSkillsResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the allocation (CharacterRepository.update). */
+    character: Character | NPC;
+    /** Resulting skill totals (existing + allocated). */
+    skills: Record<string, number>;
+    /** Resulting expertise list (existing + granted, merged by skill+topic). */
+    expertises: LyrianExpertise[];
+    /** Budget accounting — present only when a `points` budget was declared. */
+    spent?: { skillPoints: number; expertisePoints: number; budget: number };
+    /** P3.4 caps that applied per allocated skill (null = uncapped). */
+    caps: Record<string, SkillCaps>;
+    message: string;
+}
+
+export interface GrantElementalMasteryResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the grant. */
+    character: Character | NPC;
+    /** Canonical (lowercase) element form granted/confirmed. */
+    element: string;
+    /** True when the character already held this mastery (idempotent add). */
+    alreadyKnown: boolean;
+    elementalMasteries: string[];
     message: string;
 }
 
@@ -1383,6 +1468,181 @@ export class LyrianProgressionService {
                 + `(EXP ${(character.exp ?? 0)} → ${(character.exp ?? 0) + storedExp}); Spirit Core `
                 + `${updated.spiritCore ?? 0}; EXP may now be spent past `
                 + `${LYRIAN_SPIRIT_CORE_EXP_CAP} and skill caps are uncapped`,
+        };
+    }
+
+    /**
+     * Allocate skill points and/or expertise points (P4.6).
+     *
+     * Canon:
+     *  - § Choose Skills: "Players start with 10 skill points that can be
+     *    distributed at their choice."
+     *  - § Expertise: "Any skill point added as expertise grants 2 points
+     *    instead of 1." — expertise costs half a skill point, so a declared
+     *    `points` budget is charged with the creation-pool formula
+     *    (2×skillPts + expertisePts ≤ 2×points, P3.7).
+     *  - § Skill cap: the RESULTING totals are validated against the P3.4
+     *    caps at the character's Spirit Core / Skybound state (main 15/15,
+     *    +5 at 5k, uncapped Skybound; artisan 10/10; gathering 15 with zero
+     *    expertise).
+     *  - § Artisan Expertise: granted topics are validated against the canon
+     *    domains (P3.3), including "no possible expertises" on gathering.
+     *
+     * Deltas merge onto existing totals (additive — the character keeps what
+     * it has); persistence goes through CharacterRepository.update (one
+     * writer per table, inside the call's Unit-of-Work).
+     */
+    allocateSkills(characterId: string, options: AllocateSkillsOptions): AllocateSkillsResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+
+        const skillAdds = options.skills ?? {};
+        const expertiseAdds = options.expertises ?? [];
+        const skillPointsAdded = Object.values(skillAdds).reduce((sum, points) => sum + points, 0);
+        const expertisePointsAdded = expertiseAdds.reduce((sum, entry) => sum + entry.points, 0);
+        if (skillPointsAdded === 0 && expertisePointsAdded === 0) {
+            throw new Error(
+                `Nothing to allocate for character ${characterId} — pass skills and/or expertises`,
+            );
+        }
+
+        // Budget: expertise costs half a skill point ("grants 2 points instead
+        // of 1") — the creation-pool formula (P3.7), generalized.
+        if (options.points !== undefined) {
+            const budget = 2 * options.points;
+            const cost = 2 * skillPointsAdded + expertisePointsAdded;
+            if (cost > budget) {
+                throw new Error(
+                    `Skill allocation exceeds the ${options.points}-point budget: `
+                    + `${skillPointsAdded} skill points + ${expertisePointsAdded} expertise points `
+                    + '(expertise costs 2x — 1 skill point = 2 expertise points)',
+                );
+            }
+        }
+
+        // P3.3: artisan domains + gathering zero-expertise on the granted entries.
+        for (const entry of expertiseAdds) {
+            const domain = validateArtisanExpertise(entry);
+            if (!domain.valid) {
+                throw new Error(`Expertise invalid: ${domain.reason}`);
+            }
+        }
+
+        // Merge onto existing totals (expertise identity = skill + normalized
+        // topic, the P3.4 convention — "Forests" and "forests" are one entry).
+        const priorSkills = (character.skills ?? {}) as Record<string, number>;
+        const skills: Record<string, number> = { ...priorSkills };
+        for (const [skillId, points] of Object.entries(skillAdds)) {
+            skills[skillId] = (skills[skillId] ?? 0) + points;
+        }
+        const priorExpertises = (character.expertises ?? []) as LyrianExpertise[];
+        const expertises: LyrianExpertise[] = priorExpertises.map((entry) => ({ ...entry }));
+        for (const entry of expertiseAdds) {
+            const key = `${entry.skill}\u0000${normalizeExpertiseTopic(entry.topic)}`;
+            const existing = expertises.find(
+                (prior) => `${prior.skill}\u0000${normalizeExpertiseTopic(prior.topic)}` === key,
+            );
+            if (existing) {
+                existing.points += entry.points;
+            } else {
+                expertises.push({ ...entry });
+            }
+        }
+
+        // P3.4: the RESULTING totals must respect the caps at the character's
+        // Spirit Core / Skybound state.
+        const allocation = validateSkillAllocation({
+            skills,
+            expertises,
+            spiritCore: character.spiritCore ?? 0,
+            skyboundCompleted: character.skyboundCompleted ?? false,
+        });
+        if (!allocation.valid) {
+            throw new Error(
+                `Skill allocation exceeds caps: ${allocation.errors.map((error) => error.message).join('; ')}`,
+            );
+        }
+
+        const updated = this.characterRepo.update(characterId, { skills, expertises });
+        if (!updated) {
+            throw new Error(`Failed to allocate skills for character ${characterId}`);
+        }
+
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            skills,
+            expertises,
+            spent: options.points !== undefined
+                ? {
+                    skillPoints: skillPointsAdded,
+                    expertisePoints: expertisePointsAdded,
+                    budget: options.points,
+                }
+                : undefined,
+            caps: allocation.caps,
+            message: `Allocated ${skillPointsAdded} skill points + ${expertisePointsAdded} expertise points `
+                + `(1 skill pt = 2 expertise pts) to ${updated.name}; resulting totals validated against `
+                + `the P3.4 caps at Spirit Core ${updated.spiritCore ?? 0}`
+                + `${updated.skyboundCompleted ? ' (Skybound — uncapped)' : ''}`
+                + `${options.points !== undefined ? ` within the ${options.points}-point budget` : ''}`,
+        };
+    }
+
+    /**
+     * Grant Elemental Mastery (P4.6), idempotently.
+     *
+     * Canon — § Elemental Mastery: "Some classes or abilities give a character
+     * mastery of an element, like for example a mage's Arcane Mastery. Mastery
+     * of an element allows a character to use it with channeling weapons. In
+     * addition, this mastery lets them create minor magical effects relating to
+     * the element... These tricks do not do damage and the effects should never
+     * be big enough to affect something in combat." The canon elements are the
+     * elemental damage types (§ Damage Types): Magic (Arcane, Fire, Water,
+     * Earth, Wind, Lightning, Frost) + Divine (Holy, Dark). Catalog sources:
+     * the Elemental Affinity breakthrough (repeatable, "choosing a different
+     * element each time"), Ryujin's Mastery ("Ice" = the Frost damage type),
+     * and the six "Elemental Mastery: X" true abilities. Mastered elements
+     * feed class requirements ("Any class mastered or Wind mastered." —
+     * aeromancer) through the P4.2 requirement context, and wand damage-type
+     * selection ("The damage type must be an element type you have mastered").
+     */
+    grantElementalMastery(characterId: string, element: string): GrantElementalMasteryResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+
+        const canonical = resolveElementalMastery(element);
+        if (!canonical) {
+            throw new Error(
+                `'${element}' is not a canon Lyrian element — elemental masteries: `
+                + `${LYRIAN_ELEMENTAL_MASTERIES.join(', ')}`,
+            );
+        }
+
+        const prior = (character.elementalMasteries ?? []) as string[];
+        const alreadyKnown = prior.some((mastery) => normalizeKey(mastery) === canonical);
+        const elementalMasteries = alreadyKnown ? prior : [...prior, canonical];
+        const updated = this.characterRepo.update(characterId, { elementalMasteries });
+        if (!updated) {
+            throw new Error(`Failed to grant elemental mastery for character ${characterId}`);
+        }
+
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            element: canonical,
+            alreadyKnown,
+            elementalMasteries,
+            message: alreadyKnown
+                ? `${canonical} elemental mastery already known to ${updated.name} — idempotent, no change`
+                : `Granted ${canonical} elemental mastery to ${updated.name} — channeling weapons may use `
+                  + `${canonical}; minor elemental effects unlocked (never combat-affecting)`,
         };
     }
 

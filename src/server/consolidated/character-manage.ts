@@ -76,7 +76,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -360,6 +360,23 @@ const CompleteSkyboundTrialSchema = z.object({
     characterId: z.string().describe('Character ID undertaking the Skybound Trial'),
     helperSpiritCores: z.array(z.number().int().min(0)).optional()
         .describe('Spirit Core of each trial helper — "Due to the nature of the test, help from characters above 10000 SC is prohibited" (a helper above 10000 rejects the trial)'),
+});
+
+const AllocateSkillsSchema = z.object({
+    action: z.literal('allocate_skills'),
+    characterId: z.string().describe('Character ID allocating skill points'),
+    points: z.number().int().min(1).optional()
+        .describe('Skill-point budget the allocation must fit ("Players start with 10 skill points that can be distributed at their choice"). Expertise costs half — "Any skill point added as expertise grants 2 points instead of 1" — charged as 2×skillPts + expertisePts ≤ 2×points. Omit for an unbounded grant (caps still apply).'),
+    skills: LyrianSkillsRecordSchema.optional()
+        .describe('Skill points added directly to each Lyrian skill (1 pt = +1 skill pt), merged onto existing totals'),
+    expertises: z.array(LyrianExpertiseSchema).optional()
+        .describe('Expertise points added per {skill, topic} (1 skill pt = 2 expertise pts), merged onto existing expertises; P3.3 domains + P3.4 caps validated on the resulting totals'),
+});
+
+const GrantElementalMasterySchema = z.object({
+    action: z.literal('grant_elemental_mastery'),
+    characterId: z.string().describe('Character ID gaining the elemental mastery'),
+    element: z.string().describe('Element mastered: fire | water | earth | wind | lightning | frost | arcane | holy | dark (case-insensitive; "ice" aliases frost per Ryujin\'s Mastery). Idempotent — re-granting a held element is a no-op.'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1516,6 +1533,66 @@ async function handleCompleteSkyboundTrial(args: z.infer<typeof CompleteSkybound
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN SKILL ALLOCATION + ELEMENTAL MASTERY (P4.6)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon: rulebook-0.13.3.md § Choose Skills ("Players start with 10 skill
+// points that can be distributed at their choice"), § Expertise ("Any skill
+// point added as expertise grants 2 points instead of 1" — 1 skill pt =
+// 2 expertise pts), § Skill cap, § Elemental Mastery, § Damage Types.
+// The service owns the rules (budget conversion, P3.4 caps at Spirit Core /
+// Skybound state, P3.3 artisan domains, idempotent mastery grants); this
+// handler wires the actions and renders the sheet.
+
+async function handleAllocateSkills(args: z.infer<typeof AllocateSkillsSchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    const result = service.allocateSkills(args.characterId, {
+        points: args.points,
+        skills: args.skills,
+        expertises: args.expertises,
+    });
+    const response: Record<string, unknown> = {
+        success: true,
+        characterId: result.characterId,
+        character: result.character,
+        skills: result.skills,
+        expertises: result.expertises,
+        caps: result.caps,
+        message: result.message,
+    };
+    if (result.spent) {
+        response.spent = result.spent;
+    }
+    // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+    if (result.character.mainStats) {
+        response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+    }
+    return response;
+}
+
+async function handleGrantElementalMastery(args: z.infer<typeof GrantElementalMasterySchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    const result = service.grantElementalMastery(args.characterId, args.element);
+    const response: Record<string, unknown> = {
+        success: true,
+        characterId: result.characterId,
+        character: result.character,
+        element: result.element,
+        alreadyKnown: result.alreadyKnown,
+        elementalMasteries: result.elementalMasteries,
+        message: result.message,
+    };
+    // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+    if (result.character.mainStats) {
+        response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+    }
+    return response;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1646,6 +1723,18 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleCompleteSkyboundTrial,
         aliases: ['skybound_trial', 'skybound'],
         description: 'Complete the Skybound Trial: helpers above 10000 SC are prohibited; stored EXP is released into EXP and the 9999 spend cap + skill caps are removed'
+    },
+    allocate_skills: {
+        schema: AllocateSkillsSchema,
+        handler: handleAllocateSkills,
+        aliases: ['allocate', 'skill_points', 'allocate_skill_points'],
+        description: 'Allocate skill points and/or expertise points (1 skill pt = 2 expertise pts; P3.4 caps at Spirit Core/Skybound + P3.3 artisan domains validated on the resulting totals)'
+    },
+    grant_elemental_mastery: {
+        schema: GrantElementalMasterySchema,
+        handler: handleGrantElementalMastery,
+        aliases: ['elemental_mastery', 'grant_mastery', 'mastery'],
+        description: 'Grant Elemental Mastery (fire|water|earth|wind|lightning|frost|arcane|holy|dark): channeling weapons + minor elemental effects; idempotent'
     }
 };
 
@@ -1741,8 +1830,22 @@ export const CharacterManageTool = {
 - level_up/get_progression remain the legacy 5e XP-table actions (remove in Phase 12.4);
   Lyrian characters progress through EXP + Spirit Core spending instead.
 
+🧬 LYRIAN SKILLS & ELEMENTAL MASTERY (v0.13.3):
+- allocate_skills — Allocate skill points and/or expertise points: "Players start with 10
+  skill points that can be distributed at their choice"; "Any skill point added as expertise
+  grants 2 points instead of 1" (1 skill pt = 2 expertise pts — a \`points\` budget is charged
+  2×skillPts + expertisePts ≤ 2×points). Deltas merge onto existing totals; the RESULTING
+  totals are validated against the P3.4 caps at the character's Spirit Core (main 15/15,
+  +5 at 5k, uncapped Skybound; artisan 10; gathering 15 with zero expertise) and the P3.3
+  artisan expertise domains.
+- grant_elemental_mastery — Grant Elemental Mastery of an element (arcane, fire, water,
+  earth, wind, lightning, frost, holy, dark — the § Damage Types elemental damage types;
+  "ice" aliases frost per Ryujin's Mastery). "Mastery of an element allows a character to
+  use it with channeling weapons" + minor out-of-combat elemental effects (§ Elemental
+  Mastery). Idempotent; feeds class requirements ("Wind mastered") and wand damage types.
+
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1829,6 +1932,10 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         // Lyrian Skybound Trial fields (P4.5) — declared here too for the same
         // withSession stripping reason as the fields above.
         helperSpiritCores: z.array(z.number().int()).optional(),
+        // Lyrian skill allocation + elemental mastery fields (P4.6) — declared
+        // here too for the same withSession stripping reason as the fields above.
+        points: z.number().int().optional(),
+        element: z.string().optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -2127,6 +2234,34 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 'Trial helpers (SC)': (data.helperSpiritCores ?? []).join(', ') || 'none',
             });
             output += RichFormatter.alert(data.message || 'Skybound Trial complete', 'success');
+        } else if (action === 'allocate_skills' || action === 'allocate' || action === 'skill_points' || action === 'allocate_skill_points') {
+            output = RichFormatter.header(`Skill Allocation: ${data.character?.name ?? 'Character'}`, '🧬');
+            const skillLines = Object.entries(data.skills ?? {})
+                .map(([skill, points]) => `${skill}: ${points}`).join('\n') || 'none';
+            const expertiseLines = (data.expertises ?? [])
+                .map((e: { skill: string; topic: string; points: number }) => `${e.skill} (${e.topic}): +${e.points * 2} bonus`)
+                .join('\n') || 'none';
+            output += RichFormatter.section('Skills (resulting totals)');
+            output += skillLines + '\n';
+            output += RichFormatter.section('Expertises (resulting)');
+            output += expertiseLines + '\n';
+            if (data.spent) {
+                output += RichFormatter.keyValue({
+                    'Budget': `${data.spent.budget} pts`,
+                    'Skill points spent': data.spent.skillPoints,
+                    'Expertise points granted': data.spent.expertisePoints,
+                });
+            }
+            output += RichFormatter.alert(data.message || 'Skill points allocated', 'success');
+        } else if (action === 'grant_elemental_mastery' || action === 'elemental_mastery' || action === 'grant_mastery' || action === 'mastery') {
+            output = RichFormatter.header(`Elemental Mastery: ${String(data.element ?? '?').toUpperCase()}`, '🔥');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Element': data.element,
+                'Already known': data.alreadyKnown ? 'yes (idempotent)' : 'no — newly granted',
+                'Masteries': (data.elementalMasteries ?? []).join(', ') || 'none',
+            });
+            output += RichFormatter.alert(data.message || 'Elemental mastery granted', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

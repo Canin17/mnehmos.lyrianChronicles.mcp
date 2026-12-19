@@ -151,7 +151,7 @@ export function getSkillCap(
  * schema/skills.ts validateArtisanExpertise (case/punctuation-insensitive),
  * so "Swimming" and "swimming " are one expertise.
  */
-function normalizeExpertiseTopic(topic: string): string {
+export function normalizeExpertiseTopic(topic: string): string {
   return topic
     .toLowerCase()
     .trim()
