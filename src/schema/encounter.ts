@@ -204,6 +204,8 @@ export const LyrianParticipantStateShape = {
     usedSecretArtThisEncounter: z.boolean().optional()
         .describe('Secret Art: "1 ability with this keyword per encounter"'),
     usedMiracleThisEncounter: z.boolean().optional().describe('Miracle: "1 Miracle per encounter"'),
+    circuitReductionUsed: z.boolean().optional()
+        .describe('Circuit: "The first time each combat you use an ability with this keyword, the mana cost is reduced by 1" — true once ANY Circuit-keyword ability has taken its first-use reduction this combat'),
     activeStance: z.string().nullable().optional().describe('Active Stance ability id (only 1 Stance at a time)'),
     activeSong: z.string().nullable().optional().describe('Active Song ability id (only 1 Song at a time)'),
     activeTransformation: z.string().nullable().optional().describe('Active Transformation ability id (only 1 at a time)'),
@@ -250,7 +252,8 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'isDowned',
     'isMortallyWounded', 'isSurprised', 'winsInitiativeTies',
     'downedCountThisCombat', 'playingDead', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
-    'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'activeStance',
+    'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'circuitReductionUsed',
+    'activeStance',
     'activeSong', 'activeTransformation', 'activeUpkeeps', 'preparedAction',
     'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn',
     'isHiding', 'declaredDefense', 'hunkeredDown', 'attackedSinceLastTurn',
@@ -332,6 +335,7 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         usedHalfRapidTargets: p.usedHalfRapidTargets ?? {},
         usedSecretArtThisEncounter: p.usedSecretArtThisEncounter ?? false,
         usedMiracleThisEncounter: p.usedMiracleThisEncounter ?? false,
+        circuitReductionUsed: p.circuitReductionUsed ?? false,
         activeStance: p.activeStance ?? null,
         activeSong: p.activeSong ?? null,
         activeTransformation: p.activeTransformation ?? null,

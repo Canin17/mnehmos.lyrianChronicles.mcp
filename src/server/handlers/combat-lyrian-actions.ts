@@ -75,6 +75,7 @@ import {
     attemptDismount,
     getLyrianMountProfile
 } from '../../engine/combat/mounted-combat.js';
+import { executeLyrianAbilityUse } from './combat-lyrian-abilities.js';
 import {
     getLyrianCoverDefense,
     normalizeLyrianCoverTier,
@@ -99,6 +100,9 @@ import { getDb } from '../../storage/index.js';
  * legacy encounter rejects them (the 5e economy has no AP/RP semantics).
  */
 export const LYRIAN_ONLY_ACTIONS: readonly string[] = [
+    // P7.4: ability use — the Lyrian ability pipeline (P7.1-P7.3 engines).
+    // cast_spell is the tool-level alias (routes by encounter ruleset).
+    'use_ability',
     // Attacks
     'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack',
     // Reactions & defense beyond the shared Dodge name
@@ -143,8 +147,27 @@ export function isLyrianRoutedAction(
  * (withSession strips undeclared fields) and the per-action schemas.
  */
 export const lyrianActionExtraFields = {
+    // P7.4 — ability use fields (combat_action:use_ability / cast_spell alias).
+    abilityName: z.string().optional()
+        .describe('Lyrian ability to use (P7.4) — name, slug, id, or indexId (catalog lookup). Required for use_ability unless spellName is given (cast_spell alias)'),
     targetId: z.string().optional()
-        .describe('Target ID (single-target Lyrian actions: attacks, push, grapple, aurasense, grab_ally)'),
+        .describe('Target ID (single-target Lyrian actions: attacks, push, grapple, aurasense, grab_ally; use_ability single-target default)'),
+    targetIds: z.array(z.string()).optional()
+        .describe('Target IDs (AoE spells / multi-target abilities; use_ability: the ability resolves against every listed target)'),
+    attackCount: z.number().int().min(1).optional()
+        .describe('use_ability: attacks in the ability ("You make 3 light attacks"); auto-detected from the ability text otherwise'),
+    potencyBonus: z.number().int().optional()
+        .describe('use_ability: flat Potency bonus (e.g. Dense Mana "increasing the Potency of your next ability by 2"); potency is 11 + Focus + bonus'),
+    overchargeAp: z.number().int().min(0).optional()
+        .describe('use_ability: Overcharge extra AP spend ("You may spend additional AP and/or Mana to increase the power of the ability")'),
+    overchargeMana: z.number().int().min(0).optional()
+        .describe('use_ability: Overcharge extra Mana spend'),
+    apToSpend: z.number().int().min(0).optional()
+        .describe('use_ability: declared spend for an \'X\' variable AP cost marker'),
+    rpToSpend: z.number().int().min(0).optional()
+        .describe('use_ability: declared spend for an \'X\' variable RP cost marker'),
+    manaToSpend: z.number().int().min(0).optional()
+        .describe('use_ability: declared spend for an \'X\' variable Mana cost marker (e.g. Fireball II Overcharge)'),
     targetPosition: z.object({ x: z.number(), y: z.number() }).optional()
         .describe('Target position for move/sneak/crawl/stride (CRIT-003 spatial movement)'),
     damageType: z.string().optional()
@@ -247,13 +270,13 @@ const LYRIAN_SIZE_RANK: Record<SizeCategory, number> = {
     tiny: 0, small: 1, medium: 2, large: 3, huge: 4, gargantuan: 5
 };
 
-function requireState(engine: CombatEngine): CombatState {
+export function requireState(engine: CombatEngine): CombatState {
     const state = engine.getState();
     if (!state) throw new Error('No active combat');
     return state;
 }
 
-function requireLyrianRuleset(state: CombatState, actionName: string): void {
+export function requireLyrianRuleset(state: CombatState, actionName: string): void {
     if (state.ruleset !== 'lyrian') {
         throw new Error(
             `${actionName} is a Lyrian action — this encounter runs the legacy 5e ruleset ` +
@@ -262,7 +285,7 @@ function requireLyrianRuleset(state: CombatState, actionName: string): void {
     }
 }
 
-function findParticipant(state: CombatState, id: string): CombatParticipant {
+export function findParticipant(state: CombatState, id: string): CombatParticipant {
     const participant = state.participants.find(p => p.id === id);
     if (!participant) throw new Error(`Participant ${id} not found`);
     return participant;
@@ -306,7 +329,7 @@ function spendRp(actor: CombatParticipant, cost: number, actionName: string): vo
  * it. The defensive family (Dodge/Block/Defend) does NOT append — "except from
  * actions in which you defend yourself from things damaging you".
  */
-function trackLyrianAction(actor: CombatParticipant, actionName: string): void {
+export function trackLyrianAction(actor: CombatParticipant, actionName: string): void {
     actor.lyrianActionsThisTurn = [...(actor.lyrianActionsThisTurn ?? []), actionName];
     // P6.8: "This state ends when you take any action other than Play Dead."
     if (actionName !== 'play_dead' && actor.playingDead === true) {
@@ -714,6 +737,10 @@ export function executeLyrianCombatAction(
     const actor = findParticipant(state, input.actorId);
 
     switch (action) {
+        // ─── P7.4: Lyrian ability uses (resolveLyrianAbility pipeline) ───────
+        case 'use_ability':
+            return executeLyrianAbilityUse(engine, input);
+
         // ─── Attacks ────────────────────────────────────────────────────────
         case 'light_attack':
         case 'heavy_attack':

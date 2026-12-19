@@ -55,8 +55,8 @@ const CheckSaveSchema = z.object({
 const BreakSchema = z.object({
     action: z.literal('break'),
     characterId: z.string().describe('Character whose concentration breaks'),
-    reason: z.enum(['damage', 'incapacitated', 'death', 'new_spell', 'voluntary', 'duration'])
-        .describe('Reason for breaking'),
+    reason: z.enum(['damage', 'incapacitated', 'death', 'downed', 'new_spell', 'voluntary', 'duration'])
+        .describe('Reason for breaking (Lyrian: downed — "When a character gets Downed, they lose Concentration")'),
     damageAmount: z.number().int().min(0).optional()
 });
 
@@ -88,6 +88,27 @@ async function handleCheckSave(args: z.infer<typeof CheckSaveSchema>): Promise<o
         throw new Error(`Character ${args.characterId} not found`);
     }
 
+    // P7.4 Lyrian: NO automatic CON save on taking damage. "A character can
+    // only have 1 Concentration effect active at the same time. They may
+    // drop a Concentration effect during their turn for 0 AP." Damage never
+    // breaks Lyrian Concentration — only dropping it (0 AP), replacing it,
+    // or getting Downed does. Legacy 5e characters keep the CON save path
+    // until P12.4.
+    if (character.mainStats !== undefined) {
+        const concentration = getConcentration(args.characterId, concentrationRepo);
+        return {
+            lyrian: true,
+            spell: concentration?.activeSpell ?? 'none',
+            maintained: concentration !== null,
+            broken: false,
+            constitutionSave: null,
+            damageAmount: args.damageAmount,
+            message: concentration === null
+                ? 'Character is not concentrating on any effect.'
+                : `Lyrian rule — damage does not force a Concentration save: Concentration on ${concentration.activeSpell} is maintained (drop it for 0 AP, replace it, or lose it when Downed).`
+        };
+    }
+
     const result = checkConcentration(character, args.damageAmount, concentrationRepo);
 
     if (result.broken) {
@@ -99,6 +120,7 @@ async function handleCheckSave(args: z.infer<typeof CheckSaveSchema>): Promise<o
     }
 
     return {
+        lyrian: false,
         spell: result.spell,
         maintained: !result.broken,
         broken: result.broken,
@@ -128,22 +150,31 @@ async function handleBreak(args: z.infer<typeof BreakSchema>): Promise<object> {
         damage: 'failed concentration save from damage',
         incapacitated: 'becoming incapacitated',
         death: 'character death',
+        downed: 'getting Downed (Lyrian: "When a character gets Downed, they lose Concentration")',
         new_spell: 'casting a new concentration spell',
         voluntary: 'voluntary choice',
         duration: 'spell duration expiring',
     };
 
+    // P7.4 Lyrian: "They may drop a Concentration effect during their turn
+    // for 0 AP." — the drop is free; legacy characters keep the 5e framing.
+    const isLyrian = characterRepo.findById(args.characterId)?.mainStats !== undefined;
+
     return {
         spell: result.spell,
         reason: args.reason,
+        lyrian: isLyrian,
+        apCost: isLyrian ? 0 : undefined,
         message: result.spell === 'none'
             ? 'Character was not concentrating on any spell.'
-            : `Concentration on ${result.spell} ended (${reasonMap[args.reason] || args.reason}).`
+            : isLyrian
+                ? `Concentration on ${result.spell} ended (${reasonMap[args.reason] || args.reason}) — dropped for 0 AP.`
+                : `Concentration on ${result.spell} ended (${reasonMap[args.reason] || args.reason}).`
     };
 }
 
 async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
-    const { concentrationRepo } = ensureDb();
+    const { characterRepo, concentrationRepo } = ensureDb();
 
     const concentration = getConcentration(args.characterId, concentrationRepo);
 
@@ -154,14 +185,22 @@ async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
         };
     }
 
+    // P7.4 Lyrian: max 1 Concentration effect per character, freely
+    // droppable/swappable for 0 AP.
+    const isLyrian = characterRepo.findById(args.characterId)?.mainStats !== undefined;
+
     return {
         concentrating: true,
+        lyrian: isLyrian,
+        dropCostAp: isLyrian ? 0 : undefined,
         spell: concentration.activeSpell,
         spellLevel: concentration.spellLevel,
         startedAt: concentration.startedAt,
         maxDuration: concentration.maxDuration,
         targets: concentration.targetIds || [],
-        message: `Concentrating on ${concentration.activeSpell} (Level ${concentration.spellLevel})`
+        message: isLyrian
+            ? `Concentrating on ${concentration.activeSpell} (single Concentration slot — drop or replace for 0 AP)`
+            : `Concentrating on ${concentration.activeSpell} (Level ${concentration.spellLevel})`
     };
 }
 
@@ -263,20 +302,19 @@ const router = createActionRouter({
 
 export const ConcentrationManageTool = {
     name: 'concentration_manage',
-    description: `Manage spell concentration (D&D 5e rules).
+    description: `Manage concentration (Lyrian Chronicles v0.13.3 + legacy 5e fallback).
 
-🎯 WHEN TO USE:
+🔮 LYRIAN (P7.4 — characters with mainStats):
+- Max 1 Concentration effect per character; freely droppable or swappable (0 AP)
+- NO automatic CON save on taking damage — damage never breaks Concentration
+- "When a character gets Downed, they lose Concentration" (check_auto)
+- break reports apCost: 0 (the Lyrian drop is free)
+
+⚔️ LEGACY 5e (transitional until P12.4 — non-Lyrian characters):
 - After damage: check_save (CON save DC = max(10, damage/2))
 - After incapacitation/death: check_auto (auto-break)
 - Before new concentration spell: break (new_spell reason)
 - Each round: check_duration (for time-limited spells)
-
-⚔️ COMBAT INTEGRATION:
-When a concentrating character takes damage, ALWAYS call check_save!
-The engine handles the CON save automatically.
-
-🔮 SPELL EXAMPLES (require concentration):
-Hold Person, Bless, Haste, Hex, Hunter's Mark, Spirit Guardians
 
 Actions: check_save, break, get, check_duration, check_auto
 Aliases: save/damage→check_save, end/stop→break, state→get`,

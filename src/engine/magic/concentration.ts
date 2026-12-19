@@ -207,6 +207,22 @@ export function checkAutomaticConcentrationBreak(
         return null;
     }
 
+    // P7.4 Lyrian: "When a character gets Downed, they lose Concentration."
+    // Lyrian characters carry mainStats (ADR-006); damage never breaks
+    // Lyrian Concentration automatically — Downed (0 HP) is the loss.
+    // The 5e death/incapacitated path below stays for legacy characters
+    // until P12.4.
+    if (character.mainStats !== undefined) {
+        if (character.hp <= 0) {
+            return breakConcentration(
+                { characterId: character.id, reason: 'downed' },
+                concentrationRepo,
+                characterRepo
+            );
+        }
+        return null;
+    }
+
     // Check for death
     if (character.hp <= 0) {
         return breakConcentration(

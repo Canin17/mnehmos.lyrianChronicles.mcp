@@ -14,11 +14,13 @@ export class AuraRepository {
             INSERT INTO auras (
                 id, owner_id, spell_name, spell_level, radius,
                 affects_allies, affects_enemies, affects_self,
-                effects, started_at, max_duration, requires_concentration
+                effects, started_at, max_duration, requires_concentration,
+                effect_kind, location
             )
             VALUES (@id, @ownerId, @spellName, @spellLevel, @radius,
                     @affectsAllies, @affectsEnemies, @affectsSelf,
-                    @effects, @startedAt, @maxDuration, @requiresConcentration)
+                    @effects, @startedAt, @maxDuration, @requiresConcentration,
+                    @effectKind, @location)
         `);
 
         stmt.run({
@@ -34,6 +36,8 @@ export class AuraRepository {
             startedAt: valid.startedAt,
             maxDuration: valid.maxDuration ?? null,
             requiresConcentration: valid.requiresConcentration ? 1 : 0,
+            effectKind: valid.effectKind ?? null,
+            location: valid.location ?? null,
         });
     }
 
@@ -123,6 +127,8 @@ export class AuraRepository {
             startedAt: row.started_at,
             maxDuration: row.max_duration ?? undefined,
             requiresConcentration: row.requires_concentration === 1,
+            effectKind: row.effect_kind ?? undefined,
+            location: row.location ?? undefined,
         });
     }
 }
@@ -140,4 +146,6 @@ interface AuraRow {
     started_at: number;
     max_duration: number | null;
     requires_concentration: number;
+    effect_kind: string | null;
+    location: string | null;
 }

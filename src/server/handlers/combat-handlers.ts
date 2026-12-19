@@ -670,6 +670,8 @@ Examples:
             // 5e behaviour until P12.4.
             action: z.enum([
                 'attack', 'heal', 'move', 'disengage', 'cast_spell',
+                // P7.4: Lyrian ability use (cast_spell is the tool alias).
+                'use_ability',
                 'dodge', 'block', 'defend', 'prepare', 'retreat',
                 'light_attack', 'heavy_attack', 'precise_attack', 'thrown_attack', 'opportunity_attack',
                 'stand', 'crawl', 'push', 'grapple', 'interact_object', 'drop_object',
@@ -680,10 +682,9 @@ Examples:
                 'grit', 'play_dead', 'throw_rock'
             ]),
             actorId: z.string(),
-            // P6.7: targetId/targetPosition/damageType/trigger come from
-            // lyrianActionExtraFields (spread at the end of this schema).
-            targetIds: z.array(z.string()).optional()
-                .describe('Array of target IDs for AoE spells (e.g., Fireball). Use calculate_aoe to get affected targets first.'),
+            // P6.7: targetId/targetPosition/damageType/trigger + P7.4 ability
+            // fields (abilityName, targetIds, attack spec, cost declarations)
+            // come from lyrianActionExtraFields (spread at the end).
             attackBonus: z.number().int().optional(),
             dc: z.number().int().optional(),
             damage: z.union([z.number(), z.string()]).optional().describe('Damage amount (number) or dice expression (e.g., "1d6+2")'),

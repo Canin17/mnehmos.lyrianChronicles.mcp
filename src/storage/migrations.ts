@@ -627,6 +627,8 @@ function applyMigrations(db: Database.Database) {
     started_at INTEGER NOT NULL, -- Round number
     max_duration INTEGER, -- Maximum rounds (null = indefinite)
     requires_concentration INTEGER NOT NULL DEFAULT 0, -- boolean
+    effect_kind TEXT, -- P7.4 Lyrian Domain/Song exclusivity kind ('aura' default)
+    location TEXT, -- P7.4 Domain location key (defaults to owner_id)
     FOREIGN KEY(owner_id) REFERENCES characters(id) ON DELETE CASCADE
   );
 
@@ -1279,6 +1281,21 @@ function runMigrations(db: Database.Database) {
       console.error(`[Migration] Adding ${name} column to characters table`);
       db.exec(`ALTER TABLE characters ADD COLUMN ${name} ${ddl};`);
     }
+  }
+
+  // P7.4 (ADR-006 Phase 7): Lyrian Domain/Song exclusivity on auras
+  // (rulebook keywords: Domain "Only one domain area may be active at a
+  // location at a time", Song "A character can only have 1 Song active at
+  // the same time"). Guarded ALTERs for databases created before the
+  // columns existed; fresh databases get them from CREATE TABLE above.
+  const auraColumns = db.prepare('PRAGMA table_info(auras)').all() as { name: string }[];
+  if (!auraColumns.some(col => col.name === 'effect_kind')) {
+    console.error('[Migration] Adding effect_kind column to auras table');
+    db.exec(`ALTER TABLE auras ADD COLUMN effect_kind TEXT;`);
+  }
+  if (!auraColumns.some(col => col.name === 'location')) {
+    console.error('[Migration] Adding location column to auras table');
+    db.exec(`ALTER TABLE auras ADD COLUMN location TEXT;`);
   }
 
   // P5.4 (ADR-006 Phase 5): Skill Encounters & Pressured Task Challenges

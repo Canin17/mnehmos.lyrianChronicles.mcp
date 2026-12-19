@@ -47,6 +47,13 @@ export const AuraStateSchema = z.object({
     startedAt: z.number().int().min(1), // Round number
     maxDuration: z.number().int().optional(), // Maximum rounds (undefined = indefinite)
     requiresConcentration: z.boolean().default(false), // Some auras need concentration
+    // P7.4 — Lyrian effect kind + Domain location (rulebook keywords:
+    // Domain "Only one domain area may be active at a location at a time";
+    // Song "A character can only have 1 Song active at the same time").
+    effectKind: z.enum(['aura', 'domain', 'song']).optional()
+        .describe('Lyrian effect kind — drives the Domain/Song exclusivity rules (default: plain aura)'),
+    location: z.string().optional()
+        .describe('Domain location key (defaults to the owner id) — Domain exclusivity is per location'),
 });
 
 export type AuraState = z.infer<typeof AuraStateSchema>;
@@ -88,6 +95,9 @@ export const CreateAuraRequestSchema = z.object({
     currentRound: z.number().int().min(1),
     maxDuration: z.number().int().optional(),
     requiresConcentration: z.boolean().default(false),
+    // P7.4 — Lyrian Domain/Song exclusivity (passed through to the AuraState).
+    effectKind: z.enum(['aura', 'domain', 'song']).optional(),
+    location: z.string().optional(),
 });
 
 export type CreateAuraRequest = z.infer<typeof CreateAuraRequestSchema>;

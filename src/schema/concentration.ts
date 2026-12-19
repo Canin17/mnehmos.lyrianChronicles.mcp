@@ -22,7 +22,7 @@ export const ConcentrationCheckResultSchema = z.object({
     characterId: z.string(),
     spell: z.string(),
     broken: z.boolean(),
-    reason: z.enum(['damage', 'incapacitated', 'death', 'new_spell', 'voluntary', 'duration', 'failed_save']),
+    reason: z.enum(['damage', 'incapacitated', 'death', 'downed', 'new_spell', 'voluntary', 'duration', 'failed_save']),
     saveRoll: z.number().int().optional(), // d20 roll result
     saveDC: z.number().int().optional(), // DC of the save
     saveTotal: z.number().int().optional(), // Roll + modifier
@@ -37,7 +37,8 @@ export type ConcentrationCheckResult = z.infer<typeof ConcentrationCheckResultSc
  */
 export const BreakConcentrationRequestSchema = z.object({
     characterId: z.string(),
-    reason: z.enum(['damage', 'incapacitated', 'death', 'new_spell', 'voluntary', 'duration']),
+    // P7.4 — Lyrian: "When a character gets Downed, they lose Concentration."
+    reason: z.enum(['damage', 'incapacitated', 'death', 'downed', 'new_spell', 'voluntary', 'duration']),
     damageAmount: z.number().int().optional(), // Required if reason is 'damage'
 });
 

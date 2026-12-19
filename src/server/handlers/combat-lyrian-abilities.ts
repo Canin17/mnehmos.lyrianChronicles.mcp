@@ -1,0 +1,403 @@
+/**
+ * P7.4 — LYRIAN ABILITY USES (combat_action:use_ability)
+ *
+ * Wires the already-merged Phase 7 engines into the MCP tool surface:
+ *   - P7.1 `ability-database` — catalog lookup (973 true + 182 key abilities,
+ *     upgrade families, customs).
+ *   - P7.2 `ability-validator` — ownership, AP/RP/Mana costs (choice/variable/
+ *     Prone/Circuit), once-per-round upgrade families, Secret Art/Esoteric Art
+ *     + Miracle encounter caps, action timing, exclusivity.
+ *   - P7.3 `ability-resolver` — resource deduction, cooldown/cap recording,
+ *     Potency (11 + Focus) vs 2d10+Toughness saves, attack-based abilities
+ *     through P6.5 `lyrian-attack-resolver`, Blanketing/Scatter/Salvo/AoE
+ *     targeting, channeling, and the persistent-effect state (Upkeep /
+ *     Concentration / Stance / Song / Transformation / Domain).
+ *
+ * This executor applies that resolution to the live combat state:
+ *   - AP/RP/Mana are deducted from the participant's pools.
+ *   - Cooldowns are recorded on the participant: `usedAbilitiesThisRound`
+ *     (family keys — the engine clears them at the round/turn boundary),
+ *     `usedHalfRapidTargets`, `usedSecretArtThisEncounter`,
+ *     `usedMiracleThisEncounter`, `circuitReductionUsed`.
+ *   - Upkeep effects are pushed onto `activeUpkeeps` (the engine's
+ *     start-of-turn upkeep tick pays or drops them).
+ *   - Concentration takes the single Concentration slot via
+ *     startConcentration (max 1 per character; the previous effect is
+ *     replaced — "They may drop a Concentration effect during their turn
+ *     for 0 AP").
+ *   - Stance/Song/Transformation take their participant exclusivity slots.
+ *   - Domain takes the location-scoped aura slot ("Only one domain area may
+ *     be active at a location at a time") — the previous Domain at the
+ *     caster's location is replaced.
+ *
+ * Design calls (rulebook silent or task-level):
+ *   - Ability ownership is not tracked on the participant (knownAbilityIds
+ *     omitted — the check is skipped until a Lyrian sheet owns abilities).
+ *   - The Domain location key is the caster's grid position ("x,y") when
+ *     positioned, else the caster id. Aura-tool Domains may declare any
+ *     location key; the default falls back to the owner id.
+ *   - Ability attacks apply HP to targets and run the engine's Downed
+ *     transitions (same treatment as the P6.7 basic attacks); the Hiding
+ *     loss on ability use is not modeled (the resolver does not know the
+ *     ability's Stealth keyword).
+ *   - Upkeep numeric costs are parsed from the resolver's cost text
+ *     ("Upkeep: ... spend 1 AP ..."); unparseable text registers a 0-cost
+ *     upkeep (the effect is still tracked, the GM pays by hand).
+ */
+
+import {
+    CombatEngine,
+    type CombatActionResult,
+    type CombatState
+} from '../../engine/combat/engine.js';
+import { resolveLyrianAbility } from '../../engine/magic/ability-resolver.js';
+import { getAbility } from '../../engine/magic/ability-database.js';
+import { startConcentration } from '../../engine/magic/concentration.js';
+import { createAura, replaceDomainAurasAtLocation } from '../../engine/magic/aura.js';
+import { AuraRepository } from '../../storage/repos/aura.repo.js';
+import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
+import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { getDb } from '../../storage/index.js';
+import {
+    findParticipant,
+    requireLyrianRuleset,
+    requireState,
+    trackLyrianAction,
+    type LyrianActionInput,
+    type LyrianActionReport,
+    type LyrianExecutionResult
+} from './combat-lyrian-actions.js';
+
+/** "Upkeep: You must spend 1 mana at the start of your turn ..." → numeric costs. */
+function parseUpkeepCosts(costText: string): { apCost?: number; rpCost?: number; manaCost?: number } {
+    const costs: { apCost?: number; rpCost?: number; manaCost?: number } = {};
+    const ap = /(\d+)\s*AP\b/i.exec(costText);
+    const rp = /(\d+)\s*RP\b/i.exec(costText);
+    const mana = /(\d+)\s*mana\b/i.exec(costText);
+    if (ap) costs.apCost = Number.parseInt(ap[1], 10);
+    if (rp) costs.rpCost = Number.parseInt(rp[1], 10);
+    if (mana) costs.manaCost = Number.parseInt(mana[1], 10);
+    return costs;
+}
+
+/**
+ * Execute one Lyrian ability use against the live engine. Throws on a
+ * rejected use (the router turns the throw into an isError response and the
+ * unit of work rolls the call back — an invalid use deducts nothing).
+ */
+export function executeLyrianAbilityUse(
+    engine: CombatEngine,
+    input: LyrianActionInput
+): LyrianExecutionResult {
+    const state: CombatState = requireState(engine);
+    requireLyrianRuleset(state, 'use_ability');
+    const actor = findParticipant(state, input.actorId);
+
+    const raw = input as { abilityName?: string; spellName?: string };
+    const abilityQuery = (raw.abilityName ?? raw.spellName ?? '').trim();
+    if (!abilityQuery) {
+        throw new Error('use_ability requires abilityName (or spellName via the cast_spell alias)');
+    }
+
+    // --- Targets: declared ids, else every other participant (AoE default) --
+    const declaredIds = input.targetIds ?? (input.targetId ? [input.targetId] : []);
+    const targets = declaredIds.length > 0
+        ? declaredIds.map(id => findParticipant(state, id))
+        : state.participants.filter(p => p.id !== actor.id);
+
+    const db = getDb();
+    const concentrationRepo = new ConcentrationRepository(db);
+    const characterRepo = new CharacterRepository(db);
+    const auraRepo = new AuraRepository(db);
+
+    // --- Active exclusivity state fed INTO the resolver (so the reported
+    // replaces/replacesExclusive are accurate) ------------------------------
+    const domainLocation = actor.position
+        ? `${actor.position.x},${actor.position.y}`
+        : actor.id;
+    const activeDomainNames = auraRepo.findAll()
+        .filter(aura => aura.effectKind === 'domain'
+            && (aura.location ?? aura.ownerId) === domainLocation)
+        .map(aura => aura.spellName);
+    const activeExclusiveAbilities = [
+        actor.activeStance,
+        actor.activeSong,
+        actor.activeTransformation,
+        ...activeDomainNames
+    ].filter((value): value is string => typeof value === 'string' && value.length > 0);
+    const activeConcentration = concentrationRepo.findByCharacterId(actor.id)?.activeSpell;
+
+    // --- Resolve (P7.1-P7.3) -------------------------------------------------
+    // Half Rapid tracking is keyed by ability slug on the participant record.
+    const halfRapidKey = getAbility(abilityQuery)?.ability.slug ?? abilityQuery;
+    const dice = engine.lyrianDice();
+    const resolution = resolveLyrianAbility({
+        ability: abilityQuery,
+        ap: actor.ap ?? 0,
+        rp: actor.rp ?? 0,
+        mana: actor.mana ?? 0,
+        apToSpend: input.apToSpend,
+        rpToSpend: input.rpToSpend,
+        manaToSpend: input.manaToSpend,
+        circuitReductionUsed: actor.circuitReductionUsed ?? false,
+        usedAbilityFamilyKeysThisRound: actor.usedAbilitiesThisRound ?? [],
+        targetId: targets[0]?.id,
+        halfRapidUsedTargetsThisRound: (actor.usedHalfRapidTargets ?? {})[halfRapidKey] ?? [],
+        usedSecretArtThisEncounter: actor.usedSecretArtThisEncounter === true ? 1 : 0,
+        usedMiracleThisEncounter: actor.usedMiracleThisEncounter === true ? 1 : 0,
+        caster: {
+            power: actor.mainStats?.power ?? 0,
+            focus: actor.mainStats?.focus ?? 0,
+            potencyBonus: input.potencyBonus
+        },
+        overchargeAp: input.overchargeAp,
+        overchargeMana: input.overchargeMana,
+        attack: {
+            attackType: input.attackType,
+            damageType: input.damageType,
+            attackCount: input.attackCount,
+            isTwoHandedMelee: input.isTwoHanded
+        },
+        activeConcentration,
+        activeExclusiveAbilities,
+        targets: targets.map(target => ({
+            id: target.id,
+            name: target.name,
+            defender: {
+                evasion: target.evasion ?? 0,
+                dodgeEvasion: target.dodgeEvasion ?? 0,
+                guard: target.guard ?? 0,
+                blockGuard: target.blockGuard ?? 0,
+                hp: target.hp,
+                tempHp: target.tempHp ?? 0,
+                resistances: target.resistances,
+                vulnerabilities: target.vulnerabilities,
+                immunities: target.immunities
+            },
+            toughness: target.mainStats?.toughness ?? 0
+        })),
+        seed: input.seed,
+        rollD10: () => dice.rollDie(10),
+        rollD20: dice.rollD20,
+        rollDie: dice.rollDie
+    });
+
+    const abilityName = resolution.ability?.ability.name ?? abilityQuery;
+    if (!resolution.valid) {
+        // All-or-nothing: an invalid use deducts nothing and records nothing.
+        throw new Error(
+            `${abilityQuery}: ${resolution.errors.map(error => error.message).join(' | ')}` +
+            (resolution.warnings.length > 0
+                ? ` [warnings: ${resolution.warnings.join(' | ')}]`
+                : '')
+        );
+    }
+
+    const resources = resolution.resources!;
+    const cooldown = resolution.cooldown!;
+    const persistent = resolution.persistentEffects;
+
+    // --- Apply resources + cooldown/cap trackers ------------------------------
+    actor.ap = resources.apRemaining;
+    actor.rp = resources.rpRemaining;
+    actor.mana = resources.manaRemaining;
+    actor.usedAbilitiesThisRound = cooldown.usedAbilityFamilyKeys;
+    if (cooldown.usedHalfRapidTargets.length > 0) {
+        actor.usedHalfRapidTargets = {
+            ...(actor.usedHalfRapidTargets ?? {}),
+            [halfRapidKey]: cooldown.usedHalfRapidTargets
+        };
+    }
+    actor.usedSecretArtThisEncounter = cooldown.usedSecretArtThisEncounter >= 1;
+    actor.usedMiracleThisEncounter = cooldown.usedMiracleThisEncounter >= 1;
+    actor.circuitReductionUsed = cooldown.circuitReductionUsed;
+
+    // --- Apply attacks (HP + Downed transitions, same as the P6.7 attacks) ----
+    for (const entry of resolution.attacks ?? []) {
+        const target = targets.find(candidate => candidate.id === entry.targetId);
+        if (!target) continue;
+        const attack = entry.attack;
+        if (attack.pools.temp) {
+            target.tempHp = Math.max(0, (target.tempHp ?? 0) - attack.pools.temp.absorbed);
+        }
+        target.hp = attack.hpAfter;
+        if (attack.downed) engine.applyLyrianDownedTransitions(target.id);
+        target.attackedSinceLastTurn = true;
+        try {
+            if (characterRepo.findById(target.id)) {
+                characterRepo.update(target.id, { hp: target.hp });
+            }
+        } catch {
+            // Non-DB participants (mounts, tokens) have no character row.
+        }
+    }
+
+    // --- Persistent effects ----------------------------------------------------
+    const registered: string[] = [];
+    if (persistent?.upkeep) {
+        const costs = parseUpkeepCosts(persistent.upkeep.cost);
+        actor.activeUpkeeps = [
+            ...(actor.activeUpkeeps ?? []),
+            { id: `ability:${halfRapidKey}`, name: abilityName, ...costs }
+        ];
+        registered.push(
+            `Upkeep: ${abilityName}` +
+            (persistent.upkeep.cost ? ` (${persistent.upkeep.cost})` : ' (no cost text found — GM pays by hand)')
+        );
+    }
+    if (persistent?.concentration) {
+        startConcentration(
+            actor.id,
+            abilityName,
+            0,
+            state.round,
+            undefined,
+            targets.map(target => target.id),
+            concentrationRepo,
+            characterRepo
+        );
+        registered.push(
+            `Concentration: ${abilityName}` +
+            (persistent.concentration.replaces
+                ? ` (replaces ${persistent.concentration.replaces} — the single slot, dropped for 0 AP)`
+                : ' (takes the single Concentration slot)')
+        );
+    }
+    for (const slot of persistent?.exclusivity ?? []) {
+        if (slot.category === 'stance') {
+            actor.activeStance = abilityName;
+            registered.push(`Stance: ${abilityName}` +
+                (slot.replaces.length > 0 ? ` (replaces ${slot.replaces.join(', ')})` : ''));
+        } else if (slot.category === 'song') {
+            actor.activeSong = abilityName;
+            registered.push(`Song: ${abilityName}` +
+                (slot.replaces.length > 0 ? ` (replaces ${slot.replaces.join(', ')})` : ''));
+        } else if (slot.category === 'transformation') {
+            actor.activeTransformation = abilityName;
+            registered.push(`Transformation: ${abilityName}` +
+                (slot.replaces.length > 0 ? ` (replaces ${slot.replaces.join(', ')})` : ''));
+        } else if (slot.category === 'domain') {
+            const replaced = replaceDomainAurasAtLocation(domainLocation, auraRepo);
+            createAura({
+                ownerId: actor.id,
+                spellName: abilityName,
+                spellLevel: 0,
+                radius: 1,
+                affectsAllies: false,
+                affectsEnemies: false,
+                affectsSelf: true,
+                effects: [],
+                currentRound: state.round,
+                requiresConcentration: false,
+                effectKind: 'domain',
+                location: domainLocation
+            }, auraRepo);
+            registered.push(`Domain: ${abilityName} at location ${domainLocation}` +
+                (replaced.length > 0 ? ` (replaces ${replaced.map(aura => aura.spellName).join(', ')})` : ''));
+        }
+    }
+
+    trackLyrianAction(actor, 'use_ability');
+
+    // --- Report -------------------------------------------------------------------
+    const outcomeParts: string[] = [];
+    for (const entry of resolution.attacks ?? []) {
+        outcomeParts.push(
+            `${entry.targetName ?? entry.targetId}: ` +
+            `${entry.attack.accuracy.hit ? 'HIT' : 'MISS'}` +
+            `${entry.attack.critical ? ' (CRIT)' : ''}, ${entry.attack.hpLost} damage ` +
+            `(${entry.attack.hpBefore} → ${entry.attack.hpAfter} HP)`
+        );
+    }
+    for (const entry of resolution.saves ?? []) {
+        outcomeParts.push(
+            `${entry.targetName ?? entry.targetId}: save ` +
+            `2d10(${entry.save.dice.join('+')})=${entry.save.diceTotal} + ${entry.save.targetBonus} ` +
+            `= ${entry.save.saveTotal} vs Potency ${entry.save.potency} — ` +
+            `${entry.save.succeeded ? 'SUCCESS' : 'FAILURE'} (effect: ${entry.save.effect})`
+        );
+    }
+    const costSummary =
+        `Costs: ${resources.apSpent} AP, ${resources.rpSpent} RP, ${resources.manaSpent} Mana spent ` +
+        `(AP ${actor.ap ?? 0}, RP ${actor.rp ?? 0}, Mana ${actor.mana ?? 0} remaining)`;
+
+    const report: LyrianActionReport = {
+        lyrianAction: true,
+        action: 'use_ability',
+        success: true,
+        apSpent: resources.apSpent,
+        rpSpent: resources.rpSpent,
+        manaSpent: resources.manaSpent,
+        ability: abilityName,
+        familyKey: resolution.familyKey,
+        resources,
+        cooldown,
+        potency: resolution.potency,
+        saves: (resolution.saves ?? []).map(entry => ({
+            targetId: entry.targetId,
+            targetName: entry.targetName,
+            potency: entry.save.potency,
+            dice: entry.save.dice,
+            diceTotal: entry.save.diceTotal,
+            targetBonus: entry.save.targetBonus,
+            saveTotal: entry.save.saveTotal,
+            margin: entry.save.margin,
+            succeeded: entry.save.succeeded,
+            effect: entry.save.effect
+        })),
+        attacks: (resolution.attacks ?? []).map(entry => ({
+            targetId: entry.targetId,
+            targetName: entry.targetName,
+            attackIndex: entry.attackIndex,
+            hit: entry.attack.accuracy.hit,
+            critical: entry.attack.critical,
+            damageFormula: entry.attack.damageFormula,
+            hpLost: entry.attack.hpLost,
+            hpBefore: entry.attack.hpBefore,
+            hpAfter: entry.attack.hpAfter
+        })),
+        targeting: resolution.targeting,
+        persistentEffects: persistent,
+        registeredEffects: registered,
+        warnings: resolution.warnings,
+        message: `${actor.name} uses ${abilityName}` +
+            (outcomeParts.length > 0 ? ` — ${outcomeParts.join('; ')}` : ''),
+        effect: [
+            ...outcomeParts,
+            ...registered,
+            costSummary
+        ].join(' | ')
+    };
+
+    let output = `🔮 LYRIAN ABILITY — ${actor.name} uses ${abilityName}\n`;
+    if (resolution.familyKey) {
+        output += `Upgrade family: ${resolution.familyKey} (once per round — upgraded abilities count as the same ability)\n`;
+    }
+    output += resolution.breakdown.map(line => `  • ${line}`).join('\n') + '\n';
+    if (resolution.warnings.length > 0) {
+        output += `⚠️ ${resolution.warnings.join('\n⚠️ ')}\n`;
+    }
+    for (const line of registered) output += `  ↳ ${line}\n`;
+    output += costSummary;
+
+    const firstAttack = resolution.attacks?.[0];
+    const firstTarget = targets[0];
+    const result: CombatActionResult = {
+        type: 'attack',
+        success: true,
+        actor: { id: actor.id, name: actor.name },
+        target: firstTarget
+            ? {
+                id: firstTarget.id, name: firstTarget.name,
+                hpBefore: firstAttack?.attack.hpBefore ?? firstTarget.hp,
+                hpAfter: firstTarget.hp, maxHp: firstTarget.maxHp
+            }
+            : { id: actor.id, name: actor.name, hpBefore: actor.hp, hpAfter: actor.hp, maxHp: actor.maxHp },
+        defeated: firstTarget ? firstTarget.hp <= 0 : false,
+        damage: firstAttack?.attack.hpLost,
+        message: report.message,
+        detailedBreakdown: output
+    };
+
+    return { report, result, output };
+}

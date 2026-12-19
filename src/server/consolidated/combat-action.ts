@@ -20,6 +20,9 @@ import { CombatEngine } from '../../engine/combat/engine.js';
 
 const ACTIONS = [
     'attack', 'heal', 'move', 'disengage', 'cast_spell', 'dash', 'dodge', 'help', 'ready',
+    // P7.4 — Lyrian Chronicles v0.13.3 ability use (resolveLyrianAbility
+    // pipeline; cast_spell is the alias on Lyrian encounters).
+    'use_ability',
     // P6.7 — Lyrian Chronicles v0.13.3 actions (rulebook §Actions in combat).
     'block', 'defend', 'prepare', 'retreat', 'stand', 'crawl', 'push', 'grapple',
     'interact_object', 'drop_object', 'grab_ally', 'aurasense', 'mount', 'dismount',
@@ -104,6 +107,25 @@ const ReadySchema = z.object({
     actorId: z.string(),
     readiedAction: z.string().describe('Description of the readied action'),
     trigger: z.string().describe('Trigger condition for the readied action')
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// P7.4 — LYRIAN ABILITY USE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * combat_action:use_ability — the Lyrian ability pipeline (P7.1-P7.3 engines
+ * via executeLyrianAbilityUse). All ability fields (abilityName, targets,
+ * attack spec, cost declarations, Overcharge, seed) ride
+ * lyrianActionExtraFields, declared once in combat-lyrian-actions.ts.
+ */
+const UseAbilitySchema = z.object({
+    action: z.literal('use_ability'),
+    encounterId: z.string(),
+    actorId: z.string(),
+    // abilityName + every ability field ride lyrianActionExtraFields
+    // (declared once in combat-lyrian-actions.ts).
+    ...lyrianActionExtraFields
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -257,6 +279,20 @@ const definitions: Record<CombatAction, ActionDefinition> = {
         schema: CastSpellSchema,
         handler: async (params: z.infer<typeof CastSpellSchema>, ctx?: SessionContext) => {
             if (!ctx) throw new Error('No session context');
+            // P7.4: on a Lyrian encounter cast_spell IS use_ability — the spell
+            // name is the ability query (Lyrian catalog, P7.1-P7.3 pipeline).
+            // Legacy encounters keep the 5e spell path until P12.4.
+            if (getEncounterRuleset(params.encounterId, ctx.sessionId) === 'lyrian') {
+                const result = await handleExecuteCombatAction({
+                    encounterId: params.encounterId,
+                    action: 'use_ability',
+                    actorId: params.actorId,
+                    abilityName: params.spellName,
+                    targetId: params.targetId,
+                    targetIds: params.targetIds
+                }, ctx);
+                return extractResultData(result, 'use_ability');
+            }
             const result = await handleExecuteCombatAction({
                 encounterId: params.encounterId,
                 action: 'cast_spell',
@@ -269,6 +305,17 @@ const definitions: Record<CombatAction, ActionDefinition> = {
             return extractResultData(result, 'cast_spell');
         },
         aliases: ['cast', 'spell', 'magic', 'invoke']
+    },
+
+    use_ability: {
+        schema: UseAbilitySchema,
+        handler: async (params: Record<string, unknown>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const result = await handleExecuteCombatAction({ ...params }, ctx);
+            return extractResultData(result, 'use_ability');
+        },
+        aliases: ['cast_ability', 'ability'],
+        description: 'Use a Lyrian ability (P7.4) — AP/RP/Mana costs, once-per-round families, Secret Art/Miracle caps, Potency saves, Lyrian attacks, Upkeep/Concentration/Stance/Song/Transformation/Domain registration'
     },
 
     dash: {
@@ -545,6 +592,26 @@ An attack outside the attacker's own turn uses its reaction (one per round).
 🔮 CAST_SPELL (minimal call):
 { action: "cast_spell", encounterId, actorId, spellName, targetId }
 Validates spell, rolls damage, applies effects, handles saves - all automatic.
+On a LYRIAN encounter cast_spell IS use_ability (the spell name is the ability query).
+
+🧙 USE_ABILITY (P7.4 — Lyrian encounters; rulebook §Secret Arts, §Miracles, keywords):
+{ action: "use_ability", encounterId, actorId, abilityName, targetIds? }
+Resolves the Lyrian ability through the P7.1-P7.3 pipeline (resolveLyrianAbility):
+- Costs: AP/RP/Mana deducted from the participant's pools (choice/variable costs,
+  Prone +1 AP/RP, Circuit first-use mana reduction, Overcharge extra spend).
+- Cooldowns: once per round per upgrade family (Fireball = Fireball II), Rapid
+  bypasses, Half Rapid is once per creature; Secret Art/Esoteric Art share ONE use
+  per encounter; 1 Miracle per encounter.
+- Saves: Potency (11 + Focus + potencyBonus) vs the target's 2d10 + Toughness.
+- Attacks: attack-based abilities route through the Lyrian attack resolver
+  (Blanketing/Scatter/Salvo, multi-attack abilities, AoE via targetIds —
+  default: every other participant).
+- Persistent effects registered: Upkeep (paid at the start of each turn or it
+  ends), Concentration (max 1 per character, 0 AP drop/swap), Stance/Song/
+  Transformation exclusivity slots, Domain (max 1 per location).
+Overrides: attackType/damageType/attackCount/isTwoHanded (text heuristics),
+potencyBonus, apToSpend/rpToSpend/manaToSpend ('X' costs), overchargeAp/
+overchargeMana, seed. Aliases: cast_ability/ability→use_ability.
 
 💚 SUPPORT:
 - heal - Restore HP to a target
@@ -569,15 +636,15 @@ Validates spell, rolls damage, applies effects, handles saves - all automatic.
 - Grunts only: retreat (1 AP), stride (1 AP, double speed) — once per turn
 - Shared names (move/disengage/dodge/prepare/retreat) route by the encounter ruleset — legacy 5e encounters keep their old behaviour.
 
-Aliases: hit/strike→attack, cast/spell→cast_spell, sprint→dash, evade→dodge, guard→block, shove→push, conceal→hide, escape/flee→escape_map.`,
+Aliases: hit/strike→attack, cast/spell→cast_spell (use_ability on Lyrian encounters), cast_ability/ability→use_ability, sprint→dash, evade→dodge, guard→block, shove→push, conceal→hide, escape/flee→escape_map.`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
         encounterId: z.string().describe('Encounter ID'),
         actorId: z.string().describe('ID of the acting character'),
-        // P6.7: targetId/targetPosition/damageType/trigger/readiedAction-adjacent
-        // fields come from lyrianActionExtraFields (spread at the end).
-        targetIds: z.array(z.string()).optional().describe('Multiple targets (AoE spells)'),
+        // P6.7: targetId/targetIds/targetPosition/damageType/trigger + P7.4
+        // ability fields (abilityName, attack spec, cost declarations) come
+        // from lyrianActionExtraFields (spread at the end).
         attackBonus: z.number().optional().describe('Attack bonus modifier'),
         dc: z.number().optional().describe('DC for the attack'),
         damage: z.union([z.number(), z.string()]).optional().describe('Damage amount or dice'),

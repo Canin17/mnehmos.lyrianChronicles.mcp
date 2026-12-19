@@ -55,10 +55,47 @@ export function createAura(
         startedAt: request.currentRound,
         maxDuration: request.maxDuration,
         requiresConcentration: request.requiresConcentration,
+        effectKind: request.effectKind,
+        location: request.location,
     };
 
     auraRepo.create(aura);
     return aura;
+}
+
+/**
+ * P7.4 Domain exclusivity — "A domain area spell. Only one domain area may
+ * be active at a location at a time." A new Domain replaces the previous
+ * one at its location: every active Domain aura at `location` is ended and
+ * returned (the caller reports the replacement). Location keys default to
+ * the owner id when the aura carries none.
+ */
+export function replaceDomainAurasAtLocation(
+    location: string,
+    auraRepo: AuraRepository
+): AuraState[] {
+    const replaced = auraRepo.findAll().filter(
+        aura => aura.effectKind === 'domain'
+            && (aura.location ?? aura.ownerId) === location
+    );
+    for (const aura of replaced) auraRepo.delete(aura.id);
+    return replaced;
+}
+
+/**
+ * P7.4 Song exclusivity — "A character can only have 1 Song active at the
+ * same time." A new Song replaces the owner's previous Song aura; the
+ * replaced auras are returned (the caller reports the replacement).
+ */
+export function replaceOwnerSongAuras(
+    ownerId: string,
+    auraRepo: AuraRepository
+): AuraState[] {
+    const replaced = auraRepo.findAll().filter(
+        aura => aura.effectKind === 'song' && aura.ownerId === ownerId
+    );
+    for (const aura of replaced) auraRepo.delete(aura.id);
+    return replaced;
 }
 
 /**

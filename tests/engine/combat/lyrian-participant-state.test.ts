@@ -59,6 +59,7 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     usedAbilitiesThisRound: ['Throw Rock'],
     usedHalfRapidTargets: { 'half-rapid-1': ['hero-1', 'hero-2'] },
     usedSecretArtThisEncounter: true, usedMiracleThisEncounter: false,
+    circuitReductionUsed: true,
     activeStance: 'Bear Stance', activeSong: null, activeTransformation: 'Dire Shape',
     activeUpkeeps: [
         { id: 'upkeep-1', name: 'Grapple', apCost: 4 },
@@ -148,6 +149,8 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.usedHalfRapidTargets).toEqual({});
         expect(p.usedSecretArtThisEncounter).toBe(false);
         expect(p.usedMiracleThisEncounter).toBe(false);
+        // P7.4: Circuit first-use reduction is once per combat.
+        expect(p.circuitReductionUsed).toBe(false);
         expect(p.activeStance).toBeNull();
         expect(p.activeSong).toBeNull();
         expect(p.activeTransformation).toBeNull();

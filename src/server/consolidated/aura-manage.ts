@@ -22,6 +22,8 @@ import {
     checkAuraEffectsForTarget,
     expireOldAuras,
     getAurasAtPosition,
+    replaceDomainAurasAtLocation,
+    replaceOwnerSongAuras,
 } from '../../engine/magic/aura.js';
 import { startConcentration, breakConcentration } from '../../engine/magic/concentration.js';
 import { AuraTriggerSchema } from '../../schema/aura.js';
@@ -77,7 +79,16 @@ const CreateSchema = z.object({
     effects: z.array(AuraEffectSchema).describe('Array of effects'),
     currentRound: z.number().int().min(1).describe('Current combat round'),
     maxDuration: z.number().int().optional().describe('Max duration in rounds'),
-    requiresConcentration: z.boolean().default(false)
+    requiresConcentration: z.boolean().default(false),
+    // P7.4 — Lyrian exclusivity kinds:
+    // Domain: "A domain area spell. Only one domain area may be active at a
+    // location at a time." — a new Domain replaces the previous one at its
+    // location. Song: "A character can only have 1 Song active at the same
+    // time." — a new Song replaces the owner's previous Song.
+    kind: z.enum(['aura', 'domain', 'song']).optional()
+        .describe('Lyrian effect kind (default aura): domain = max 1 per location (replaces the previous Domain there), song = max 1 per character (replaces the owner\'s previous Song)'),
+    location: z.string().optional()
+        .describe('Domain location key (default: the owner id) — Domain exclusivity is per location')
 });
 
 const ListSchema = z.object({
@@ -125,6 +136,22 @@ async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<object>
         return { error: true, message: `Character ${args.ownerId} not found` };
     }
 
+    // P7.4 Lyrian exclusivity — a new Domain/Song replaces the previous one:
+    // Domain "Only one domain area may be active at a location at a time"
+    // (location defaults to the owner id); Song "A character can only have
+    // 1 Song active at the same time" (per owner).
+    const kind = args.kind ?? 'aura';
+    const location = args.location ?? args.ownerId;
+    let replacedDomains: { id: string; spellName: string }[] = [];
+    let replacedSongs: { id: string; spellName: string }[] = [];
+    if (kind === 'domain') {
+        replacedDomains = replaceDomainAurasAtLocation(location, auraRepo)
+            .map(aura => ({ id: aura.id, spellName: aura.spellName }));
+    } else if (kind === 'song') {
+        replacedSongs = replaceOwnerSongAuras(args.ownerId, auraRepo)
+            .map(aura => ({ id: aura.id, spellName: aura.spellName }));
+    }
+
     // If aura requires concentration, start concentration
     if (args.requiresConcentration) {
         startConcentration(
@@ -151,8 +178,25 @@ async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<object>
         effects: args.effects,
         currentRound: args.currentRound,
         maxDuration: args.maxDuration,
-        requiresConcentration: args.requiresConcentration
+        requiresConcentration: args.requiresConcentration,
+        effectKind: kind,
+        location: kind === 'domain' ? location : undefined
     }, auraRepo);
+
+    const exclusivityNotes: string[] = [];
+    if (kind === 'domain') {
+        exclusivityNotes.push(
+            replacedDomains.length > 0
+                ? `Domain exclusivity: replaced ${replacedDomains.map(aura => `"${aura.spellName}"`).join(', ')} at location ${location} ("Only one domain area may be active at a location at a time")`
+                : `Domain exclusivity: first Domain at location ${location}`
+        );
+    } else if (kind === 'song') {
+        exclusivityNotes.push(
+            replacedSongs.length > 0
+                ? `Song exclusivity: replaced ${replacedSongs.map(aura => `"${aura.spellName}"`).join(', ')} ("A character can only have 1 Song active at the same time")`
+                : `Song exclusivity: first Song for ${character.name}`
+        );
+    }
 
     return {
         success: true,
@@ -163,7 +207,12 @@ async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<object>
         radius: aura.radius,
         effectCount: aura.effects.length,
         requiresConcentration: aura.requiresConcentration,
-        message: `Created aura "${aura.spellName}" for ${character.name}`
+        effectKind: kind,
+        location: kind === 'domain' ? location : undefined,
+        replacedDomains: kind === 'domain' ? replacedDomains : undefined,
+        replacedSongs: kind === 'song' ? replacedSongs : undefined,
+        message: `Created aura "${aura.spellName}" for ${character.name}` +
+            (exclusivityNotes.length > 0 ? ` — ${exclusivityNotes.join('; ')}` : '')
     };
 }
 
@@ -185,7 +234,10 @@ async function handleList(): Promise<object> {
             affectsSelf: a.affectsSelf,
             affectsAllies: a.affectsAllies,
             affectsEnemies: a.affectsEnemies,
-            effectCount: a.effects.length
+            effectCount: a.effects.length,
+            // P7.4: Lyrian Domain/Song exclusivity state.
+            effectKind: a.effectKind ?? 'aura',
+            location: a.location
         }))
     };
 }
@@ -418,7 +470,15 @@ EFFECT TRIGGERS:
 WORKFLOW:
 1. create - Create aura when spell is cast
 2. process - Process effects on trigger events
-3. expire - Check for duration expiration each round`,
+3. expire - Check for duration expiration each round
+
+🔮 LYRIAN EXCLUSIVITY (P7.4 — create with kind):
+- kind: "domain" — "A domain area spell. Only one domain area may be active at a
+  location at a time." A new Domain REPLACES the previous Domain at its location
+  (location key, default: the owner id). The replaced auras are reported.
+- kind: "song" — "A character can only have 1 Song active at the same time."
+  A new Song REPLACES the owner's previous Song aura.
+- Default kind "aura" — no exclusivity (legacy behaviour).`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -437,6 +497,9 @@ WORKFLOW:
         currentRound: z.number().optional(),
         maxDuration: z.number().optional(),
         requiresConcentration: z.boolean().optional(),
+        // P7.4: Lyrian Domain/Song exclusivity.
+        kind: z.enum(['aura', 'domain', 'song']).optional(),
+        location: z.string().optional(),
         trigger: z.string().optional()
     })
 };
