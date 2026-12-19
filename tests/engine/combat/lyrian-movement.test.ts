@@ -842,3 +842,38 @@ describe('schema surfaces (P6.6)', () => {
         expect(token.draggingAllyId).toBe('ally-1');
     });
 });
+// ═══════════════════════════════════════════════════════════════════════════
+// AUDIT P0-1 — movementRemaining seed: Lyrian p.speed (20), not legacy 30
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('AUDIT P0-1 — Lyrian movementRemaining seeds from speed (20 ft)', () => {
+    it('a Lyrian participant with speed: 20 and no movementSpeed gets movementRemaining === 20 at combat start', () => {
+        const engine = makeEngine();
+        engine.startEncounter([
+            heroParticipant({ speed: 20, movementSpeed: undefined }),
+            gruntParticipant({ speed: 20 })
+        ]);
+        expect(participant(engine, 'hero').movementRemaining).toBe(20);
+        expect(participant(engine, 'grunt-1').movementRemaining).toBe(20);
+    });
+
+    it('the turn-start reset reseeds from speed (not the legacy 30)', () => {
+        const engine = makeEngine();
+        engine.startEncounter([heroParticipant({ speed: 20 }), gruntParticipant({ speed: 20 })]);
+        const grunt = participant(engine, 'grunt-1');
+        grunt.movementRemaining = 0;
+        // Hero (initiative 20) acts, then the turn passes to the grunt (19).
+        engine.nextTurnWithConditions();
+        expect(grunt.movementRemaining).toBe(20);
+    });
+
+    it('legacy 5e encounters keep the movementSpeed ?? 30 seed', () => {
+        const engine = makeEngine();
+        engine.startEncounter([{
+            id: 'knight', name: 'Knight', initiativeBonus: 0, initiative: 15,
+            hp: 30, maxHp: 30, conditions: [], isEnemy: false,
+            movementSpeed: 30, position: { x: 0, y: 0 }
+        } as CombatParticipant]);
+        expect(participant(engine, 'knight').movementRemaining).toBe(30);
+    });
+});

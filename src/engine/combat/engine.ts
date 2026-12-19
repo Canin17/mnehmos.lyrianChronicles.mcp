@@ -46,6 +46,23 @@ import {
 import { findLyrianAbility } from '../../content/lyrian-catalog.js';
 
 /**
+ * AUDIT P0-1: the movement seed for a participant's movementRemaining.
+ *
+ * Lyrian encounters seed from the Lyrian derived `speed` (canon default
+ * LYRIAN_DEFAULT_SPEED_FT = 20 ft), preferring it over the legacy 5e
+ * `movementSpeed`. Legacy encounters keep `movementSpeed ?? 30` so the 5e
+ * tests stay green.
+ */
+function lyrianAwareMovementSeed(
+    p: { speed?: number; movementSpeed?: number },
+    lyrian: boolean | undefined
+): number {
+    return lyrian
+        ? (p.speed ?? p.movementSpeed ?? LYRIAN_DEFAULT_SPEED_FT)
+        : (p.movementSpeed ?? 30);
+}
+
+/**
  * Character interface for combat participants
  *
  * D&D 5e legendary creature properties:
@@ -486,7 +503,8 @@ export class CombatEngine {
                 ? Math.max(0, this.rng.roll('1d4') + lyrianInitiativeBonus(p))
                 : this.rng.d20(p.initiativeBonus),
             isEnemy: p.isEnemy ?? this.detectIsEnemy(p.id, p.name),
-            movementRemaining: p.movementSpeed ?? 30,
+            // AUDIT P0-1: Lyrian encounters seed from p.speed (default 20).
+            movementRemaining: lyrianAwareMovementSeed(p, ruleset === 'lyrian'),
             actionUsed: false,
             bonusActionUsed: false,
             spellsCast: {},
@@ -589,7 +607,8 @@ export class CombatEngine {
                 legendaryActionsRemaining: p.legendaryActions ?? p.legendaryActionsRemaining,
                 legendaryResistancesRemaining: p.legendaryResistances ?? p.legendaryResistancesRemaining,
                 // Initialize resources
-                movementRemaining: p.movementSpeed ?? 30,
+                // AUDIT P0-1: Lyrian encounters seed from p.speed (default 20).
+                movementRemaining: lyrianAwareMovementSeed(p, ruleset === 'lyrian'),
                 actionUsed: false,
                 bonusActionUsed: false,
                 spellsCast: {},
@@ -802,7 +821,8 @@ export class CombatEngine {
             if (action.grantMovement) {
                 // "may immediately move up to their Speed"
                 for (const t of targets) {
-                    const speed = t.speed ?? t.movementSpeed ?? 30;
+                    // AUDIT P0-1: ruleset-correct speed seed.
+                    const speed = lyrianAwareMovementSeed(t, this.state?.ruleset === 'lyrian');
                     t.movementRemaining = Math.max(t.movementRemaining ?? 0, speed);
                     breakdown.push(`${action.name}: ${t.name} may immediately move up to their Speed (${speed} ft)`);
                 }
@@ -1684,7 +1704,11 @@ export class CombatEngine {
         participant.actionUsed = false;
         participant.bonusActionUsed = false;
         participant.spellsCast = {};
-        participant.movementRemaining = participant.movementSpeed ?? 30;
+        // AUDIT P0-1: Lyrian turn-start reseeds from p.speed (default 20),
+        // legacy from movementSpeed ?? 30.
+        participant.movementRemaining = lyrianAwareMovementSeed(
+            participant, this.state?.ruleset === 'lyrian'
+        );
         // P6.1 (rulebook-0.13.3.md "AP and RP"): "At the start of combat and
         // at the beginning of each Heroic character's turn, they regain AP up
         // to their max." Defend's free Dodge/Block and the Dual Wield off-hand
@@ -1744,7 +1768,11 @@ export class CombatEngine {
             return { ok: false, error: econ.error || 'Action already used this turn' };
         }
 
-        const baseSpeed = participant.movementSpeed ?? 30;
+        // AUDIT P0-1: Dash adds the ruleset-correct base speed (Lyrian
+        // p.speed ?? 20, legacy movementSpeed ?? 30).
+        const baseSpeed = lyrianAwareMovementSeed(
+            participant, this.state?.ruleset === 'lyrian'
+        );
         const currentRemaining = participant.movementRemaining ?? baseSpeed;
         participant.movementRemaining = currentRemaining + baseSpeed;
         participant.hasDashed = true;
