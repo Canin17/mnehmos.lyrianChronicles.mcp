@@ -8,6 +8,11 @@
  * - get_scroll_use_dc -> action: 'get_dc'
  * - get_scroll_details -> action: 'get'
  * - check_scroll_usability -> action: 'check'
+ *
+ * P7.5 — Lyrian Talismans & single-use consumables replace the 5e spell
+ * scrolls: create_talisman / inspect_talisman / activate_talisman wire the
+ * P7.5 engine (engine/magic/scroll.ts). The legacy 5e actions above stay as
+ * the transitional fallback until Phase 12.4.
  */
 
 import { z } from 'zod';
@@ -23,6 +28,9 @@ import {
     getScrollDetails,
     checkScrollUsability,
     rollArcanaCheck,
+    createTalismanFromCatalog,
+    inspectTalisman,
+    activateTalisman,
 } from '../../engine/magic/scroll.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 
@@ -30,7 +38,10 @@ import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/a
 // CONSTANTS & ENUMS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['use', 'create', 'identify', 'get_dc', 'get', 'check'] as const;
+const ACTIONS = [
+    'use', 'create', 'identify', 'get_dc', 'get', 'check',
+    'create_talisman', 'inspect_talisman', 'activate_talisman'
+] as const;
 type ScrollAction = typeof ACTIONS[number];
 
 const SpellcastingClassEnum = z.enum([
@@ -99,6 +110,38 @@ const CheckSchema = z.object({
     action: z.literal('check'),
     characterId: z.string().describe('Character to check'),
     scrollItemId: z.string().describe('Item ID of the scroll')
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// LYRIAN TALISMAN ACTIONS (P7.5)
+// ───────────────────────────────────────────────────────────────────────────
+
+const CreateTalismanSchema = z.object({
+    action: z.literal('create_talisman'),
+    catalogSlug: z.string().optional()
+        .describe("Catalog item slug/id/name (e.g. 'locking-seal'); omit for a custom talisman"),
+    name: z.string().min(1).optional()
+        .describe('Custom talisman name (required without catalogSlug)'),
+    abilitySlug: z.string().optional()
+        .describe('Ability the talisman activates (custom talismans)'),
+    activationCost: z.string().optional()
+        .describe('Activation cost text, e.g. "4 AP" (defaults to the catalog value)'),
+    climValue: z.number().int().min(0).optional().describe('Clim price (defaults to the catalog cost)'),
+    burden: z.number().int().min(0).optional().describe('Lyrian burden value (defaults to the catalog burden)'),
+    description: z.string().optional().describe('Custom description')
+});
+
+const InspectTalismanSchema = z.object({
+    action: z.literal('inspect_talisman'),
+    talismanItemId: z.string().describe('Item ID of the talisman')
+});
+
+const ActivateTalismanSchema = z.object({
+    action: z.literal('activate_talisman'),
+    characterId: z.string().describe('Character activating the talisman'),
+    talismanItemId: z.string().describe('Item ID of the talisman'),
+    ap: z.number().int().min(0).optional().describe('Current AP pool (validated against the talisman cost)'),
+    rp: z.number().int().min(0).optional().describe('Current RP pool (validated against the talisman cost)')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -331,6 +374,118 @@ async function handleCheck(args: z.infer<typeof CheckSchema>): Promise<object> {
     };
 }
 
+// ───────────────────────────────────────────────────────────────────────────
+// LYRIAN TALISMAN HANDLERS (P7.5)
+// ───────────────────────────────────────────────────────────────────────────
+
+async function handleCreateTalisman(args: z.infer<typeof CreateTalismanSchema>): Promise<object> {
+    const { itemRepo } = ensureDb();
+
+    // Throws (unknown/non-talisman catalog entry, unparseable cost, missing
+    // custom fields) → router formatMcpError → isError → unit-of-work rollback.
+    const creation = createTalismanFromCatalog(args.catalogSlug, {
+        name: args.name,
+        abilitySlug: args.abilitySlug,
+        activationCost: args.activationCost,
+        climValue: args.climValue,
+        burden: args.burden,
+        description: args.description
+    });
+
+    const now = new Date().toISOString();
+    const item = {
+        ...creation.item,
+        id: randomUUID(),
+        createdAt: now,
+        updatedAt: now
+    };
+    itemRepo.create(item);
+
+    const cost = creation.talisman.activationCost;
+    return {
+        success: true,
+        itemId: item.id,
+        talismanId: creation.talisman.id,
+        name: creation.talisman.name,
+        catalogSlug: creation.talisman.catalogSlug,
+        abilitySlug: creation.talisman.abilitySlug,
+        activationCost: cost,
+        climValue: creation.talisman.climValue,
+        burden: creation.talisman.burden,
+        singleUse: true,
+        message: `Created Lyrian talisman "${creation.talisman.name}" (${cost.amount} ${cost.resource} to activate)`
+    };
+}
+
+async function handleInspectTalisman(args: z.infer<typeof InspectTalismanSchema>): Promise<object> {
+    const { itemRepo } = ensureDb();
+
+    const item = itemRepo.findById(args.talismanItemId);
+    if (!item) {
+        return { error: true, message: `Talisman item ${args.talismanItemId} not found` };
+    }
+
+    const inspection = inspectTalisman(item);
+    if (!inspection.valid || !inspection.talisman) {
+        return { error: true, message: inspection.error ?? 'Invalid talisman' };
+    }
+
+    const t = inspection.talisman;
+    return {
+        success: true,
+        id: t.id,
+        itemId: item.id,
+        catalogSlug: t.catalogSlug,
+        name: t.name,
+        abilitySlug: t.abilitySlug,
+        activationCost: t.activationCost,
+        climValue: t.climValue,
+        burden: t.burden,
+        singleUse: t.singleUse,
+        description: t.description,
+        value: item.value,
+        message: `${t.name}: activate for ${t.activationCost.amount} ${t.activationCost.resource}`
+            + (t.abilitySlug ? `, triggers ${t.abilitySlug}` : '')
+            + ' (single-use)'
+    };
+}
+
+async function handleActivateTalisman(args: z.infer<typeof ActivateTalismanSchema>): Promise<object> {
+    const { characterRepo, itemRepo, inventoryRepo } = ensureDb();
+
+    const character = characterRepo.findById(args.characterId);
+    if (!character) {
+        return { error: true, message: `Character ${args.characterId} not found` };
+    }
+
+    const item = itemRepo.findById(args.talismanItemId);
+    if (!item) {
+        return { error: true, message: `Talisman item ${args.talismanItemId} not found` };
+    }
+
+    const result = activateTalisman(character, item, inventoryRepo, {
+        ap: args.ap,
+        rp: args.rp
+    });
+
+    return {
+        success: result.success,
+        consumed: result.consumed,
+        requiresCheck: result.requiresCheck,
+        reason: result.reason,
+        talismanName: result.talisman?.name,
+        activationCost: result.activationCost,
+        apSpent: result.apSpent,
+        rpSpent: result.rpSpent,
+        apRemaining: result.apRemaining,
+        rpRemaining: result.rpRemaining,
+        abilitySlug: result.talisman?.abilitySlug,
+        abilityName: result.abilityName,
+        characterName: character.name,
+        message: result.message
+    };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION ROUTER
 // ═══════════════════════════════════════════════════════════════════════════
@@ -371,6 +526,24 @@ const definitions: Record<ScrollAction, ActionDefinition> = {
         handler: handleCheck,
         aliases: ['usability', 'can_use'],
         description: 'Check if character can use scroll'
+    },
+    create_talisman: {
+        schema: CreateTalismanSchema,
+        handler: handleCreateTalisman,
+        aliases: ['new_talisman', 'craft_talisman'],
+        description: 'Create a Lyrian talisman (catalog or custom) — single-use consumable'
+    },
+    inspect_talisman: {
+        schema: InspectTalismanSchema,
+        handler: handleInspectTalisman,
+        aliases: ['examine_talisman'],
+        description: 'Inspect a Lyrian talisman (activation cost, burden, ability)'
+    },
+    activate_talisman: {
+        schema: ActivateTalismanSchema,
+        handler: handleActivateTalisman,
+        aliases: ['use_talisman'],
+        description: 'Activate a Lyrian talisman (AP/RP cost, single-use consumption)'
     }
 };
 
@@ -386,9 +559,15 @@ const router = createActionRouter({
 
 export const ScrollManageTool = {
     name: 'scroll_manage',
-    description: `Manage spell scrolls - D&D 5e rules for creation, identification, and usage.
+    description: `Manage spell scrolls and Lyrian Talismans — 5e scroll rules plus Lyrian Chronicles v0.13.3 single-use consumables.
 
-📜 SCROLL WORKFLOW:
+🧿 LYRIAN TALISMANS (P7.5 — replace 5e spell scrolls):
+1. create_talisman - catalog talisman (e.g. locking-seal) or custom (name + activationCost)
+2. inspect_talisman - activation cost (AP/RP), burden, Clim value, ability
+3. activate_talisman - pay the AP/RP activation cost, talisman is CONSUMED (single-use)
+No Arcana checks, no spell slots, no class lists — cost validation only.
+
+📜 5e SCROLL WORKFLOW (legacy, until Phase 12.4):
 1. create - DM creates scroll item (spell, level, DC, attack bonus)
 2. identify - Character identifies via Arcana check or Identify spell
 3. check - Check if character can use (spell on class list?)
@@ -403,12 +582,12 @@ export const ScrollManageTool = {
 Level 0-1: DC 13, +5 attack | Level 2-3: DC 13-15, +5-7
 Level 4-5: DC 15-17, +7-9 | Level 6+: DC 17+, +9+
 
-Actions: use, create, identify, get_dc, get, check
-Aliases: cast→use, craft→create, id→identify`,
+Actions: use, create, identify, get_dc, get, check, create_talisman, inspect_talisman, activate_talisman
+Aliases: cast→use, craft→create, id→identify, craft_talisman→create_talisman, use_talisman→activate_talisman`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
-        action: z.string().describe('Action: use, create, identify, get_dc, get, check'),
-        characterId: z.string().optional().describe('Character ID (for use, identify, get_dc, check)'),
+        action: z.string().describe('Action: use, create, identify, get_dc, get, check, create_talisman, inspect_talisman, activate_talisman'),
+        characterId: z.string().optional().describe('Character ID (for use, identify, get_dc, check, activate_talisman)'),
         scrollItemId: z.string().optional().describe('Scroll item ID'),
         spellName: z.string().optional().describe('Spell name (for create)'),
         spellLevel: z.number().optional().describe('Spell level 0-9 (for create)'),
@@ -419,7 +598,17 @@ Aliases: cast→use, craft→create, id→identify`,
         description: z.string().optional(),
         useIdentifySpell: z.boolean().optional(),
         targetId: z.string().optional(),
-        targetPoint: z.object({ x: z.number(), y: z.number() }).optional()
+        targetPoint: z.object({ x: z.number(), y: z.number() }).optional(),
+        // Lyrian talisman fields (P7.5)
+        name: z.string().optional().describe('Talisman name (custom talismans, for create_talisman)'),
+        catalogSlug: z.string().optional().describe('Catalog item slug for create_talisman (e.g. locking-seal)'),
+        abilitySlug: z.string().optional().describe('Ability the talisman activates (custom talismans)'),
+        activationCost: z.string().optional().describe('Talisman activation cost text, e.g. "4 AP"'),
+        climValue: z.number().optional().describe('Talisman Clim price (custom talismans)'),
+        burden: z.number().optional().describe('Talisman burden value (custom talismans)'),
+        talismanItemId: z.string().optional().describe('Talisman item ID (for inspect_talisman, activate_talisman)'),
+        ap: z.number().optional().describe('Current AP pool (for activate_talisman cost validation)'),
+        rp: z.number().optional().describe('Current RP pool (for activate_talisman cost validation)')
     })
 };
 

@@ -4,6 +4,8 @@ import { SpellcastingClassSchema } from './spell.js';
 /**
  * Scroll Properties Schema
  * Extended properties for scroll items that contain spells
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export const ScrollPropertiesSchema = z.object({
     spellName: z.string().min(1, 'Spell name is required'),
@@ -19,6 +21,8 @@ export type ScrollProperties = z.infer<typeof ScrollPropertiesSchema>;
 
 /**
  * Scroll Usage Validation Request
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export const ScrollUsageValidationSchema = z.object({
     characterId: z.string().describe('Character attempting to use the scroll'),
@@ -37,6 +41,8 @@ export type ScrollUsageValidation = z.infer<typeof ScrollUsageValidationSchema>;
 
 /**
  * Scroll Usage Result
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export const ScrollUsageResultSchema = z.object({
     success: z.boolean().describe('Whether the scroll was used successfully'),
@@ -62,6 +68,8 @@ export type ScrollUsageResult = z.infer<typeof ScrollUsageResultSchema>;
 
 /**
  * Scroll Creation Request
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export const CreateScrollRequestSchema = z.object({
     spellName: z.string().min(1, 'Spell name is required'),
@@ -82,6 +90,8 @@ export type CreateScrollRequest = z.infer<typeof CreateScrollRequestSchema>;
 
 /**
  * Scroll rarity based on spell level
+ *
+ * @deprecated 5e rarity tiers — Lyrian Talismans (P7.5) carry Clim values instead. Remove in Phase 12.4.
  */
 export enum ScrollRarity {
     COMMON = 'common',           // Cantrips
@@ -93,6 +103,8 @@ export enum ScrollRarity {
 
 /**
  * Get scroll rarity based on spell level
+ *
+ * @deprecated 5e rarity tiers. Remove in Phase 12.4.
  */
 export function getScrollRarity(spellLevel: number): ScrollRarity {
     if (spellLevel === 0) return ScrollRarity.COMMON;
@@ -105,6 +117,8 @@ export function getScrollRarity(spellLevel: number): ScrollRarity {
 /**
  * Calculate default scroll DC based on spell level
  * Formula: 13 + spell level (standard for crafted scrolls)
+ *
+ * @deprecated 5e scroll DC. Remove in Phase 12.4.
  */
 export function calculateScrollDC(spellLevel: number): number {
     return 13 + spellLevel;
@@ -113,6 +127,8 @@ export function calculateScrollDC(spellLevel: number): number {
 /**
  * Calculate default scroll attack bonus based on spell level
  * Formula: 5 + spell level (standard for crafted scrolls)
+ *
+ * @deprecated 5e scroll attack bonus. Remove in Phase 12.4.
  */
 export function calculateScrollAttackBonus(spellLevel: number): number {
     return 5 + spellLevel;
@@ -121,6 +137,8 @@ export function calculateScrollAttackBonus(spellLevel: number): number {
 /**
  * Calculate scroll value based on spell level and rarity
  * Based on DMG scroll prices
+ *
+ * @deprecated 5e scroll pricing (Clim table). Remove in Phase 12.4.
  */
 export function calculateScrollValue(spellLevel: number): number {
     const valueLookup: Record<number, number> = {
@@ -137,3 +155,40 @@ export function calculateScrollValue(spellLevel: number): number {
     };
     return valueLookup[spellLevel] || 100;
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN TALISMANS (P7.5) — single-use consumables replacing 5e spell scrolls
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Lyrian Talisman activation cost.
+ * Catalog items carry activationCost as text ("4 AP"); the engine normalizes
+ * it into this shape. AP/RP only — the two turn-economy resources a talisman
+ * activation can spend (v0.13.3 item data; the rulebook is silent).
+ */
+export const LyrianTalismanActivationCostSchema = z.object({
+    resource: z.enum(['AP', 'RP']).describe('Turn-economy resource the activation spends'),
+    amount: z.number().int().min(0).describe('Amount of the resource spent to activate')
+});
+
+export type LyrianTalismanActivationCost = z.infer<typeof LyrianTalismanActivationCostSchema>;
+
+/**
+ * Lyrian Talisman — a single-use consumable replacing the 5e spell scroll.
+ * Stored as the `properties` payload of an item row with type 'talisman'.
+ * Catalog talismans (v0.13.3 items with type 'Talisman', e.g. locking-seal)
+ * and custom talismans share this shape.
+ */
+export const LyrianTalismanSchema = z.object({
+    id: z.string().min(1).describe('Talisman record id (catalog item id, or a fresh UUID for custom talismans)'),
+    catalogSlug: z.string().min(1).describe('Catalog item slug; "custom" for talismans not from the catalog'),
+    name: z.string().min(1),
+    abilitySlug: z.string().optional().describe('Ability the talisman activates, when it triggers one'),
+    activationCost: LyrianTalismanActivationCostSchema,
+    climValue: z.number().int().min(0).describe('Clim price of the talisman'),
+    burden: z.number().int().min(0).describe('Lyrian burden value (carry bulk)'),
+    singleUse: z.literal(true).describe('Talismans are single-use consumables'),
+    description: z.string().optional()
+});
+
+export type LyrianTalisman = z.infer<typeof LyrianTalismanSchema>;

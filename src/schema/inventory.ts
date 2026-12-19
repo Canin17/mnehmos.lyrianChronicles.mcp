@@ -15,7 +15,9 @@ export const ItemSchema = z.object({
         .min(1, 'Item name cannot be empty')
         .refine(s => s.trim().length > 0, 'Item name cannot be whitespace only'),
     description: z.string().optional(),
-    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']),
+    // 'talisman' = Lyrian single-use consumable (P7.5); 'scroll' = legacy 5e
+    // spell scroll, Remove in Phase 12.4.
+    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']),
     weight: z.number().min(0).default(0),
     value: z.number().min(0).max(INVENTORY_LIMITS.MAX_ITEM_VALUE,
         `Item value cannot exceed ${INVENTORY_LIMITS.MAX_ITEM_VALUE.toLocaleString()} Clim`).default(0),

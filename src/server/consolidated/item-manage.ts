@@ -37,7 +37,7 @@ function ensureDb() {
 const CreateSchema = z.object({
     action: z.literal('create'),
     name: z.string().min(1).describe('Item name'),
-    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).describe('Item type'),
+    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).describe('Item type'),
     description: z.string().optional().describe('Item description'),
     weight: z.number().min(0).describe('Item weight in lbs'),
     value: z.number().min(0).describe('Item value in gold pieces'),
@@ -51,13 +51,13 @@ const GetSchema = z.object({
 
 const ListSchema = z.object({
     action: z.literal('list'),
-    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).optional().describe('Filter by item type')
+    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).optional().describe('Filter by item type')
 });
 
 const SearchSchema = z.object({
     action: z.literal('search'),
     name: z.string().optional().describe('Search by name (partial match)'),
-    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).optional().describe('Filter by item type'),
+    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).optional().describe('Filter by item type'),
     minValue: z.number().min(0).optional().describe('Minimum item value'),
     maxValue: z.number().min(0).optional().describe('Maximum item value')
 });
@@ -67,7 +67,7 @@ const UpdateSchema = z.object({
     itemId: z.string().describe('The ID of the item to update'),
     name: z.string().optional(),
     description: z.string().optional(),
-    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).optional(),
+    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).optional(),
     weight: z.number().min(0).optional(),
     value: z.number().min(0).optional(),
     properties: z.record(z.string(), z.any()).optional()
@@ -81,6 +81,7 @@ const DeleteSchema = z.object({
 const CatalogSearchSchema = z.object({
     action: z.literal('catalog_search'),
     query: z.string().optional().describe('Name, source key, or category to search in the pinned Open5e SRD catalog'),
+    // SRD catalog types only — 'talisman' is a Lyrian item type, not an SRD one.
     type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).optional(),
     limit: z.number().int().min(1).max(100).optional().default(20)
 });
@@ -339,7 +340,7 @@ Aliases: new→create, fetch→get, query→search`,
         action: z.string().describe(`Action to perform: ${ACTIONS.join(', ')}`),
         itemId: z.string().optional().describe('Item ID (for get, update, delete)'),
         name: z.string().optional().describe('Item name'),
-        type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).optional().describe('Item type'),
+        type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).optional().describe('Item type'),
         description: z.string().optional().describe('Item description'),
         weight: z.number().optional().describe('Item weight in lbs'),
         value: z.number().optional().describe('Item value in gp'),

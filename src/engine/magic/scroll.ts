@@ -1,19 +1,30 @@
 /**
  * Spell Scroll System - Handles scroll creation, validation, and usage
  * Implements D&D 5e spell scroll rules
+ *
+ * P7.5: Lyrian Chronicles v0.13.3 Talismans & single-use consumables
+ * (createTalismanFromCatalog / inspectTalisman / activateTalisman) replace
+ * the 5e spell scrolls. The legacy 5e functions below stay as the transitional
+ * fallback (scroll_manage legacy actions + tests) until Phase 12.4.
  */
 
+import { randomUUID } from 'crypto';
 import { Character } from '../../schema/character.js';
 import { Item } from '../../schema/inventory.js';
+import { findLyrianItem } from '../../content/lyrian-catalog.js';
 import {
     ScrollProperties,
     ScrollUsageResult,
     calculateScrollDC,
     calculateScrollAttackBonus,
     calculateScrollValue,
-    getScrollRarity
+    getScrollRarity,
+    LyrianTalisman,
+    LyrianTalismanActivationCost,
+    LyrianTalismanSchema
 } from '../../schema/scroll.js';
 import { SpellcastingClass } from '../../schema/spell.js';
+import { getAbility } from './ability-database.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 
 /**
@@ -22,6 +33,8 @@ import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
  * 1. If spell is on character's class list AND they can cast spells of that level: auto-success
  * 2. If spell is on character's class list BUT spell level too high: DC 10 + spell level Arcana check
  * 3. If spell is NOT on character's class list: DC 10 + spell level Arcana check
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function validateScrollUse(
     character: Character,
@@ -86,6 +99,8 @@ export function validateScrollUse(
 /**
  * Roll an Arcana check for scroll use
  * Uses Intelligence modifier + proficiency bonus (if proficient in Arcana)
+ *
+ * @deprecated 5e Arcana check — Lyrian Talismans (P7.5) need no check. Remove in Phase 12.4.
  */
 export function rollArcanaCheck(character: Character): { roll: number; total: number; modifier: number } {
     const roll = Math.floor(Math.random() * 20) + 1;
@@ -106,6 +121,8 @@ export function rollArcanaCheck(character: Character): { roll: number; total: nu
 /**
  * Use a spell scroll
  * Handles validation, Arcana checks, and scroll consumption
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function useSpellScroll(
     character: Character,
@@ -202,6 +219,8 @@ export function useSpellScroll(
 
 /**
  * Create a spell scroll item
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function createSpellScroll(
     spellName: string,
@@ -244,6 +263,8 @@ export function createSpellScroll(
 
 /**
  * Get scroll details from an item
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function getScrollDetails(scroll: Item): {
     valid: boolean;
@@ -284,6 +305,8 @@ export function getScrollDetails(scroll: Item): {
 /**
  * Check if a character can use a specific scroll
  * (Doesn't consume the scroll, just checks)
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function checkScrollUsability(
     character: Character,
@@ -340,6 +363,8 @@ export function checkScrollUsability(
 /**
  * Calculate effective spell DC/attack bonus for a scroll
  * Uses the higher of caster's spellcasting DC or scroll's default DC
+ *
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function getEffectiveScrollDC(
     character: Character,
@@ -380,4 +405,261 @@ function getOrdinalSuffix(n: number): string {
     const s = ['th', 'st', 'nd', 'rd'];
     const v = n % 100;
     return s[(v - 20) % 10] || s[v] || s[0];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN TALISMANS (P7.5) — single-use consumables replacing 5e spell scrolls
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Per-field overrides when creating a talisman (they win over the catalog record). */
+export interface LyrianTalismanOverrides {
+    name?: string;
+    abilitySlug?: string;
+    /** '4 AP' text or a parsed cost; defaults to the catalog activationCost. */
+    activationCost?: string | LyrianTalismanActivationCost;
+    climValue?: number;
+    burden?: number;
+    description?: string;
+}
+
+export interface LyrianTalismanCreation {
+    talisman: LyrianTalisman;
+    /** Item row payload — id/createdAt/updatedAt are assigned by the caller. */
+    item: Omit<Item, 'id' | 'createdAt' | 'updatedAt'>;
+}
+
+/**
+ * Parse a catalog activationCost string ("4 AP", "2 RP") into
+ * {resource, amount}. The rulebook is silent on talisman costs — the
+ * v0.13.3 item data is the source.
+ */
+export function parseTalismanActivationCost(text: string): LyrianTalismanActivationCost {
+    const match = /^\s*(\d+)\s*(AP|RP)\s*$/i.exec(text ?? '');
+    if (!match) {
+        throw new Error(`Cannot parse talisman activation cost "${text}" — expected "<amount> AP" or "<amount> RP"`);
+    }
+    return { resource: match[2].toUpperCase() as 'AP' | 'RP', amount: Number.parseInt(match[1], 10) };
+}
+
+/**
+ * Create a Lyrian talisman (P7.5).
+ * - catalogSlug: a v0.13.3 catalog item (slug/id/name) whose type is
+ *   'Talisman' (v0.13.3 has exactly one: locking-seal). Overrides win.
+ * - catalogSlug omitted: a fully custom talisman — name and activationCost
+ *   are required; climValue/burden default to 0; catalogSlug is 'custom'.
+ * Throws on unknown/non-talisman catalog entries and unparseable costs
+ * (the consolidated tool turns throws into isError responses).
+ */
+export function createTalismanFromCatalog(
+    catalogSlug?: string,
+    overrides: LyrianTalismanOverrides = {}
+): LyrianTalismanCreation {
+    let talisman: LyrianTalisman;
+
+    if (catalogSlug && catalogSlug.trim().length > 0) {
+        const record = findLyrianItem(catalogSlug.trim());
+        if (!record) {
+            throw new Error(`Talisman "${catalogSlug}" not found in the Lyrian v0.13.3 item catalog`);
+        }
+        if (record.type.toLowerCase() !== 'talisman') {
+            throw new Error(`Catalog item "${record.name}" is not a Talisman (type: ${record.type})`);
+        }
+        talisman = {
+            id: record.id,
+            catalogSlug: record.slug,
+            name: overrides.name ?? record.name,
+            abilitySlug: overrides.abilitySlug,
+            activationCost: overrides.activationCost !== undefined
+                ? (typeof overrides.activationCost === 'string'
+                    ? parseTalismanActivationCost(overrides.activationCost)
+                    : overrides.activationCost)
+                : parseTalismanActivationCost(record.activationCost),
+            climValue: overrides.climValue ?? record.cost ?? 0,
+            burden: overrides.burden ?? record.burden ?? 0,
+            singleUse: true,
+            description: overrides.description ?? record.description
+        };
+    } else {
+        if (!overrides.name || overrides.name.trim().length === 0) {
+            throw new Error('Custom talisman requires a name (or pass catalogSlug for a catalog talisman)');
+        }
+        if (overrides.activationCost === undefined) {
+            throw new Error('Custom talisman requires an activationCost (e.g. "4 AP")');
+        }
+        talisman = {
+            id: randomUUID(),
+            catalogSlug: 'custom',
+            name: overrides.name,
+            abilitySlug: overrides.abilitySlug,
+            activationCost: typeof overrides.activationCost === 'string'
+                ? parseTalismanActivationCost(overrides.activationCost)
+                : overrides.activationCost,
+            climValue: overrides.climValue ?? 0,
+            burden: overrides.burden ?? 0,
+            singleUse: true,
+            description: overrides.description
+        };
+    }
+
+    talisman = LyrianTalismanSchema.parse(talisman);
+
+    const item: Omit<Item, 'id' | 'createdAt' | 'updatedAt'> = {
+        name: talisman.name,
+        description: talisman.description
+            ?? `Single-use Lyrian talisman. Activation: ${talisman.activationCost.amount} ${talisman.activationCost.resource}.`,
+        type: 'talisman',
+        // shortcut: burden is the Lyrian carry metric (carried in the payload),
+        // not 5e weight — upgrade if a Lyrian loadout engine claims item weight.
+        weight: 0,
+        value: talisman.climValue,
+        properties: talisman
+    };
+
+    return { talisman, item };
+}
+
+/**
+ * Inspect a talisman item: validate the LyrianTalisman payload.
+ * The Lyrian counterpart of getScrollDetails.
+ */
+export function inspectTalisman(item: Item): {
+    valid: boolean;
+    talisman?: LyrianTalisman;
+    error?: string;
+} {
+    if (item.type !== 'talisman') {
+        return { valid: false, error: `Item "${item.name}" is not a talisman (type: ${item.type})` };
+    }
+
+    const parsed = LyrianTalismanSchema.safeParse(item.properties);
+    if (!parsed.success) {
+        const first = parsed.error.issues[0];
+        return {
+            valid: false,
+            error: `Talisman "${item.name}" has an invalid Lyrian talisman payload: `
+                + `${first?.path.join('.') ?? ''} ${first?.message ?? 'unknown issue'}`.replace(/\s+/gu, ' ').trim()
+        };
+    }
+
+    return { valid: true, talisman: parsed.data };
+}
+
+/** Current AP/RP pools the caller validates the talisman cost against. */
+export interface TalismanActivationResources {
+    /** Current AP pool (defaults to 0 when omitted). */
+    ap?: number;
+    /** Current RP pool (defaults to 0 when omitted). */
+    rp?: number;
+}
+
+export interface TalismanActivationResult {
+    success: boolean;
+    consumed: boolean;
+    /** Always false — talismans skip the 5e spell-slot/class-list/Arcana checks. */
+    requiresCheck: boolean;
+    reason: 'activated' | 'insufficient_ap' | 'insufficient_rp' | 'not_in_inventory' | 'invalid_talisman';
+    talisman?: LyrianTalisman;
+    activationCost?: LyrianTalismanActivationCost;
+    apSpent?: number;
+    rpSpent?: number;
+    apRemaining?: number;
+    rpRemaining?: number;
+    abilitySlug?: string;
+    abilityName?: string;
+    message: string;
+}
+
+/**
+ * Activate a single-use Lyrian talisman.
+ * Validates the AP/RP activation cost against the caller's pools, executes
+ * WITHOUT the 5e spell-slot/class-list/Arcana-DC machinery, and consumes the
+ * talisman. All-or-nothing: an insufficient pool (or a missing talisman)
+ * consumes nothing — the same rule the ability resolver applies to costs.
+ * Pool deduction is REPORTED (apRemaining/rpRemaining), not stored: the
+ * character sheet owns no AP/RP columns (P6.3 keeps them in combat state).
+ */
+export function activateTalisman(
+    character: Character,
+    talismanItem: Item,
+    inventoryRepo: InventoryRepository,
+    resources: TalismanActivationResources = {}
+): TalismanActivationResult {
+    const inspection = inspectTalisman(talismanItem);
+    if (!inspection.valid || !inspection.talisman) {
+        return {
+            success: false,
+            consumed: false,
+            requiresCheck: false,
+            reason: 'invalid_talisman',
+            message: inspection.error ?? 'Invalid talisman'
+        };
+    }
+    const talisman = inspection.talisman;
+
+    const inventory = inventoryRepo.getInventory(character.id);
+    const hasTalisman = inventory.items.some(i => i.itemId === talismanItem.id && i.quantity > 0);
+    if (!hasTalisman) {
+        return {
+            success: false,
+            consumed: false,
+            requiresCheck: false,
+            reason: 'not_in_inventory',
+            talisman,
+            message: `Character does not have talisman "${talisman.name}" in inventory`
+        };
+    }
+
+    const cost = talisman.activationCost;
+    const apPool = resources.ap ?? 0;
+    const rpPool = resources.rp ?? 0;
+
+    if (cost.resource === 'AP' && apPool < cost.amount) {
+        return {
+            success: false,
+            consumed: false,
+            requiresCheck: false,
+            reason: 'insufficient_ap',
+            talisman,
+            activationCost: cost,
+            apRemaining: apPool,
+            message: `${talisman.name} costs ${cost.amount} AP — only ${apPool} AP available. Talisman not consumed.`
+        };
+    }
+    if (cost.resource === 'RP' && rpPool < cost.amount) {
+        return {
+            success: false,
+            consumed: false,
+            requiresCheck: false,
+            reason: 'insufficient_rp',
+            talisman,
+            activationCost: cost,
+            rpRemaining: rpPool,
+            message: `${talisman.name} costs ${cost.amount} RP — only ${rpPool} RP available. Talisman not consumed.`
+        };
+    }
+
+    // Consume the single-use talisman.
+    inventoryRepo.removeItem(character.id, talismanItem.id, 1);
+
+    const abilityName = talisman.abilitySlug
+        ? getAbility(talisman.abilitySlug)?.ability.name
+        : undefined;
+
+    return {
+        success: true,
+        consumed: true,
+        requiresCheck: false,
+        reason: 'activated',
+        talisman,
+        activationCost: cost,
+        apSpent: cost.resource === 'AP' ? cost.amount : 0,
+        rpSpent: cost.resource === 'RP' ? cost.amount : 0,
+        apRemaining: apPool - (cost.resource === 'AP' ? cost.amount : 0),
+        rpRemaining: rpPool - (cost.resource === 'RP' ? cost.amount : 0),
+        abilitySlug: talisman.abilitySlug,
+        abilityName,
+        message: `${character.name} activates ${talisman.name} (${cost.amount} ${cost.resource})`
+            + (abilityName ? ` — ${abilityName} effect` : '')
+            + '. Single-use talisman consumed.'
+    };
 }
