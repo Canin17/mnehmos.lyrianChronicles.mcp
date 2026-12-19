@@ -147,6 +147,19 @@ export const LyrianUpkeepSchema = z.object({
 export type LyrianUpkeep = z.infer<typeof LyrianUpkeepSchema>;
 
 /**
+ * Lyrian encounter phase (P6.2, rulebook-0.13.3.md §Encounter Start):
+ * "After the initiative order has been determined characters may use
+ * Encounter Start abilities." The Encounter Start phase sits between
+ * initiative and Round 1 (one action/ability per character, conflicts
+ * resolving highest-initiative-first). 'concluded' is the Encounter
+ * Conclusion phase (P6.8 encounter-conclusion). Legacy 5e encounters
+ * record no phase.
+ */
+export const LyrianEncounterPhaseSchema = z.enum(['encounter_start', 'active', 'concluded']);
+
+export type LyrianEncounterPhase = z.infer<typeof LyrianEncounterPhaseSchema>;
+
+/**
  * The Lyrian combat-state field shape. Spread into TokenSchema AND the
  * create_encounter / combat_manage tool participant schemas so callers can
  * supply tier/stats at creation time.
@@ -169,10 +182,16 @@ export const LyrianParticipantStateShape = {
     blockGuard: z.number().optional().describe('Guard against a Block reaction (canon: 2 x Toughness + armor/shield block)'),
     armorBlockValue: z.number().optional().describe('Armor Block value contributed to Block reactions'),
     shieldBlockBonus: z.number().optional().describe('Shield block bonus contributed to Block reactions'),
+    armorInitPenalty: z.number().optional()
+        .describe('Armor initiative penalty subtracted from the Agility initiative bonus (Light 1 / Medium 2 / Heavy 3 / Greatshield 1)'),
     potency: z.number().optional().describe('Potency (canon: 11 + Focus)'),
     speed: z.number().optional().describe('Lyrian movement speed in ft (canon base 20)'),
     isDowned: z.boolean().optional().describe('Downed at 0 HP (prone; downed-keyword actions only)'),
     isMortallyWounded: z.boolean().optional().describe('Mortally Wounded at -maxHp HP (no actions; dies at encounter end)'),
+    isSurprised: z.boolean().optional()
+        .describe('Surprise: "considered to have 0 RP until they take their first turn in the battle or are attacked once" (P6.2)'),
+    winsInitiativeTies: z.boolean().optional()
+        .describe('Wins initiative ties — Fooker\'s Alacrity: "moves first if he ties in initiative" (P6.2)'),
     downedCountThisCombat: z.number().optional().describe('Downing episodes this combat — feeds the injury table'),
     usedAbilitiesThisRound: z.array(z.string()).optional()
         .describe('Ids of abilities used this round (once-per-round abilities)'),
@@ -201,7 +220,8 @@ export type LyrianParticipantState = z.infer<typeof LyrianParticipantStateSchema
 export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'unitTier', 'mainStats', 'ap', 'maxAp', 'rp', 'maxRp', 'mana', 'maxMana',
     'tempHp', 'evasion', 'dodgeEvasion', 'guard', 'blockGuard', 'armorBlockValue',
-    'shieldBlockBonus', 'potency', 'speed', 'isDowned', 'isMortallyWounded',
+    'shieldBlockBonus', 'armorInitPenalty', 'potency', 'speed', 'isDowned',
+    'isMortallyWounded', 'isSurprised', 'winsInitiativeTies',
     'downedCountThisCombat', 'usedAbilitiesThisRound', 'usedHalfRapidTargets',
     'usedSecretArtThisEncounter', 'usedMiracleThisEncounter', 'activeStance',
     'activeSong', 'activeTransformation', 'activeUpkeeps', 'preparedAction',
@@ -248,7 +268,8 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         toughness: mainStats.toughness,
         unitTier,
         armorBlockValue: p.armorBlockValue ?? 0,
-        shieldBlockBonus: p.shieldBlockBonus ?? 0
+        shieldBlockBonus: p.shieldBlockBonus ?? 0,
+        armorInitPenalty: p.armorInitPenalty ?? 0
     });
 
     return {
@@ -267,10 +288,13 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         blockGuard: p.blockGuard ?? derived.blockGuard,
         armorBlockValue: p.armorBlockValue ?? 0,
         shieldBlockBonus: p.shieldBlockBonus ?? 0,
+        armorInitPenalty: p.armorInitPenalty ?? 0,
         potency: p.potency ?? derived.potency,
         speed: p.speed ?? derived.speed,
         isDowned: p.isDowned ?? false,
         isMortallyWounded: p.isMortallyWounded ?? false,
+        isSurprised: p.isSurprised ?? false,
+        winsInitiativeTies: p.winsInitiativeTies ?? false,
         downedCountThisCombat: p.downedCountThisCombat ?? 0,
         usedAbilitiesThisRound: p.usedAbilitiesThisRound ?? [],
         usedHalfRapidTargets: p.usedHalfRapidTargets ?? {},

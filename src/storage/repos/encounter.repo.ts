@@ -6,6 +6,7 @@ import {
     lyrianParticipantDefaults,
     type LyrianParticipantState
 } from '../../schema/encounter.js';
+import { compareLyrianParticipants, detectPersistedLyrianRuleset } from '../../engine/combat/lyrian-initiative.js';
 
 /**
  * EncounterRepository - Persistence layer for combat encounters
@@ -155,6 +156,10 @@ export class EncounterRepository {
 
         // PHASE 1: Parse participants with position data
         const rawParticipants = JSON.parse(row.tokens);
+        // P6.2: ruleset detection runs on the RAW tokens with the persisted
+        // variant — hydration materializes unitTier 'pc' + defaults on every
+        // row, which would read Lyrian even for legacy-created encounters.
+        const ruleset = detectPersistedLyrianRuleset(rawParticipants as Array<Record<string, unknown>>);
         // P6.1: Hydrate Lyrian combat state — rows written before Lyrian
         // state existed (or by unmigrated callers) load with tier-correct
         // canon defaults instead of undefined resources/trackers.
@@ -175,7 +180,10 @@ export class EncounterRepository {
 
         // Reconstruct turn order from participants (sorted by initiative)
         // Note: This assumes participants are stored in initiative order
+        // P6.2: Lyrian rows rebuild with the engine's initiative comparator
+        // (tier tie-breaks); legacy rows keep the 5e id tiebreak.
         const sortedParticipants = [...participants].sort((a: any, b: any) => {
+            if (ruleset === 'lyrian') return compareLyrianParticipants(a, b);
             const initA = a.initiative ?? 0;
             const initB = b.initiative ?? 0;
             if (initB !== initA) return initB - initA;
@@ -184,8 +192,11 @@ export class EncounterRepository {
 
         const turnOrder = sortedParticipants.map((p: any) => p.id);
 
-        // Handle LAIR action if applicable
-        const lairOwner = participants.find((p: any) => p.hasLairActions);
+        // Handle LAIR action if applicable (5e only — Lyrian encounters have
+        // no initiative-20 LAIR slot, P6.2).
+        const lairOwner = ruleset === 'legacy'
+            ? participants.find((p: any) => p.hasLairActions)
+            : undefined;
         if (lairOwner) {
             // Insert LAIR at initiative 20 position
             const lairIndex = sortedParticipants.findIndex((p: any) => (p.initiative ?? 0) <= 20);
@@ -208,7 +219,13 @@ export class EncounterRepository {
             gridBounds,
             // LAIR action support
             hasLairActions: !!lairOwner,
-            lairOwnerId: lairOwner?.id
+            lairOwnerId: lairOwner?.id,
+            // P6.2: ruleset re-detected from the raw tokens; a reloaded
+            // Lyrian encounter resumes in the active phase (the Encounter
+            // Start phase and its declaration ledger are in-memory state —
+            // persisting them is handler-wiring work, P6.8b/P12.4).
+            ruleset,
+            phase: ruleset === 'lyrian' ? 'active' : undefined
         };
     }
 

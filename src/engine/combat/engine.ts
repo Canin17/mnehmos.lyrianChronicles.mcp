@@ -1,7 +1,22 @@
 import { CombatRNG, CheckResult } from './rng.js';
 import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } from './conditions.js';
 
-import { SizeCategory, GridBounds, lyrianParticipantDefaults, type LyrianParticipantState } from '../../schema/encounter.js';
+import {
+    SizeCategory, GridBounds, lyrianParticipantDefaults,
+    type LyrianEncounterPhase, type LyrianParticipantState
+} from '../../schema/encounter.js';
+import {
+    LYRIAN_ENCOUNTER_START_KEYWORD,
+    LYRIAN_ENCOUNTER_START_MAX_ITEMS,
+    LYRIAN_SURPRISE_INITIATIVE_BONUS,
+    compareLyrianParticipants,
+    detectLyrianRuleset,
+    lyrianInitiativeBonus,
+    type LyrianEncounterStartAction,
+    type LyrianEncounterStartDeclaration,
+    type LyrianEncounterStartResult
+} from './lyrian-initiative.js';
+import { findLyrianAbility } from '../../content/lyrian-catalog.js';
 
 /**
  * Character interface for combat participants
@@ -25,6 +40,14 @@ import { SizeCategory, GridBounds, lyrianParticipantDefaults, type LyrianPartici
  *   LyrianParticipantState. CombatEngine initializes it in startEncounter /
  *   addParticipants, regains AP at turn start, and the EncounterRepository
  *   persists it losslessly in the tokens JSON.
+ *
+ * Lyrian Chronicles v0.13.3 (P6.2):
+ * - Initiative is a 1d4 + bonus roll (Agility - armorInitPenalty) with tier
+ *   tie-breaks, Surprise (+1 initiative / 0 RP until first turn or attacked),
+ *   First Shot top placement, and an Encounter Start phase (Delay /
+ *   Unsheathe / class abilities) in Lyrian mode — auto-detected from
+ *   Lyrian participant fields or set explicitly. Legacy 5e encounters keep
+ *   1d20 + id tiebreak + LAIR until P6.8b/P12.4.
  */
 export interface CombatParticipant extends LyrianParticipantState {
     id: string;
@@ -128,6 +151,23 @@ export interface CombatState {
     gridBounds?: GridBounds;   // Phase 2: Spatial boundary validation (BUG-001 fix)
     hasLairActions?: boolean;  // Whether any participant has lair actions
     lairOwnerId?: string;      // ID of the creature that owns the lair
+    /**
+     * P6.2: ruleset this encounter runs under — auto-detected from Lyrian
+     * participant fields at startEncounter unless an explicit mode is given.
+     * Persisted encounters re-detect on load (EncounterRepository.loadState).
+     */
+    ruleset?: 'lyrian' | 'legacy';
+    /**
+     * P6.2: Lyrian encounter phase. Lyrian encounters open in
+     * 'encounter_start' (Encounter Start actions before Round 1, one per
+     * character); legacy encounters record no phase.
+     */
+    phase?: LyrianEncounterPhase;
+    /**
+     * P6.2: Encounter Start declarations, keyed by participant id —
+     * "Each character can only use one Encounter Start ability".
+     */
+    encounterStartDeclarations?: Record<string, LyrianEncounterStartDeclaration>;
 }
 
 /**
@@ -191,6 +231,24 @@ export interface EventEmitter {
 }
 
 /**
+ * P6.2: Lyrian encounter setup for startEncounter — surprise round and
+ * First Shot placement (P5.3 skill-encounter pattern: mutually exclusive;
+ * unknown actor ids throw).
+ */
+export interface LyrianEncounterSetupInput {
+    /** Explicit ruleset; default: auto-detect from Lyrian participant fields. */
+    ruleset?: 'lyrian' | 'legacy';
+    /** GM ruling on who is surprised ("All characters who are not surprised gain a +1 to their initiative."). */
+    surprise?: {
+        surprisedActorIds?: string[];
+        /** "the character that triggers the combat (by firing the first shot for example) gets placed at the top of the initiative order" */
+        triggeredByActorId?: string;
+    };
+    /** "In such a standoff ... that character does automatically get placed at the top of the initiative order." */
+    firstShotActorId?: string;
+}
+
+/**
  * Combat Engine for managing RPG combat encounters
  * Handles initiative, turn order, and combat flow
  * 
@@ -225,22 +283,25 @@ export class CombatEngine {
     }
 
     /**
-     * Start a new combat encounter
-     * Rolls initiative for all participants and establishes turn order
-     * 
-     * If any participant has hasLairActions=true, adds 'LAIR' to turn order at initiative 20
-     */
-    /**
      * Add new participants to an existing encounter. Rolls initiative for
      * each, resorts the turn order, and keeps currentTurnIndex pointing at
      * the same actor (so an insertion ahead of the active turn doesn't skip it).
+     *
+     * P6.2: Lyrian encounters roll 1d4 + initiative bonus and re-slot with
+     * the canon tie-breaks; legacy encounters keep 1d20 + id tiebreak.
      */
     addParticipants(newParticipants: CombatParticipant[]): CombatState {
         if (!this.state) throw new Error('No active combat');
 
+        // P6.2: late joiners roll on the encounter's dice. A reloaded engine
+        // without a recorded ruleset re-detects from the joiners themselves.
+        const ruleset = this.state.ruleset ?? detectLyrianRuleset(newParticipants);
+
         const withInit = newParticipants.map(p => ({
             ...lyrianParticipantDefaults(p),
-            initiative: this.rng.d20(p.initiativeBonus),
+            initiative: ruleset === 'lyrian'
+                ? Math.max(0, this.rng.roll('1d4') + lyrianInitiativeBonus(p))
+                : this.rng.d20(p.initiativeBonus),
             isEnemy: p.isEnemy ?? this.detectIsEnemy(p.id, p.name),
             movementRemaining: p.movementSpeed ?? 30,
             actionUsed: false,
@@ -254,12 +315,9 @@ export class CombatEngine {
         const currentId = this.state.turnOrder[this.state.currentTurnIndex];
         const merged = [...this.state.participants, ...withInit];
 
-        merged.sort((a, b) => {
-            const ai = a.initiative ?? 0;
-            const bi = b.initiative ?? 0;
-            if (bi !== ai) return bi - ai;
-            return a.id.localeCompare(b.id);
-        });
+        merged.sort((a, b) => ruleset === 'lyrian'
+            ? compareLyrianParticipants(a, b)
+            : ((b.initiative ?? 0) - (a.initiative ?? 0) || a.id.localeCompare(b.id)));
 
         // Rebuild turn order, preserving any LAIR slot at its initiative-20 position.
         const newTurnOrder: string[] = merged.map(p => p.id);
@@ -273,15 +331,61 @@ export class CombatEngine {
         const newIndex = newTurnOrder.indexOf(currentId);
         this.state.participants = merged;
         this.state.turnOrder = newTurnOrder;
+        this.state.ruleset = ruleset;
         if (newIndex >= 0) this.state.currentTurnIndex = newIndex;
 
         return this.state;
     }
 
-    startEncounter(participants: CombatParticipant[]): CombatState {
+    /**
+     * Start a new combat encounter
+     * Rolls initiative for all participants and establishes turn order
+     *
+     * Legacy: 1d20 + initiativeBonus, id tiebreak, 'LAIR' at initiative 20.
+     * Lyrian (P6.2): 1d4 + initiative bonus (Agility - armorInitPenalty),
+     * tier tie-breaks, Surprise (+1 initiative / 0 RP), First Shot top
+     * placement, and the Encounter Start phase — with no LAIR slot.
+     * Ruleset: options.ruleset, else auto-detected from Lyrian participant
+     * fields (unitTier/mainStats/AP/RP/...).
+     */
+    startEncounter(participants: CombatParticipant[], options: LyrianEncounterSetupInput = {}): CombatState {
+        const ruleset = options.ruleset ?? detectLyrianRuleset(participants);
+
+        // --- Surprise / First Shot setup validation (P5.3 pattern) ---------
+        if (options.firstShotActorId && options.surprise) {
+            throw new Error('First Shot and a surprise round are mutually exclusive ("there is no surprise round if a person makes a move")');
+        }
+        const participantIds = new Set(participants.map(p => p.id));
+        if (options.firstShotActorId && !participantIds.has(options.firstShotActorId)) {
+            throw new Error(`Unknown First Shot actor: ${options.firstShotActorId}`);
+        }
+        if (options.surprise?.triggeredByActorId && !participantIds.has(options.surprise.triggeredByActorId)) {
+            throw new Error(`Unknown surprise trigger actor: ${options.surprise.triggeredByActorId}`);
+        }
+        for (const id of options.surprise?.surprisedActorIds ?? []) {
+            if (!participantIds.has(id)) throw new Error(`Unknown surprised actor: ${id}`);
+        }
+        const surprisedSet = new Set(options.surprise?.surprisedActorIds ?? []);
+        const surpriseActive = options.surprise !== undefined;
+
         // Roll initiative for each participant and store the value
         const participantsWithInitiative = participants.map(p => {
-            const rolledInitiative = p.initiative ?? this.rng.d20(p.initiativeBonus);
+            const surprised = surpriseActive && surprisedSet.has(p.id);
+            // Surprise: "All characters who are not surprised gain a +1 to
+            // their initiative."
+            const surpriseBonus = surpriseActive && !surprised ? LYRIAN_SURPRISE_INITIATIVE_BONUS : 0;
+            let rolledInitiative: number;
+            if (ruleset === 'lyrian') {
+                // "every participant rolls a 1d4 and adds their initiative
+                // bonus to it" — the bonus is Agility - armorInitPenalty
+                // (P3.2 derived stats). A pre-set initiative (GM/module
+                // override) is honored, same as legacy.
+                const base = p.initiative ?? (this.rng.roll('1d4') + lyrianInitiativeBonus(p));
+                // "Initiative cannot go below 0."
+                rolledInitiative = Math.max(0, base + surpriseBonus);
+            } else {
+                rolledInitiative = Math.max(0, (p.initiative ?? this.rng.d20(p.initiativeBonus)) + surpriseBonus);
+            }
             return {
                 ...p,
                 // P6.1: Lyrian combat state is first-class — every participant
@@ -293,6 +397,9 @@ export class CombatEngine {
                 attackDamage: p.attackDamage,
                 attackBonus: p.attackBonus,
                 initiative: rolledInitiative,
+                // Surprise: "considered to have 0 RP until they take their
+                // first turn in the battle or are attacked once."
+                ...(surprised ? { rp: 0, isSurprised: true } : {}),
                 // Auto-detect isEnemy if not explicitly set
                 isEnemy: p.isEnemy ?? this.detectIsEnemy(p.id, p.name),
                 // Initialize legendary actions remaining to max if applicable
@@ -309,17 +416,37 @@ export class CombatEngine {
             };
         });
 
-        // Check if any participant has lair actions
-        const lairOwner = participantsWithInitiative.find(p => p.hasLairActions);
+        // Check if any participant has lair actions (5e only — Lyrian
+        // encounters get no initiative-20 LAIR slot, P6.2).
+        const lairOwner = ruleset === 'legacy'
+            ? participantsWithInitiative.find(p => p.hasLairActions)
+            : undefined;
         const hasLairActions = !!lairOwner;
 
-        // Sort by initiative (highest first), use ID as tiebreaker for determinism
-        participantsWithInitiative.sort((a, b) => {
-            if (b.initiative !== a.initiative) {
-                return b.initiative - a.initiative;
+        if (ruleset === 'lyrian') {
+            // "everyone's initiative is then ranked from high to low" with the
+            // canon tie-breaks; the stable sort keeps input order within a
+            // rank ("they may decide amongst themselves").
+            participantsWithInitiative.sort((a, b) => compareLyrianParticipants(a, b));
+        } else {
+            // Sort by initiative (highest first), use ID as tiebreaker for determinism
+            participantsWithInitiative.sort((a, b) => {
+                if (b.initiative !== a.initiative) {
+                    return b.initiative - a.initiative;
+                }
+                return a.id.localeCompare(b.id);
+            });
+        }
+
+        // Surprise trigger / First Shot: "placed at the top of the initiative order".
+        const topActorId = options.firstShotActorId ?? options.surprise?.triggeredByActorId;
+        if (topActorId !== undefined) {
+            const topIndex = participantsWithInitiative.findIndex(p => p.id === topActorId);
+            if (topIndex > 0) {
+                const [moved] = participantsWithInitiative.splice(topIndex, 1);
+                participantsWithInitiative.unshift(moved);
             }
-            return a.id.localeCompare(b.id);
-        });
+        }
 
         // Build turn order
         let turnOrder = participantsWithInitiative.map(r => r.id);
@@ -344,7 +471,12 @@ export class CombatEngine {
             currentTurnIndex: 0,
             round: 1,
             hasLairActions,
-            lairOwnerId: lairOwner?.id
+            lairOwnerId: lairOwner?.id,
+            // P6.2: ruleset + phase — Lyrian encounters open in the Encounter
+            // Start phase (one action/ability per character before Round 1);
+            // legacy encounters record no phase.
+            ruleset,
+            phase: ruleset === 'lyrian' ? 'encounter_start' : undefined
         };
 
         this.emit('combat', {
@@ -353,6 +485,195 @@ export class CombatEngine {
         });
 
         return this.state;
+    }
+
+    // ═══════════════════════════════════════════════════════════════════
+    // P6.2 — LYRIAN ENCOUNTER START PHASE + SURPRISE RESTORATION
+    // ═══════════════════════════════════════════════════════════════════
+
+    /**
+     * P6.2: The initiative-ordered ids of the characters that have declared
+     * an Encounter Start action — "If multiple characters have Encounter
+     * Start abilities that conflict with each other, the character with the
+     * highest initiative goes first."
+     */
+    getEncounterStartOrder(): string[] {
+        if (!this.state) return [];
+        const declared = this.state.encounterStartDeclarations ?? {};
+        return this.state.turnOrder.filter(id => Object.prototype.hasOwnProperty.call(declared, id));
+    }
+
+    /**
+     * P6.2: Re-sort the Lyrian turn order after a Delay / ability initiative
+     * delta changed a participant's initiative. Only reachable during the
+     * Encounter Start phase (useEncounterStartAction is phase-gated), where
+     * currentTurnIndex still points at the top: Round 1 starts from the
+     * re-slotted order. (addParticipants anchors the active actor because a
+     * resort can happen mid-encounter there.)
+     */
+    private resortLyrianTurnOrder(): string[] {
+        const state = this.state!;
+        state.participants.sort((a, b) => compareLyrianParticipants(a, b));
+        state.turnOrder = state.participants.map(p => p.id);
+        return state.turnOrder;
+    }
+
+    /**
+     * P6.2: Use one Encounter Start action/ability during the Encounter
+     * Start phase (before Round 1). "Each character can only use one
+     * Encounter Start ability and Encounter Start abilities may only be
+     * used at this point of the encounter."
+     *
+     * - delay: "You may lower your initiative to any number between 0 and
+     *   your initiative" — re-slots the turn order.
+     * - unsheathe: "You may draw up to two weapons, shields and/or other
+     *   items" — readied; recorded on the declaration ledger.
+     * - ability: class/module Encounter Start ability (catalog keyword
+     *   'encounter-start', e.g. Fort Caen's Stratagem: Lightning).
+     *   Mechanical deltas are caller-declared (P7.3 pattern: the caller
+     *   describes, the engine validates). The catalog keyword RECORDS lag
+     *   the ability lists (P1.6 sync gap), so validation reads the ability's
+     *   own keyword list; abilities unknown to the catalog (module abilities
+     *   like Hooge's Warhorn) are caller-declared.
+     */
+    useEncounterStartAction(participantId: string, action: LyrianEncounterStartAction): LyrianEncounterStartResult {
+        if (!this.state) return { ok: false, error: 'No active combat', breakdown: [] };
+        const participant = this.state.participants.find(p => p.id === participantId);
+        if (!participant) return { ok: false, error: `Participant ${participantId} not found`, breakdown: [] };
+        if (this.state.ruleset !== 'lyrian') {
+            return { ok: false, error: 'Encounter Start actions are Lyrian-only (legacy encounter)', breakdown: [] };
+        }
+        if (this.state.phase !== 'encounter_start') {
+            return {
+                ok: false,
+                error: `Encounter Start abilities may only be used at this point of the encounter (phase: ${this.state.phase ?? 'none'})`,
+                breakdown: []
+            };
+        }
+        const declarations = this.state.encounterStartDeclarations ??= {};
+        if (declarations[participantId]) {
+            return {
+                ok: false,
+                error: `${participant.name} already used their Encounter Start action ("Each character can only use one Encounter Start ability")`,
+                breakdown: []
+            };
+        }
+
+        const breakdown: string[] = [];
+        let initiative: number | undefined;
+        let turnOrder: string[] | undefined;
+
+        if (action.type === 'delay') {
+            // "You may lower your initiative to any number between 0 and your initiative."
+            const current = participant.initiative ?? 0;
+            if (!Number.isFinite(action.initiative) || action.initiative < 0) {
+                return { ok: false, error: `Delay initiative cannot be negative (got ${action.initiative})`, breakdown };
+            }
+            if (action.initiative > current) {
+                return {
+                    ok: false,
+                    error: `Delay initiative ${action.initiative} exceeds ${participant.name}'s initiative ${current} ("between 0 and your initiative")`,
+                    breakdown
+                };
+            }
+            participant.initiative = action.initiative;
+            initiative = action.initiative;
+            breakdown.push(`Delay: ${participant.name} lowers their initiative ${current} -> ${action.initiative}`);
+            turnOrder = this.resortLyrianTurnOrder();
+        } else if (action.type === 'unsheathe') {
+            // "You may draw up to two weapons, shields and/or other items."
+            const items = action.items ?? [];
+            if (items.length > LYRIAN_ENCOUNTER_START_MAX_ITEMS) {
+                return {
+                    ok: false,
+                    error: `Unsheathe draws "up to two weapons, shields and/or other items" (got ${items.length})`,
+                    breakdown
+                };
+            }
+            breakdown.push(`Unsheathe: ${participant.name} draws ${items.length > 0 ? items.join(', ') : 'their weapons'} (readied)`);
+        } else {
+            const catalogAbility = findLyrianAbility(action.name);
+            const hasEncounterStartKeyword = !catalogAbility
+                || catalogAbility.keywords.some(k =>
+                    k.toLowerCase().replace(/[^a-z0-9]+/g, '-').includes(LYRIAN_ENCOUNTER_START_KEYWORD));
+            if (!hasEncounterStartKeyword) {
+                return {
+                    ok: false,
+                    error: `${action.name} has no '${LYRIAN_ENCOUNTER_START_KEYWORD}' keyword — not an Encounter Start ability`,
+                    breakdown
+                };
+            }
+            const targetIds = action.targetIds ?? [participantId];
+            const targets: CombatParticipant[] = [];
+            for (const id of targetIds) {
+                const t = this.state.participants.find(p => p.id === id);
+                if (!t) return { ok: false, error: `Unknown ability target: ${id}`, breakdown };
+                targets.push(t);
+            }
+            const delta = action.initiativeDelta ?? 0;
+            for (const t of targets) {
+                const before = t.initiative ?? 0;
+                t.initiative = Math.max(0, before + delta); // "Initiative cannot go below 0"
+                breakdown.push(`${action.name}: ${t.name} initiative ${before} -> ${t.initiative}`);
+            }
+            if (action.grantMovement) {
+                // "may immediately move up to their Speed"
+                for (const t of targets) {
+                    const speed = t.speed ?? t.movementSpeed ?? 30;
+                    t.movementRemaining = Math.max(t.movementRemaining ?? 0, speed);
+                    breakdown.push(`${action.name}: ${t.name} may immediately move up to their Speed (${speed} ft)`);
+                }
+            }
+            initiative = participant.initiative;
+            turnOrder = this.resortLyrianTurnOrder();
+        }
+
+        declarations[participantId] = { participantId, action: structuredClone(action) };
+        this.emit('combat', {
+            type: 'encounter_start_action_used',
+            participantId,
+            action,
+            breakdown
+        });
+        return {
+            ok: true,
+            participantId,
+            action,
+            initiative,
+            turnOrder,
+            encounterStartOrder: this.getEncounterStartOrder(),
+            breakdown
+        };
+    }
+
+    /**
+     * P6.2: End the Encounter Start phase — Round 1 begins. ('concluded'
+     * belongs to the Encounter Conclusion phase, P6.8 encounter-conclusion.)
+     */
+    endEncounterStartPhase(): { ok: boolean; error?: string; phase?: LyrianEncounterPhase } {
+        if (!this.state) return { ok: false, error: 'No active combat' };
+        if (this.state.phase !== 'encounter_start') {
+            return { ok: false, error: `Not in the Encounter Start phase (phase: ${this.state.phase ?? 'none'})` };
+        }
+        this.state.phase = 'active';
+        this.emit('combat', {
+            type: 'encounter_start_phase_ended',
+            round: this.state.round,
+            encounterStartOrder: this.getEncounterStartOrder()
+        });
+        return { ok: true, phase: 'active' };
+    }
+
+    /**
+     * P6.2 Surprise: "considered to have 0 RP until they take their first
+     * turn in the battle or are attacked once" — the first of those two
+     * events restores RP to max. One-shot (isSurprised clears).
+     */
+    private restoreSurprisedRp(participant: CombatParticipant): boolean {
+        if (!participant.isSurprised) return false;
+        participant.isSurprised = false;
+        if (participant.maxRp !== undefined) participant.rp = participant.maxRp;
+        return true;
     }
 
     /**
@@ -666,6 +987,10 @@ export class CombatEngine {
         if (!actor) throw new Error(`Actor ${actorId} not found`);
         if (!target) throw new Error(`Target ${targetId} not found`);
 
+        // P6.2 Surprise: "attacked once" restores the surprised unit's RP
+        // (a miss still counts as an attack).
+        const surpriseBroken = this.restoreSurprisedRp(target);
+
         // Checked before any roll: a negative amount would be subtracted from
         // the target's HP as healing, with no cap at maxHp.
         if (typeof damage === 'number' && (!Number.isFinite(damage) || damage < 0)) {
@@ -748,6 +1073,10 @@ export class CombatEngine {
             if (defeated) message += ' [DEFEATED]';
         } else {
             message = `MISS! ${actor.name}'s attack misses ${target.name}`;
+        }
+
+        if (surpriseBroken) {
+            breakdown += `   💥 Surprise broken: ${target.name} regains their RP\n`;
         }
 
         this.emit('combat', {
@@ -1128,6 +1457,12 @@ export class CombatEngine {
         if (participant.maxAp !== undefined) participant.ap = participant.maxAp;
         participant.freeDefenseActive = false;
         participant.dualWieldUsedThisTurn = false;
+        // P6.2 Surprise: "0 RP until they take their first turn in the battle
+        // or are attacked once" — taking the turn restores RP. (The engine
+        // processes start-of-turn on advance; the round-1 index-0
+        // participant's turn start is the pre-existing unprocessed case,
+        // same convention as the AP regain above.)
+        this.restoreSurprisedRp(participant);
     }
 
     /**
@@ -1504,6 +1839,9 @@ export class CombatEngine {
 
         if (!attacker) throw new Error(`Attacker ${attackerId} not found`);
         if (!target) throw new Error(`Target ${targetId} not found`);
+
+        // P6.2 Surprise: an opportunity attack counts as "attacked once".
+        this.restoreSurprisedRp(target);
 
         // Mark reaction as used
         attacker.reactionUsed = true;

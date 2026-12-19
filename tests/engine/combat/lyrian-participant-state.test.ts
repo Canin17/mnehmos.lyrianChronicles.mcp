@@ -50,8 +50,10 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     tempHp: 5,
     evasion: 10, dodgeEvasion: 23, guard: 2, blockGuard: 4,
     armorBlockValue: 8, shieldBlockBonus: 4, potency: 13,
+    armorInitPenalty: 2,
     speed: 25,
     isDowned: true, isMortallyWounded: false, downedCountThisCombat: 2,
+    isSurprised: true, winsInitiativeTies: true,
     usedAbilitiesThisRound: ['Throw Rock'],
     usedHalfRapidTargets: { 'half-rapid-1': ['hero-1', 'hero-2'] },
     usedSecretArtThisEncounter: true, usedMiracleThisEncounter: false,
@@ -140,6 +142,10 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.overwatchCone).toBeNull();
         expect(p.freeDefenseActive).toBe(false);
         expect(p.dualWieldUsedThisTurn).toBe(false);
+        // P6.2 static defaults.
+        expect(p.armorInitPenalty).toBe(0);
+        expect(p.isSurprised).toBe(false);
+        expect(p.winsInitiativeTies).toBe(false);
     });
 
     it('explicit values win over defaults', () => {
@@ -483,6 +489,10 @@ describe('EncounterRepository — Lyrian persistence & hydration (P6.1)', () => 
         expect(grunt.preparedAction).toBeNull();
         expect(grunt.freeDefenseActive).toBe(false);
         expect(grunt.dualWieldUsedThisTurn).toBe(false);
+        // P6.2 static defaults hydrate too.
+        expect(grunt.armorInitPenalty).toBe(0);
+        expect(grunt.isSurprised).toBe(false);
+        expect(grunt.winsInitiativeTies).toBe(false);
     });
 
     it('deprecated 5e fields (ac, hasLairActions) still round-trip and hydrate', () => {
