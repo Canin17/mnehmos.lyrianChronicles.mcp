@@ -24,6 +24,7 @@ import {
     LyrianMainStatsSchema,
     LyrianSubStatsSchema,
     LyrianUnitTierSchema,
+    LyrianInjurySchema,
     LYRIAN_MAIN_STAT_ARRAY,
     LYRIAN_SUB_STAT_ARRAY,
     validateCreationMainStats,
@@ -32,6 +33,8 @@ import {
     type LyrianMainStats,
     type LyrianSubStats,
     type LyrianUnitTier,
+    type Character,
+    type NPC,
 } from '../../schema/character.js';
 import {
     LyrianSkillsRecordSchema,
@@ -39,6 +42,7 @@ import {
 } from '../../schema/skills.js';
 import {
     getLyrianCatalog,
+    getLyrianCharacterOptions,
     findLyrianPrimaryRace,
     findLyrianAncestry,
 } from '../../content/lyrian-catalog.js';
@@ -48,18 +52,17 @@ import {
     type LyrianStatBonuses,
 } from '../../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
+import { getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
 import { validateSkillAllocation } from '../../engine/lyrian/skill-caps.js';
 import { provisionStartingEquipment } from '../../services/starting-equipment.service.js';
 import { CLASS_DATA, getSpellSlots, isSpellcaster } from '../../data/class-starting-data.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
 import {
-    CharacterOptionCategory,
     findOpen5eBackground,
     findOpen5eClass,
     findOpen5eSpecies,
     getOpen5eCatalogProvenance,
-    getOpen5eCharacterOptions,
 } from '../../content/open5e-catalog.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -217,7 +220,42 @@ const UpdateSchema = z.object({
     removeConditions: z.array(z.string()).optional(),
     background: z.string().optional(),
     alignment: z.string().optional(),
-    origin: CharacterOriginSchema.optional()
+    origin: CharacterOriginSchema.optional(),
+
+    // ── Lyrian Chronicles v0.13.3 fields (P3.8) ─────────────────────────
+    // Full-object replacement for stats/skills/injuries (post-creation values
+    // may leave the canon creation arrays); scalars map straight through.
+    // Derived stats are recomputed on the response, never stored.
+    mainStats: LyrianMainStatsSchema.optional()
+        .describe('Replace Lyrian main stats (full object; post-creation values may leave the canon arrays)'),
+    subStats: LyrianSubStatsSchema.optional()
+        .describe('Replace Lyrian sub stats (full object)'),
+    primaryRace: z.string().optional()
+        .describe('Lyrian primary race (human, demon, chimera, fae, youkai); ancestry pairing is validated'),
+    ancestry: z.string().optional()
+        .describe('Lyrian ancestry; must belong to the effective primary race'),
+    unitTier: LyrianUnitTierSchema.optional(),
+    spiritCore: z.number().int().min(0).optional(),
+    exp: z.number().int().min(0).optional(),
+    storedExp: z.number().int().min(0).max(1000).optional(),
+    skyboundCompleted: z.boolean().optional(),
+    mana: z.number().int().min(0).optional(),
+    maxMana: z.number().int().min(0).optional(),
+    tempHp: z.number().int().min(0).optional(),
+    tempMana: z.number().int().min(0).optional(),
+    interludePoints: z.number().int().min(0).optional(),
+    errandPoints: z.number().int().min(0).optional(),
+    skills: LyrianSkillsRecordSchema.optional()
+        .describe('Replace Lyrian skill points by skill id (P3.4 caps enforced at the effective Spirit Core)'),
+    expertises: z.array(LyrianExpertiseSchema).optional(),
+    elementalMasteries: z.array(z.string()).optional(),
+    injuries: z.array(LyrianInjurySchema).optional()
+        .describe('Replace the injury list (Head -1 AP / Muscle -2 RP feed derived stats)'),
+    starvationLevel: z.number().int().min(0).optional(),
+    astraCorruptionLevel: z.number().int().min(0).max(7).optional(),
+    burdenLimit: z.number().int().min(0).optional(),
+    clim: z.number().int().min(0).optional()
+        .describe('Clim carried (mirrored into currency.clim)'),
 });
 
 const ListSchema = z.object({
@@ -250,7 +288,16 @@ const LevelUpSchema = z.object({
     targetLevel: z.number().int().min(2).max(20).optional()
 });
 
-const OptionCategorySchema = z.enum(['all', 'classes', 'species', 'backgrounds', 'skills', 'languages', 'alignments']);
+const OptionCategorySchema = z.enum([
+    'all',
+    'primaryRaces',
+    'ancestries',
+    'classes',
+    'breakthroughs',
+    'keywords',
+    'weaponGroups',
+    'armorTypes',
+]);
 
 const OptionsSchema = z.object({
     action: z.literal('options'),
@@ -837,7 +884,13 @@ async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
         throw new Error(`Character ${args.characterId} not found`);
     }
 
-    return { ...character };
+    const result: Record<string, unknown> = { ...character };
+    // P3.8: Lyrian sheets recompute derived stats on read — the stored row
+    // carries base state only; derived numbers are engine truth (P3.2).
+    if (character.mainStats) {
+        result.derivedStats = computeLyrianSheetDerivedStats(character);
+    }
+    return result;
 }
 
 async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object> {
@@ -879,6 +932,74 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
     if (args.toolProficiencies !== undefined) updateData.toolProficiencies = args.toolProficiencies;
     if (args.languages !== undefined) updateData.languages = args.languages;
 
+    // ── Lyrian Chronicles v0.13.3 fields (P3.8) ─────────────────────────
+    if (args.mainStats !== undefined) updateData.mainStats = args.mainStats;
+    if (args.subStats !== undefined) updateData.subStats = args.subStats;
+    if (args.unitTier !== undefined) updateData.unitTier = args.unitTier;
+    if (args.spiritCore !== undefined) updateData.spiritCore = args.spiritCore;
+    if (args.exp !== undefined) updateData.exp = args.exp;
+    if (args.storedExp !== undefined) updateData.storedExp = args.storedExp;
+    if (args.skyboundCompleted !== undefined) updateData.skyboundCompleted = args.skyboundCompleted;
+    if (args.mana !== undefined) updateData.mana = args.mana;
+    if (args.maxMana !== undefined) updateData.maxMana = args.maxMana;
+    if (args.tempHp !== undefined) updateData.tempHp = args.tempHp;
+    if (args.tempMana !== undefined) updateData.tempMana = args.tempMana;
+    if (args.interludePoints !== undefined) updateData.interludePoints = args.interludePoints;
+    if (args.errandPoints !== undefined) updateData.errandPoints = args.errandPoints;
+    if (args.skills !== undefined) updateData.skills = args.skills;
+    if (args.expertises !== undefined) updateData.expertises = args.expertises;
+    if (args.elementalMasteries !== undefined) updateData.elementalMasteries = args.elementalMasteries;
+    if (args.injuries !== undefined) updateData.injuries = args.injuries;
+    if (args.starvationLevel !== undefined) updateData.starvationLevel = args.starvationLevel;
+    if (args.astraCorruptionLevel !== undefined) updateData.astraCorruptionLevel = args.astraCorruptionLevel;
+    if (args.burdenLimit !== undefined) updateData.burdenLimit = args.burdenLimit;
+    if (args.clim !== undefined) {
+        // Keep the scalar clim column and the currency.clim mirror in sync (P3.6).
+        updateData.clim = args.clim;
+        updateData.currency = { clim: args.clim };
+    }
+
+    // Race/ancestry: validate the effective pairing, then store catalog slugs
+    // (same normalization character_manage:create applies).
+    if (args.primaryRace !== undefined || args.ancestry !== undefined) {
+        const raceQuery = args.primaryRace ?? character.primaryRace ?? '';
+        const ancestryQuery = args.ancestry ?? character.ancestry;
+        const pairing = validateRaceAncestryPairing(raceQuery, ancestryQuery);
+        if (!pairing.valid) {
+            throw new Error(pairing.reason ?? 'Invalid primary race / ancestry pairing');
+        }
+        if (args.primaryRace !== undefined) {
+            const race = findLyrianPrimaryRace(args.primaryRace);
+            if (!race) {
+                throw new Error(`'${args.primaryRace}' is not a canon primary race`);
+            }
+            updateData.primaryRace = race.slug;
+            updateData.race = race.name;
+        }
+        if (args.ancestry !== undefined && ancestryQuery?.trim()) {
+            const ancestry = findLyrianAncestry(ancestryQuery);
+            if (!ancestry) {
+                throw new Error(`'${ancestryQuery}' is not a canon ancestry`);
+            }
+            updateData.ancestry = ancestry.slug;
+        } else if (args.ancestry !== undefined) {
+            updateData.ancestry = undefined; // empty ancestry clears the column
+        }
+    }
+
+    // Skill investment: enforce the P3.4 caps at the effective Spirit Core.
+    if (args.skills !== undefined || args.expertises !== undefined) {
+        const allocation = validateSkillAllocation({
+            skills: args.skills ?? character.skills ?? {},
+            expertises: args.expertises ?? character.expertises ?? [],
+            spiritCore: args.spiritCore ?? character.spiritCore ?? 0,
+            skyboundCompleted: args.skyboundCompleted ?? character.skyboundCompleted ?? false,
+        });
+        if (!allocation.valid) {
+            throw new Error(`Skill allocation invalid: ${allocation.errors.map((e) => e.message).join('; ')}`);
+        }
+    }
+
     // Handle conditions
     if (args.conditions !== undefined) {
         updateData.conditions = args.conditions;
@@ -912,11 +1033,17 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
         throw new Error(`Failed to update character: ${args.characterId}`);
     }
 
-    return {
+    const result: Record<string, unknown> = {
         ...updated,
         success: true,
         message: 'Character updated successfully'
     };
+    // P3.8: recompute Lyrian derived stats so the response carries the
+    // post-update sheet numbers (same mapping character_manage:get uses).
+    if (updated.mainStats) {
+        result.derivedStats = computeLyrianSheetDerivedStats(updated);
+    }
+    return result;
 }
 
 async function handleList(args: z.infer<typeof ListSchema>): Promise<object> {
@@ -1060,7 +1187,93 @@ async function handleLevelUp(args: z.infer<typeof LevelUpSchema>): Promise<objec
 }
 
 async function handleOptions(args: z.infer<typeof OptionsSchema>): Promise<object> {
-    return getOpen5eCharacterOptions(args.category as CharacterOptionCategory, args.query);
+    // P3.8: the Lyrian v0.13.3 runtime catalog is the creation-options source
+    // of truth — zero Open5e data in this response (ADR-006 clean break).
+    const options = getLyrianCharacterOptions();
+    const category = args.category;
+    const query = args.query?.trim().toLowerCase();
+    const byName = <T extends { name: string }>(items: T[]): T[] =>
+        query ? items.filter((item) => item.name.toLowerCase().includes(query)) : items;
+    const selected = (collection: string): boolean => category === 'all' || category === collection;
+
+    const result: Record<string, unknown> = {
+        success: true,
+        actionType: 'options',
+        category,
+        query: args.query ?? null,
+        customOptionsSupported: true,
+        provenance: options.provenance,
+    };
+    if (selected('primaryRaces')) {
+        result.primaryRaces = byName(options.primaryRaces);
+    }
+    if (selected('ancestries')) {
+        const grouped: typeof options.ancestriesByPrimaryRace = {};
+        for (const [raceName, list] of Object.entries(options.ancestriesByPrimaryRace)) {
+            const filtered = byName(list);
+            if (filtered.length > 0) grouped[raceName] = filtered;
+        }
+        result.ancestriesByPrimaryRace = grouped;
+    }
+    if (selected('classes')) {
+        result.tier1Classes = byName(options.tier1Classes);
+    }
+    if (selected('breakthroughs')) {
+        result.breakthroughs = byName(options.breakthroughs);
+    }
+    if (selected('keywords')) {
+        result.keywords = byName(options.keywords);
+    }
+    if (selected('weaponGroups')) {
+        result.weaponGroups = byName(options.weaponGroups);
+    }
+    if (selected('armorTypes')) {
+        result.armorTypes = byName(options.armorTypes);
+    }
+    return result;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Recompute P3.2 derived stats from a persisted character's stored state.
+ * The characters table keeps base state only (stats, unit tier, Spirit Core,
+ * starvation, Astra Corruption stage, injuries, conditions); every derived
+ * number is engine truth (P3.2). Astra stage effects follow the P9.3 wiring:
+ * stage 2+ applies the -1 main-stat penalty through `statModifiers`, stage 4+
+ * sets the Weakened keyword. Injuries map onto the Head (-1 AP) / Muscle
+ * (-2 RP) flags; condition names map onto Shaken/Weakened/Rooted/Slow.
+ */
+function computeLyrianSheetDerivedStats(character: Character | NPC) {
+    const astra = getAstraCorruptionEffects(character.astraCorruptionLevel ?? 0);
+    const injuryTypes = new Set((character.injuries ?? []).map((injury) => injury.type));
+    const conditionNames = new Set(
+        (character.conditions ?? []).map((condition) => condition.name.trim().toLowerCase()),
+    );
+    const primaryPenalty = astra.primaryStatPenalty;
+
+    return computeLyrianDerivedStats({
+        ...(character.mainStats ?? { power: 0, focus: 0, agility: 0, toughness: 0 }),
+        ...(character.subStats ?? { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 }),
+        unitTier: character.unitTier,
+        spiritCore: character.spiritCore ?? 0,
+        starvationLevel: character.starvationLevel ?? 0,
+        astraCorruptionLevel: character.astraCorruptionLevel ?? 0,
+        headInjury: injuryTypes.has('head'),
+        muscleInjury: injuryTypes.has('muscle'),
+        shaken: conditionNames.has('shaken'),
+        weakened: conditionNames.has('weakened') || astra.weakened,
+        isRooted: conditionNames.has('rooted') || conditionNames.has('root'),
+        isSlowed: conditionNames.has('slow') || conditionNames.has('slowed'),
+        statModifiers: primaryPenalty !== 0 ? {
+            power: [{ kind: 'flat', value: primaryPenalty }],
+            focus: [{ kind: 'flat', value: primaryPenalty }],
+            agility: [{ kind: 'flat', value: primaryPenalty }],
+            toughness: [{ kind: 'flat', value: primaryPenalty }],
+        } : undefined,
+    });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1120,7 +1333,7 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: OptionsSchema,
         handler: handleOptions,
         aliases: ['creation_options', 'catalog'],
-        description: 'Read pinned SRD character-creation options and exact mechanics'
+        description: 'Read Lyrian v0.13.3 character-creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types'
     }
 };
 
@@ -1140,7 +1353,7 @@ export const CharacterManageTool = {
 
 👤 CHARACTER LIFECYCLE:
 1. create - Define character with class/race/stats (auto-provisions equipment)
-2. options - Read pinned SRD classes, species, backgrounds, skills, languages, or alignments
+2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types
 3. get/update - View or modify properties
 4. add_xp/level_up - Advance character progression
 
@@ -1173,6 +1386,11 @@ export const CharacterManageTool = {
   5. New PCs start with 300 breakthrough EXP, 1000 class EXP, 3 Interlude Points, 3000 Clim
      (override: creationBreakthroughExp/exp/interludePoints/clim)
   6. The character is persisted (Unit-of-Work) and returned with its computed derived stats
+
+📜 LYRIAN SHEET READ/WRITE (v0.13.3):
+- get/update return the Lyrian fields (mainStats, subStats, spiritCore, exp, mana, skills, expertises, injuries, clim, ...) plus derivedStats recomputed on read (Evasion/Guard/Potency, AP/RP, Speed, Astra Resistance)
+- update accepts every Lyrian field; race/ancestry pairings and skill caps are engine-validated; clim mirrors into currency.clim
+- Lyrian sheets render with pure Lyrian terminology (zero AC / STR-DEX-CON / spell slots / gold)
 
 Actions: ${ACTIONS.join(', ')}
 Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update`,
@@ -1227,6 +1445,21 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update`,
         exp: z.number().int().optional(),
         interludePoints: z.number().int().optional(),
         clim: z.number().int().optional(),
+        // Lyrian update fields (P3.8) — declared here too for the same
+        // withSession stripping reason as the create fields above.
+        spiritCore: z.number().int().optional(),
+        storedExp: z.number().int().optional(),
+        skyboundCompleted: z.boolean().optional(),
+        mana: z.number().int().optional(),
+        maxMana: z.number().int().optional(),
+        tempHp: z.number().int().optional(),
+        tempMana: z.number().int().optional(),
+        errandPoints: z.number().int().optional(),
+        elementalMasteries: z.array(z.string()).optional(),
+        injuries: z.array(LyrianInjurySchema).optional(),
+        starvationLevel: z.number().int().optional(),
+        astraCorruptionLevel: z.number().int().optional(),
+        burdenLimit: z.number().int().optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -1275,50 +1508,26 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 ));
             }
         } else if (action === 'options' || action === 'creation_options' || action === 'catalog') {
-            output = RichFormatter.header('Character Creation Options', 'ðŸ“š');
+            output = RichFormatter.header('Character Creation Options', '📚');
+            const ancestryCount = Object.values((data.ancestriesByPrimaryRace ?? {}) as Record<string, unknown[]>)
+                .reduce((sum, list) => sum + list.length, 0);
             output += RichFormatter.keyValue({
                 'Rules': data.provenance?.rulesVersion,
-                'Classes': data.classes?.length ?? 0,
-                'Species': data.species?.length ?? 0,
-                'Backgrounds': data.backgrounds?.length ?? 0,
-                'Skills': data.skills?.length ?? 0,
-                'Languages': data.languages?.length ?? 0,
-                'Alignments': data.alignments?.length ?? 0
+                'Primary Races': data.primaryRaces?.length ?? 0,
+                'Ancestries': ancestryCount,
+                'Tier-1 Classes': data.tier1Classes?.length ?? 0,
+                'Breakthroughs': data.breakthroughs?.length ?? 0,
+                'Keywords': data.keywords?.length ?? 0,
+                'Weapon Groups': data.weaponGroups?.length ?? 0,
+                'Armor Types': data.armorTypes?.length ?? 0
             });
-            output += RichFormatter.alert('Custom options remain supported; listed options carry pinned SRD mechanics.', 'info');
+            output += RichFormatter.alert('Custom options remain supported; listed options carry pinned Lyrian v0.13.3 mechanics.', 'info');
         } else if (action === 'create' || action === 'new' || action === 'add' || action === 'spawn') {
-            if (data.primaryRace) {
-                // Lyrian Chronicles v0.13.3 creation (P3.7)
-                output = RichFormatter.header(`Lyrian Character Created: ${data.name}`, '👤');
-                output += RichFormatter.keyValue({
-                    'ID': data.id,
-                    'Name': data.name,
-                    'Race': [data.primaryRace, data.ancestry].filter(Boolean).join(' / '),
-                    'Unit Tier': data.unitTier || 'pc',
-                    'Type': data.characterType || 'pc',
-                    'EXP': data.exp ?? 0,
-                    'Interlude Points': data.interludePoints ?? 0,
-                    'Clim': data.clim ?? 0
-                });
-                const main = data.mainStats ?? {};
-                const sub = data.subStats ?? {};
-                output += RichFormatter.section('Main Stats');
-                output += `PWR: ${main.power} | FOC: ${main.focus} | AGI: ${main.agility} | TGH: ${main.toughness}\n`;
-                output += RichFormatter.section('Sub Stats');
-                output += `FIT: ${sub.fitness} | CUN: ${sub.cunning} | REA: ${sub.reason} | AWA: ${sub.awareness} | PRE: ${sub.presence}\n`;
-                const derived = data.derivedStats ?? {};
-                output += RichFormatter.section('Derived Stats');
-                output += RichFormatter.keyValue({
-                    'HP': `${data.hp}/${data.maxHp}`,
-                    'Mana': `${data.mana}/${data.maxMana}`,
-                    'AP': derived.maxAp,
-                    'RP': derived.maxRp,
-                    'Evasion': derived.evasion,
-                    'Guard': derived.guard,
-                    'Potency': derived.potency,
-                    'Initiative': derived.initiativeBonus,
-                    'Speed': derived.speed
-                });
+            if (data.mainStats) {
+                // Lyrian Chronicles v0.13.3 creation (P3.7) — render the shared
+                // Lyrian sheet (P3.8); the embedded JSON carries the provenance.
+                output = RichFormatter.characterSheet(data, data.derivedStats);
+                output += RichFormatter.alert(data.message || 'Lyrian character created', 'success');
             } else {
                 output = RichFormatter.header(`Character Created: ${data.name}`, '👤');
                 output += RichFormatter.keyValue({
@@ -1351,29 +1560,35 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 }
             }
         } else if (action === 'get' || action === 'fetch' || action === 'find') {
-            output = RichFormatter.header(`${data.name}`, '👤');
-            output += RichFormatter.keyValue({
-                'ID': data.id,
-                'Race': data.race || 'Unknown',
-                'Class': data.characterClass || 'Adventurer',
-                'Level': data.level || 1,
-                'XP': data.xp || 0,
-                'Type': data.characterType || 'pc'
-            });
-            output += RichFormatter.section('Stats');
-            if (data.stats) {
-                const stats = data.stats;
-                output += `STR: ${stats.str} | DEX: ${stats.dex} | CON: ${stats.con}\n`;
-                output += `INT: ${stats.int} | WIS: ${stats.wis} | CHA: ${stats.cha}\n`;
-            }
-            output += RichFormatter.section('Combat');
-            output += RichFormatter.keyValue({
-                'HP': `${data.hp}/${data.maxHp}`,
-                'AC': data.ac || 10
-            });
-            if (data.conditions?.length) {
-                output += RichFormatter.section('Conditions');
-                output += RichFormatter.list(data.conditions.map((c: string | { name: string }) => typeof c === 'string' ? c : c.name));
+            if (data.mainStats) {
+                // Lyrian Chronicles v0.13.3 sheet (P3.8): pure Lyrian rendering
+                // with recomputed derived stats — zero 5e terminology.
+                output = RichFormatter.characterSheet(data, data.derivedStats);
+            } else {
+                output = RichFormatter.header(`${data.name}`, '👤');
+                output += RichFormatter.keyValue({
+                    'ID': data.id,
+                    'Race': data.race || 'Unknown',
+                    'Class': data.characterClass || 'Adventurer',
+                    'Level': data.level || 1,
+                    'XP': data.xp || 0,
+                    'Type': data.characterType || 'pc'
+                });
+                output += RichFormatter.section('Stats');
+                if (data.stats) {
+                    const stats = data.stats;
+                    output += `STR: ${stats.str} | DEX: ${stats.dex} | CON: ${stats.con}\n`;
+                    output += `INT: ${stats.int} | WIS: ${stats.wis} | CHA: ${stats.cha}\n`;
+                }
+                output += RichFormatter.section('Combat');
+                output += RichFormatter.keyValue({
+                    'HP': `${data.hp}/${data.maxHp}`,
+                    'AC': data.ac || 10
+                });
+                if (data.conditions?.length) {
+                    output += RichFormatter.section('Conditions');
+                    output += RichFormatter.list(data.conditions.map((c: string | { name: string }) => typeof c === 'string' ? c : c.name));
+                }
             }
         } else if (action === 'list' || action === 'all' || action === 'query') {
             output = RichFormatter.header(`Characters (${data.count})`, '👥');
@@ -1393,8 +1608,14 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 output += '*No characters found*\n';
             }
         } else if (action === 'update' || action === 'modify' || action === 'edit') {
-            output = RichFormatter.header(`Character Updated: ${data.name}`, '✏️');
-            output += data.message + '\n';
+            if (data.mainStats) {
+                // Lyrian sheet after update (P3.8): show the post-update state.
+                output = RichFormatter.characterSheet(data, data.derivedStats);
+                output += RichFormatter.alert(data.message || 'Character updated', 'success');
+            } else {
+                output = RichFormatter.header(`Character Updated: ${data.name}`, '✏️');
+                output += data.message + '\n';
+            }
         } else if (action === 'delete' || action === 'remove') {
             output = RichFormatter.header('Character Deleted', '🗑️');
             output += `ID: ${data.characterId}\n`;

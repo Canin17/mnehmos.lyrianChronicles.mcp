@@ -89,8 +89,11 @@ describe('pinned Open5e engine authority', () => {
 
         const after = db.prepare('SELECT COUNT(*) AS count FROM characters').get() as { count: number };
         expect(response.success).toBe(true);
-        expect(response.classes).toHaveLength(1);
-        expect(response.classes[0]).toMatchObject({ name: 'Fighter', hitDie: 10 });
+        // P3.8: creation options serve the Lyrian v0.13.3 runtime catalog
+        // (zero Open5e data) — tier-1 classes only.
+        expect(response.tier1Classes).toHaveLength(1);
+        expect(response.tier1Classes[0]).toMatchObject({ name: 'Fighter', tier: 1 });
+        expect(response.classes).toBeUndefined();
         expect(after.count).toBe(before.count);
     });
 
