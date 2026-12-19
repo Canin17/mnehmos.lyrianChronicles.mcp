@@ -15,6 +15,7 @@ import {
     findLyrianPrimaryRace,
     getLyrianCatalog,
     getLyrianCharacterOptions,
+    normalizedLookup,
     resetLyrianCatalogCache,
     searchLyrianCatalog,
 } from '../../src/content/lyrian-catalog.js';
@@ -213,5 +214,35 @@ describe('getLyrianCharacterOptions', () => {
         expect(options.armorTypes.map((a) => a.name).sort()).toEqual([
             'Greatshield', 'Heavy', 'Light', 'Medium', 'Shield',
         ]);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// normalizedLookup — the single-sourced lookup normalization (Ponytail #10)
+// ---------------------------------------------------------------------------
+
+describe('normalizedLookup', () => {
+    it('trims, lowercases and strips non-alphanumerics', () => {
+        expect(normalizedLookup('  Bear Stance ')).toBe('bearstance');
+        expect(normalizedLookup('Half-Wall!!')).toBe('halfwall');
+        expect(normalizedLookup('8 Eyes (Spiderfolk)')).toBe('8eyesspiderfolk');
+        expect(normalizedLookup('SECRET-ART')).toBe('secretart');
+    });
+
+    it('is null-tolerant (callers normalize user-declared input)', () => {
+        expect(normalizedLookup(null as unknown as string)).toBe('');
+        expect(normalizedLookup(undefined as unknown as string)).toBe('');
+    });
+
+    it('is the one function every deduplicated consumer imports', () => {
+        // The five former local copies (schema/character.ts race-ancestry
+        // pairing, ability-database/validator/resolver keyword matching, the
+        // progression-service requirement parsing) were deleted in favor of
+        // this export. The finders run through it — case/whitespace- and
+        // punctuation-insensitive matching proves the shared normalization is
+        // on the hot path.
+        expect(findLyrianKeyword('SECRET-ART')?.slug).toBe('secret-art');
+        expect(findLyrianClass('  SWORD PALADIN ')!.slug).toBe('sword-paladin');
+        expect(findLyrianBreakthrough('8 eyes--spiderfolk')!.slug).toBe('8-eyes--spiderfolk-');
     });
 });

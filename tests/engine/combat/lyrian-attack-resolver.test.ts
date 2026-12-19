@@ -291,6 +291,101 @@ describe('base damage rolls', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Caller-resolved weapon damage profiles (P8.4 -> resolver; Ponytail #1)
+// ---------------------------------------------------------------------------
+
+describe('caller-resolved weapon damage profiles', () => {
+    it('improvised light: 2d4 with NO Power bonus', () => {
+        const res = resolveLyrianAttack(resolveInput(
+            {
+                attackType: 'light',
+                damageProfile: {
+                    formula: '2d4', diceCount: 2, diceSides: 4,
+                    powerMultiplier: 0, flatDamage: 0
+                }
+            },
+            {},
+            fixedRolls(12, 3, 2),
+        ));
+        expect(res.damageFormula).toBe('2d4');
+        expect(res.diceRolls).toEqual([3, 2]);
+        expect(res.powerBonus).toBe(0); // "2d4 (no power bonus)"
+        expect(res.rolledDamage).toBe(5); // dice only
+    });
+
+    it('improvised heavy: 2d6 + Power', () => {
+        const res = resolveLyrianAttack(resolveInput(
+            {
+                attackType: 'heavy',
+                damageProfile: {
+                    formula: '2d6 + Power', diceCount: 2, diceSides: 6,
+                    powerMultiplier: 1, flatDamage: 0
+                }
+            },
+            {},
+            fixedRolls(12, 4, 4),
+        ));
+        expect(res.damageFormula).toBe('2d6 + Power');
+        expect(res.powerBonus).toBe(4);
+        expect(res.rolledDamage).toBe(12); // 8 dice + 4 Power
+    });
+
+    it('unproficient unarmed: flat 1 damage', () => {
+        const res = resolveLyrianAttack(resolveInput(
+            {
+                attackType: 'light',
+                damageProfile: {
+                    formula: '1', diceCount: 0, diceSides: 0,
+                    powerMultiplier: 0, flatDamage: 1
+                }
+            },
+            {},
+            fixedRolls(12),
+        ));
+        expect(res.damageFormula).toBe('1');
+        expect(res.diceCount).toBe(0);
+        expect(res.rolledDamage).toBe(1);
+    });
+
+    it('two-handed melee: 5d6 + (2 x Power) via the resolved profile', () => {
+        const res = resolveLyrianAttack(resolveInput(
+            {
+                attackType: 'heavy',
+                damageProfile: {
+                    formula: '5d6 + (2 x Power)', diceCount: 5, diceSides: 6,
+                    powerMultiplier: 2, flatDamage: 0
+                }
+            },
+            {},
+            fixedRolls(12, 6, 6, 6, 6, 6),
+        ));
+        expect(res.damageFormula).toBe('5d6 + (2 x Power)');
+        expect(res.powerBonus).toBe(8);
+        expect(res.rolledDamage).toBe(38); // 30 dice + 8 Power
+    });
+
+    it('a provided profile wins over the attack-type base profile', () => {
+        // attackType 'heavy' would resolve the base 4d6 + (2 x Power); the
+        // caller-resolved improvised heavy rule (2d6 + Power) wins instead.
+        const res = resolveLyrianAttack(resolveInput(
+            {
+                attackType: 'heavy',
+                damageProfile: {
+                    formula: '2d6 + Power', diceCount: 2, diceSides: 6,
+                    powerMultiplier: 1, flatDamage: 0
+                }
+            },
+            {},
+            fixedRolls(12, 5, 5),
+        ));
+        expect(res.diceCount).toBe(2);
+        expect(res.diceSides).toBe(6);
+        expect(res.diceRolls).toEqual([5, 5]);
+        expect(res.rolledDamage).toBe(14); // 10 dice + 4 Power
+    });
+});
+
+// ---------------------------------------------------------------------------
 // Defender choice: guard, minimum-damage rules, Block Crush
 // ---------------------------------------------------------------------------
 

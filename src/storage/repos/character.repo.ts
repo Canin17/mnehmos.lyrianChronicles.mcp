@@ -290,8 +290,13 @@ export class CharacterRepository {
      */
     updateCurrency(id: string, currency: { clim: number }): void {
         // Keep the scalar clim mirror (P3.6) in sync with currency.clim.
-        this.db.prepare('UPDATE characters SET currency = ?, clim = ? WHERE id = ?')
-            .run(JSON.stringify(currency), currency.clim ?? 0, id);
+        // Ponytail #20: bump updated_at like every other writer — the row
+        // must not go stale. ISO (not datetime('now')): the characters table
+        // round-trips through CharacterSchema (z.string().datetime() requires
+        // the T...Z form), and update() writes new Date().toISOString().
+        this.db.prepare(
+            'UPDATE characters SET currency = ?, clim = ?, updated_at = ? WHERE id = ?'
+        ).run(JSON.stringify(currency), currency.clim ?? 0, new Date().toISOString(), id);
     }
 
     delete(id: string): boolean {

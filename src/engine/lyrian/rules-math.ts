@@ -168,6 +168,19 @@ function signBucket(value: number): 'buff' | 'debuff' {
     return value >= 0 ? 'buff' : 'debuff';
 }
 
+/**
+ * Survivor severity for the non-stacking family (Ponytail #12). Flat effects
+ * rank by magnitude. Multipliers rank by distance from the neutral 1: a buff
+ * multiplier (> 1) is more severe the larger (2 beats 1.5), and a debuff
+ * multiplier (< 1) is more severe the closer to 0 (0.25 beats 0.5 — a naive
+ * Math.abs compared the two as 0.5 > 0.25 and kept the WEAKER slow).
+ */
+function survivorSeverity(effect: ModifierEffect): number {
+    return effect.kind === 'flat'
+        ? Math.abs(effect.value)
+        : Math.abs(effect.value - 1);
+}
+
 function describeEffect(index: number, effect: ModifierEffect): string {
     const identity = effect.name
         ? `"${effect.name}"`
@@ -224,8 +237,9 @@ function suppressionReason(
 /**
  * Resolve a set of active buff/debuff effects under the non-stacking rules:
  * same name, same source, or unnamed generic modifiers of the same bonus on
- * the same target keep only the highest magnitude (buffs: max positive,
- * debuffs: most severe negative; ties go to the first-applied effect).
+ * the same target keep only the most severe one (flat: highest magnitude;
+ * multiplier: furthest from the neutral 1 — a 0.25 Slow beats a 0.5 Slow;
+ * ties go to the first-applied effect).
  * Distinct named effects from distinct sources stack unless they share an
  * `exclusiveGroup`. Returns a structured breakdown (applied, suppressed +
  * reason, final total) for transparent combat/sheet logging.
@@ -272,10 +286,12 @@ export function resolveActiveModifiers(effects: readonly ModifierEffect[]): Modi
             appliedIndexes.push(family[0]);
             continue;
         }
-        // Survivor: highest magnitude; ties go to the first-applied effect.
+        // Survivor: most severe by kind (flat: highest magnitude; multiplier:
+        // furthest from the neutral 1 — Ponytail #12); ties go to the
+        // first-applied effect.
         let survivor = family[0];
         for (const index of family) {
-            if (Math.abs(effects[index].value) > Math.abs(effects[survivor].value)) {
+            if (survivorSeverity(effects[index]) > survivorSeverity(effects[survivor])) {
                 survivor = index;
             }
         }

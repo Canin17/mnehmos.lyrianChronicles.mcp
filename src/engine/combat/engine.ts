@@ -1831,6 +1831,12 @@ export class CombatEngine {
      * are applied here.
      */
     private processLyrianStartOfTurn(participant: CombatParticipant): LyrianConditionTickResult | undefined {
+        // AUDIT-FIX-2 (lore audit #3): capture the tick actor BEFORE the
+        // per-turn resets below — the Laceration Injury tick (RB L941) reads
+        // the end-of-previous-turn AP ledger (spentAllApThisTurn / ap === 0;
+        // AP recovery runs after this method).
+        const tickActor = this.lyrianConditionTickActor(participant);
+
         participant.usedAbilitiesThisRound = [];
         participant.usedHalfRapidTargets = {};
         participant.overwatchCone = null;
@@ -1843,6 +1849,9 @@ export class CombatEngine {
         participant.declaredDefense = null;
         participant.attackedSinceLastTurn = false;
         participant.lyrianActionsThisTurn = [];
+        // AUDIT-FIX-2: the Laceration ledger is consumed by the tick above;
+        // the new turn starts fresh.
+        participant.spentAllApThisTurn = false;
 
         // P6.8: "If they are still mortally wounded at the start of their
         // turn, any effects they have active or applied automatically vanish."
@@ -1856,10 +1865,13 @@ export class CombatEngine {
         }
 
         const conditions = participant.lyrianConditions ?? [];
-        if (conditions.length === 0) return undefined;
+        // The Laceration Injury is participant state, not a condition — its
+        // 1d6 true-damage tick fires even with zero Lyrian conditions
+        // (RB L941; AUDIT-FIX-2 lore audit #3).
+        if (conditions.length === 0 && !tickActor.hasLacerationInjury) return undefined;
         const tick = tickStartOfTurnConditions(
             conditions,
-            this.lyrianConditionTickActor(participant),
+            tickActor,
             this.lyrianConditionRng()
         );
         participant.lyrianConditions = tick.conditions;
@@ -1886,9 +1898,25 @@ export class CombatEngine {
         this.applyLyrianConditionTick(participant, tick);
     }
 
-    /** The tick actor: "A save is 2d10+Toughness." (P6.9) */
+    /**
+     * The tick actor: "A save is 2d10+Toughness." (P6.9) + the Laceration
+     * Injury flag (AUDIT-FIX-2 lore audit #3, RB L941): "If you use all of
+     * your available AP in a turn you immediately receive 1d6 true damage."
+     * The start-of-turn tick reports it when the actor carries the injury
+     * AND used all of their available AP in the turn that just ended. AP
+     * recovery runs AFTER the tick, so ap === 0 here is the end-of-previous-
+     * turn state; spentAllApThisTurn is the explicit ledger flag (set by the
+     * AP spend paths when the pool reaches 0).
+     */
     private lyrianConditionTickActor(participant: CombatParticipant): LyrianConditionTickActor {
-        return { toughness: participant.mainStats?.toughness ?? 0 };
+        const laceration = participant.hasLacerationInjury === true
+            || (participant.injuries ?? []).includes('laceration');
+        return {
+            toughness: participant.mainStats?.toughness ?? 0,
+            hasLacerationInjury:
+                laceration
+                && (participant.spentAllApThisTurn === true || (participant.ap ?? 0) === 0)
+        };
     }
 
     /** The tick rolls ride the encounter's seeded dice (snapshot/restore safe). */

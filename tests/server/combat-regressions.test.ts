@@ -1,6 +1,7 @@
 
-import { handleCreateEncounter, handleExecuteCombatAction } from '../../src/server/handlers/combat-handlers.js';
+import { handleCreateEncounter, handleExecuteCombatAction, resolveCombatEngine } from '../../src/server/handlers/combat-handlers.js';
 import { getCombatManager } from '../../src/server/state/combat-manager.js';
+import { CombatEngine } from '../../src/engine/combat/engine.js';
 
 // The previous vi.mock here targeted '../../src/server/db.js', a path that
 // does not exist — so it never intercepted anything, and these tests were
@@ -78,5 +79,65 @@ describe('Combat Regressions', () => {
             // CRIT-006: Should fail because of damage parameter validation
             expect(e.message).toContain('damage parameter not allowed');
         }
+    });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // resolveCombatEngine — the single race-safe auto-load path (Ponytail #8)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    describe('resolveCombatEngine (Ponytail #8)', () => {
+        async function makeEncounter(seed: string): Promise<string> {
+            const created = await handleCreateEncounter({
+                seed,
+                participants: [
+                    { id: 'hero', name: 'Hero', hp: 10, maxHp: 10, initiativeBonus: 0, conditions: [] }
+                ]
+            }, mockCtx);
+            return created.content[0].text.match(/Encounter ID: (encounter-[\w-]+)/)![1];
+        }
+
+        it('returns the manager engine when present (no DB reload)', async () => {
+            const encounterId = await makeEncounter('race-existing');
+            const manager = getCombatManager();
+            const inMemory = manager.get(`${mockCtx.sessionId}:${encounterId}`);
+            expect(inMemory).not.toBeNull();
+
+            expect(resolveCombatEngine(encounterId, mockCtx.sessionId)).toBe(inMemory);
+        });
+
+        it('auto-loads from the DB when the engine is not in memory', async () => {
+            const encounterId = await makeEncounter('race-autoload');
+            const manager = getCombatManager();
+            manager.delete(`${mockCtx.sessionId}:${encounterId}`); // force the auto-load path
+
+            const engine = resolveCombatEngine(encounterId, mockCtx.sessionId);
+            expect(engine).not.toBeNull();
+            // It registered itself with the manager (auto-load + create).
+            expect(manager.get(`${mockCtx.sessionId}:${encounterId}`)).toBe(engine);
+        });
+
+        it('adopts the winner engine when create races (PR #60 pattern)', async () => {
+            const encounterId = await makeEncounter('race-lost');
+            const manager = getCombatManager();
+            manager.delete(`${mockCtx.sessionId}:${encounterId}`);
+
+            const winner = new CombatEngine('winner');
+            // Simulate the race: the existence-check get() misses, create()
+            // throws because another request won, and the adopt get() returns
+            // the winner's engine.
+            let getCalls = 0;
+            vi.spyOn(manager, 'get').mockImplementation((id: string) => {
+                getCalls += 1;
+                return getCalls === 1 ? null : (winner as CombatEngine);
+            });
+            vi.spyOn(manager, 'create').mockImplementation(() => {
+                throw new Error('Encounter already exists');
+            });
+
+            const result = resolveCombatEngine(encounterId, mockCtx.sessionId);
+            expect(result).toBe(winner);
+
+            vi.restoreAllMocks();
+        });
     });
 });

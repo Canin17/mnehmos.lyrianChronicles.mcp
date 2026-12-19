@@ -68,6 +68,7 @@ import {
     DUAL_WIELD_OFFHAND_AP_COST,
     resolveWeaponAttackProfile,
     type LyrianAttackType,
+    type LyrianWeaponDamage,
     type LyrianWeaponGroupId
 } from '../../engine/lyrian/weapons.js';
 import {
@@ -81,9 +82,11 @@ import {
     normalizeLyrianCoverTier,
     LYRIAN_CRAWL_AP_COST,
     LYRIAN_CRAWL_MOVE_FT,
-    LYRIAN_DEFAULT_SPEED_FT
+    LYRIAN_DEFAULT_SPEED_FT,
+    type LyrianCoverDefenseResult
 } from '../../engine/combat/lyrian-movement.js';
 import {
+    DOWNED_ATTACK_PROFILE,
     LYRIAN_DOWNED_ACTIONS,
     type LyrianDownedAction
 } from '../../engine/combat/encounter-conclusion.js';
@@ -194,7 +197,7 @@ export const lyrianActionExtraFields = {
         .describe('Effective Perception bonus (Search range +10ft per +5)'),
     endedInCover: z.boolean().optional()
         .describe('Sneak: caller-declared cover at the end position (overrides the prop scan)'),
-    apCost: z.number().int().min(0).optional().describe('Declared AP cost (Interact With Object X AP; Prepare 1-2 AP)'),
+    apCost: z.number().int().min(0).optional().describe('Declared AP cost (Interact With Object X AP; Prepare 1-2 AP; ability-driven attacks — gates the Trick Attack AP <= 2 rule)'),
     resist: z.boolean().optional().describe('Push: the target spends 1 RP to not get pushed'),
     release: z.boolean().optional().describe('Grapple/Grab Ally: let go (0 AP)'),
     escapeWith: z.enum(['ap', 'rp']).optional().describe('Grapple escape: spend 1 AP (default) or 1 RP'),
@@ -203,7 +206,14 @@ export const lyrianActionExtraFields = {
     ridingSkillPoints: z.number().int().min(0).optional().describe('Riding skill points for the fast mount/dismount check'),
     seed: z.string().optional().describe('Deterministic seed for the check dice'),
     description: z.string().optional().describe('Free-text action description (Interact/Prepare/Drop Object)'),
-    trigger: z.string().optional().describe('Prepare: the stated trigger')
+    trigger: z.string().optional().describe('Prepare: the stated trigger'),
+    // AUDIT-FIX-2 — lore/rules audit findings 6, 9 & 16.
+    searchAreaCenter: z.object({ x: z.number(), y: z.number() }).optional()
+        .describe('Search: center of the 20x20ft search area (defaults to the actor position; RB L856)'),
+    coverDestroyed: z.boolean().optional()
+        .describe('Attack: the attack destroys the cover behind the defender — its bonus is nullified (RB L688)'),
+    peeking: z.boolean().optional()
+        .describe('Attack: ranged attacker Peeks — cover is regarded as one tier lower (RB L690-694)')
 };
 
 /** The Lyrian executor's input shape (a superset-compatible subset of the tool args). */
@@ -311,6 +321,10 @@ function spendAp(actor: CombatParticipant, cost: number, actionName: string): vo
         );
     }
     actor.ap = ap - cost;
+    // Laceration Injury (RB L941): "If you use all of your available AP in a
+    // turn you immediately receive 1d6 true damage" — the start-of-turn tick
+    // reads this flag (engine.ts lyrianConditionTickActor).
+    if ((actor.ap ?? 0) === 0) actor.spentAllApThisTurn = true;
 }
 
 function spendRp(actor: CombatParticipant, cost: number, actionName: string): void {
@@ -418,6 +432,19 @@ function auraTierName(unitTier: string | undefined): string {
     return 'Heroic';
 }
 
+/**
+ * Is there a cover prop adjacent (Chebyshev <= 1 square) to `pos`? Shared by
+ * Hide's cover precondition (RB L566/L838) and Sneak's "end in cover" check.
+ */
+function coverAdjacentTo(state: CombatState, pos: { x: number; y: number }): boolean {
+    return (state.props ?? []).some(prop => {
+        if (!prop.cover || prop.cover === 'none') return false;
+        if (normalizeLyrianCoverTier(prop.cover) === 'none') return false;
+        const [px, py] = prop.position.split(',').map(Number);
+        return Math.max(Math.abs(px - pos.x), Math.abs(py - pos.y)) <= 1;
+    });
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ATTACKS (P6.5 resolver + P6.4 reaction stack + P8.4 weapon profiles)
 // ═══════════════════════════════════════════════════════════════════════════
@@ -444,6 +471,9 @@ function executeLyrianAttack(
     let rpCost = 0;
     const keywords: LyrianAttackKeywords = {};
     let isTwoHandedMelee = false;
+    // P8.4 weapon damage (improvised/unarmed/2H) — passed to the resolver so
+    // the group rules actually execute in live combat (Ponytail #1).
+    let damageProfile: LyrianWeaponDamage | undefined;
 
     if (actionName === 'opportunity_attack') {
         // "0 RP or 1 RP - you can use light melee attack (0 RP), Heavy Melee
@@ -490,6 +520,10 @@ function executeLyrianAttack(
         // "Deals 5d6 + (2 x Power) if using a Two-Handed melee weapon and
         // making a melee attack" — the resolver applies it.
         isTwoHandedMelee = profile.isTwoHanded && profile.effectiveRangeFt === null;
+        // Ponytail #1: the weapon's own damage rule (improvised "2d4" no
+        // Power / "2d6 + Power", unproficient-unarmed flat 1, 2H 5d6) wins
+        // over the resolver's attack-type base profile.
+        damageProfile = profile.damage;
         if (input.dualWield) {
             if (!profile.canUseDualWieldOffhand) {
                 throw new Error(
@@ -501,6 +535,13 @@ function executeLyrianAttack(
         }
     } else if (input.dualWield) {
         throw new Error('Dual Wield requires a weaponGroup (One-Handed light attack)');
+    }
+
+    // P7.4 seam: ability-driven attacks declare their own AP cost — the
+    // declared cost wins over the basic-action table (and gates the
+    // Trick Attack AP <= 2 rule below, RB L698).
+    if (input.apCost !== undefined) {
+        apCost = input.apCost;
     }
 
     spendAp(actor, apCost, actionName);
@@ -518,6 +559,9 @@ function executeLyrianAttack(
         );
         if (watched) trickAttack = false;
     }
+    // Lore audit #14 (RB L698): "This only applies to attacks with an AP cost
+    // of 2 or less."
+    if (trickAttack && apCost > 2) trickAttack = false;
 
     // --- Defender reaction (P6.4 reaction stack) ----------------------------
     const declared = target.declaredDefense;
@@ -580,6 +624,7 @@ function executeLyrianAttack(
     let dodgeEvasion = target.dodgeEvasion ?? 0;
     let inFullCover = false;
     let coverCanon: string | null = null;
+    let coverDefense: LyrianCoverDefenseResult | null = null;
     if (input.coverTier) {
         let tier = input.coverTier;
         // "Hunker Down: treating a low cover you're next to as high cover."
@@ -589,7 +634,11 @@ function executeLyrianAttack(
         const cover = getLyrianCoverDefense({
             coverTier: tier,
             baseEvasion: effectiveEvasion,
-            baseGuard: effectiveGuard
+            baseGuard: effectiveGuard,
+            // Lore audit #16 (RB L688 / L690-694): the attack destroys the
+            // cover behind the defender, or a ranged attacker Peeks from it.
+            coverDestroyed: input.coverDestroyed,
+            peeking: input.peeking
         });
         effectiveEvasion = cover.effectiveEvasion ?? effectiveEvasion;
         effectiveGuard = cover.effectiveGuard ?? effectiveGuard;
@@ -597,6 +646,29 @@ function executeLyrianAttack(
         dodgeEvasion += cover.evasionBonus;
         inFullCover = cover.blocksLineOfSight;
         coverCanon = cover.canon;
+        coverDefense = cover;
+    }
+
+    // RB L706: "Any attack against a downed character automatically hits
+    // (Sure Hit) and guard value is reduced to 0 (Full Pierce)." Captured
+    // BEFORE the damage application — the engine's Downed transitions reset
+    // a grunt target to dead (isDowned false) at 0 HP.
+    const targetWasDowned = target.isDowned === true;
+    if (targetWasDowned) {
+        Object.assign(keywords, DOWNED_ATTACK_PROFILE);
+    }
+
+    // Lore audit #17 (RB L676): "Using a ranged attack provokes an attack of
+    // opportunity from enemies in melee weapon range." Resolution stays
+    // caller-side; the report lists the melee-range enemies.
+    const meleeOpportunityAttackers: string[] = [];
+    if (actionName === 'thrown_attack' && actor.position) {
+        const actorPos = actor.position;
+        for (const p of state.participants) {
+            if (p.id === actor.id || p.hp <= 0 || !p.position) continue;
+            if (p.isEnemy !== !(actor.isEnemy ?? false)) continue;
+            if (lyrianDistanceFt(actorPos, p.position) <= 5) meleeOpportunityAttackers.push(p.id);
+        }
     }
 
     // --- Resolve (P6.5) ------------------------------------------------------
@@ -607,7 +679,9 @@ function executeLyrianAttack(
             attackType,
             isTwoHandedMelee,
             damageType: input.damageType ?? 'slashing',
-            keywords
+            keywords,
+            // Ponytail #1: the P8.4 weapon damage profile (when resolved).
+            damageProfile
         },
         defender: {
             evasion: effectiveEvasion,
@@ -674,6 +748,10 @@ function executeLyrianAttack(
         reactionSource,
         trickAttack,
         crushingMinimum: resolution.crushingMinimum,
+        meleeOpportunityAttackers,
+        downedTarget: targetWasDowned,
+        coverDefense,
+        coverCanon,
         message: `${actor.name} ${outcome}`,
         effect: `${attackType} attack on ${target.name}: ${outcome}` +
             (trickAttack ? ' (Trick Attack — double RP to react)' : '')
@@ -685,6 +763,13 @@ function executeLyrianAttack(
     }
     if (actionName === 'thrown_attack') {
         output += `Thrown Attack — up to ${LYRIAN_THROWN_MAX_FT}ft; weapon group abilities do not trigger\n`;
+        if (meleeOpportunityAttackers.length > 0) {
+            output += `  A ranged attack provokes opportunity attacks from ` +
+                `${meleeOpportunityAttackers.join(', ')} (enemies in melee range, RB L676)\n`;
+        }
+    }
+    if (target.isDowned === true) {
+        output += `  Downed target — Sure Hit + Full Pierce (RB L706)\n`;
     }
     if (trickAttack) {
         output += `🎭 Trick Attack — the target must spend double RP to react\n`;
@@ -735,6 +820,25 @@ export function executeLyrianCombatAction(
     const action = input.action;
     const state = requireState(engine);
     const actor = findParticipant(state, input.actorId);
+
+    // ── P6.8 state gating (lore audit #12 / #28) ───────────────────────────
+    // RB L710: "If a character is reduced to negative their max hit points
+    // they are mortally wounded and can no longer take any actions."
+    if (actor.isMortallyWounded === true) {
+        throw new Error(
+            `${actor.name} is Mortally Wounded and can no longer take any actions ` +
+            '(RB L710) — the mortal wound must be removed before acting'
+        );
+    }
+    // RB L868: "While in the downed state, you cannot use any other abilities
+    // unless they specifically say you can." — only the four Downed actions.
+    if (actor.isDowned === true
+        && (LYRIAN_DOWNED_ACTIONS as Readonly<Record<string, unknown>>)[action] === undefined) {
+        throw new Error(
+            `${actor.name} is Downed — only the Downed actions are available ` +
+            `(crawl, grit, play_dead, throw_rock; RB L868), got '${action}'`
+        );
+    }
 
     switch (action) {
         // ─── P7.4: Lyrian ability uses (resolveLyrianAbility pipeline) ───────
@@ -813,6 +917,9 @@ export function executeLyrianCombatAction(
             if (distanceFt === undefined) {
                 throw new Error('Move requires distanceFt when the actor has no position');
             }
+            // Lore audit #8 (RB L848): the mover's origin is tested against
+            // every active Overwatch cone below (the engine moves the actor).
+            const moveFrom = actor.position;
             const moveResult = engine.lyrianMoveAction(actor.id, {
                 distanceFt,
                 difficultTerrainFt: input.difficultTerrainFt,
@@ -822,21 +929,42 @@ export function executeLyrianCombatAction(
                 throw new Error(moveResult.error ?? `Move rejected: ${moveResult.reason ?? 'unknown'}`);
             }
             trackLyrianAction(actor, action);
+            // Lore audit #8 (RB L848): "You automatically spot any creature
+            // moving through your entire sight line and reveal these to your
+            // allies." — origin AND destination are tested.
+            const revealedByOverwatch = state.participants.some(watcher =>
+                watcher.id !== actor.id
+                && (isInsideOverwatchCone(watcher, moveFrom)
+                    || isInsideOverwatchCone(watcher, actor.position))
+            );
+            // Lore audit #5 (RB L568): "You lose Hiding if you move, attack or
+            // use any other ability that does not have the Stealth keyword
+            // unless that movement or attack says otherwise." (Sneak is the
+            // movement that says otherwise — it keeps its own cover logic.)
+            const lostHiding = actor.isHiding === true;
+            actor.isHiding = false;
             const report: LyrianActionReport = {
                 lyrianAction: true, action, success: true,
                 apSpent: moveResult.apSpent, rpSpent: 0,
                 moved: moveResult.moved,
                 effectiveDistanceFt: moveResult.effectiveDistanceFt,
                 opportunityAttackers: moveResult.opportunityAttackers,
-                message: `${actor.name} moves ${moveResult.effectiveDistanceFt}ft for ${moveResult.apSpent} AP`,
+                revealedByOverwatch,
+                lostHiding,
+                message: `${actor.name} moves ${moveResult.effectiveDistanceFt}ft for ${moveResult.apSpent} AP` +
+                    (lostHiding ? ' (loses Hiding)' : '') +
+                    (revealedByOverwatch ? ' (revealed by Overwatch)' : ''),
                 effect: `Moved ${moveResult.effectiveDistanceFt}ft (${moveResult.apSpent} AP)` +
                     (moveResult.opportunityAttackers.length
                         ? ` — may provoke opportunity attacks from ${moveResult.opportunityAttackers.join(', ')}`
-                        : '')
+                        : '') +
+                    (revealedByOverwatch ? ' — spotted by Overwatch' : '')
             };
             return simpleResult(action, actor, report,
                 `🏃 LYRIAN MOVE — ${actor.name}\n${report.effect}\n` +
                 `Costs: ${moveResult.apSpent} AP spent (${actor.ap ?? 0} remaining)` +
+                (lostHiding ? '\nHiding lost — "You lose Hiding if you move" (RB L568)' : '') +
+                (revealedByOverwatch ? '\nRevealed by Overwatch (RB L848)' : '') +
                 (moveResult.crawlAvailable ? '\nCrawl is available (2 AP, 5ft) while Prone' : ''));
         }
 
@@ -880,6 +1008,17 @@ export function executeLyrianCombatAction(
         case 'crawl': {
             requireLyrianRuleset(state, action);
             // "Crawl: 2 AP: You move up to 5ft while Prone. Can be used while Downed."
+            // Lore audit #13 (RB L824/L870): Crawl is the prone/downed movement
+            // mode — a standing character simply Moves.
+            const isProneOrDowned = actor.isDowned === true
+                || engine.hasCondition(actor.id, ConditionType.PRONE)
+                || (actor.lyrianConditions ?? []).some(c => c.id === 'prone');
+            if (!isProneOrDowned) {
+                throw new Error(
+                    `${actor.name} is not Prone or Downed — Crawl is the prone/downed ` +
+                    'movement mode ("You move up to 5ft while Prone", RB L824/L870)'
+                );
+            }
             if (!input.targetPosition) throw new Error('Crawl requires targetPosition');
             if (actor.position) {
                 const distance = lyrianDistanceFt(actor.position, input.targetPosition);
@@ -1160,8 +1299,11 @@ export function executeLyrianCombatAction(
                 }
             }
             trackLyrianAction(actor, action);
-            const concealed = target.isHiding === true;
-            const auraTier = concealed ? 'Non-heroic (concealed)' : auraTierName(target.unitTier);
+            // Lore audit #4 (RB L818): "An enemy in presence concealment always
+            // shows as non-heroic." Presence Concealment is its own keyword
+            // state (spirit core 0 for detection) — NOT the Stealth Hiding flag.
+            const concealed = target.presenceConcealed === true;
+            const auraTier = concealed ? 'Non-heroic (presence concealed)' : auraTierName(target.unitTier);
             const report: LyrianActionReport = {
                 lyrianAction: true, action, success: true,
                 apSpent: 0, rpSpent: 0,
@@ -1208,9 +1350,20 @@ export function executeLyrianCombatAction(
             if (!result.mounted) {
                 throw new Error(`${result.reason}: ${result.details}`);
             }
+            // Ponytail #7: the mount must be a participant — without a mount
+            // participant, mountedOnId could only ever be set to null and
+            // dismount (which requires mountedOnId) could never succeed. The
+            // size/in-use gates above report first, so a roster-slug mistake
+            // still names the rider-size/in-use problem.
+            if (!mountParticipant) {
+                throw new Error(
+                    'Mount requires the mount to be a participant — pass targetId ' +
+                    '(the mount participant you stand within 5ft of, "an unused mount", RB L790)'
+                );
+            }
             spendAp(actor, result.apCost, 'mount');
-            actor.mountedOnId = input.targetId ?? null;
-            if (mountParticipant) mountParticipant.hasRider = true;
+            actor.mountedOnId = mountParticipant.id;
+            mountParticipant.hasRider = true;
             trackLyrianAction(actor, action);
             const fastNote = result.fastCheck
                 ? ` | Riding DC20: d20(${result.fastCheck.roll}) + ${result.fastCheck.total - result.fastCheck.roll} = ${result.fastCheck.total} → ${result.fastCheck.success ? 'SUCCESS (0 AP)' : 'failure (1 AP)'}`
@@ -1289,6 +1442,20 @@ export function executeLyrianCombatAction(
                     'Hide: "You cannot use this if you have been the target of an attack since the end of your last turn"'
                 );
             }
+            // Lore audit #6 (RB L566/L838): "You must be behind some sort of
+            // cover or otherwise concealed to be able to hide" — against
+            // anyone you have cover from. Caller-declared coverTier or an
+            // adjacent cover prop satisfies it.
+            const hasCover = input.coverTier !== undefined
+                ? normalizeLyrianCoverTier(input.coverTier) !== 'none'
+                : actor.position !== undefined && coverAdjacentTo(state, actor.position);
+            if (!hasCover) {
+                throw new Error(
+                    'Hide requires cover — "You must be behind some sort of cover or ' +
+                    'otherwise concealed to be able to hide" (RB L566/L838): declare ' +
+                    'coverTier or stand adjacent to a cover prop'
+                );
+            }
             spendAp(actor, cost, action);
             actor.isHiding = true;
             trackLyrianAction(actor, action);
@@ -1328,12 +1495,7 @@ export function executeLyrianCombatAction(
                 ...(actor.position?.z !== undefined ? { z: actor.position.z } : {})
             };
             // Ending in cover maintains Hiding; ending in the open loses it.
-            const coverAdjacent = (state.props ?? []).some(prop => {
-                if (!prop.cover || prop.cover === 'none') return false;
-                if (normalizeLyrianCoverTier(prop.cover) === 'none') return false;
-                const [px, py] = prop.position.split(',').map(Number);
-                return Math.max(Math.abs(px - input.targetPosition!.x), Math.abs(py - input.targetPosition!.y)) <= 1;
-            });
+            const coverAdjacent = coverAdjacentTo(state, input.targetPosition!);
             let lostHiding = false;
             if (!coverAdjacent && input.endedInCover !== true) {
                 actor.isHiding = false;
@@ -1409,23 +1571,38 @@ export function executeLyrianCombatAction(
                 ? input.perceptionBonus
                 : characterSkillBonus(actor.id, 'perception');
             const rangeFt = 30 + 10 * Math.floor(Math.max(0, perceptionBonus) / 5);
-            const revealed = state.participants
+            // Lore audit #9 (RB L856): the search covers a 20x20ft area within
+            // range — not a radius around the actor. The area defaults to the
+            // actor's position; a foe is inside the area when their square is
+            // within half a square of the 10ft half-width (RB L598: "the line
+            // or radius covers at least half of at least one square").
+            const searchAreaCenter = input.searchAreaCenter ?? actor.position;
+            const areaWithinRange = !actor.position || !searchAreaCenter
+                || lyrianDistanceFt(actor.position, searchAreaCenter) <= rangeFt;
+            const revealed = !areaWithinRange ? [] : state.participants
                 .filter(p => p.id !== actor.id && p.isHiding === true)
                 .filter(p => {
                     // Unpositioned foes are reported for GM adjudication.
-                    if (!p.position || !actor.position) return true;
-                    return lyrianDistanceFt(actor.position, p.position) <= rangeFt;
+                    if (!p.position || !searchAreaCenter) return true;
+                    return lyrianDistanceFt(searchAreaCenter, p.position) <= 10;
                 })
                 .map(p => p.id);
             trackLyrianAction(actor, action);
             const report: LyrianActionReport = {
                 lyrianAction: true, action, success: true,
                 apSpent: LYRIAN_STEALTH_ACTION_AP_COST, rpSpent: 0,
-                perceptionBonus, rangeFt, revealed,
-                message: revealed.length
-                    ? `${actor.name} reveals hidden foes: ${revealed.join(', ')}`
-                    : `${actor.name} finds nothing hidden within ${rangeFt}ft`,
-                effect: `Search range ${rangeFt}ft (Perception +${perceptionBonus}); revealed: ${revealed.length ? revealed.join(', ') : 'none'}`
+                perceptionBonus, rangeFt,
+                searchAreaCenter: searchAreaCenter ?? null,
+                areaWithinRange,
+                revealed,
+                message: !areaWithinRange
+                    ? `${actor.name} searches ${rangeFt}ft — the declared 20x20ft search area is out of range`
+                    : revealed.length
+                        ? `${actor.name} reveals hidden foes: ${revealed.join(', ')}`
+                        : `${actor.name} finds nothing hidden in the 20x20ft search area within ${rangeFt}ft`,
+                effect: `Search range ${rangeFt}ft (Perception +${perceptionBonus}); 20x20ft area ` +
+                    `${searchAreaCenter ? `at (${searchAreaCenter.x},${searchAreaCenter.y})` : 'unpositioned'}; ` +
+                    `revealed: ${revealed.length ? revealed.join(', ') : 'none'}`
             };
             return simpleResult(action, actor, report,
                 `🔍 LYRIAN SEARCH — ${actor.name}\n${report.effect}\n` +
@@ -1457,6 +1634,14 @@ export function executeLyrianCombatAction(
             }
             if (actor.isDowned === true || engine.hasCondition(actor.id, ConditionType.PRONE)) {
                 throw new Error('Escape Map requires standing (not Prone/Downed)');
+            }
+            // Lore audit #10 (RB L576): "You must also be standing and not
+            // rooted or otherwise prevented from moving."
+            if ((actor.lyrianConditions ?? []).some(c => c.id === 'root')) {
+                throw new Error(
+                    'Escape Map requires the actor to be rooted-free — "not rooted or ' +
+                    'otherwise prevented from moving" (RB L576)'
+                );
             }
             const priorActions = actor.lyrianActionsThisTurn ?? [];
             if (priorActions.length > 0) {

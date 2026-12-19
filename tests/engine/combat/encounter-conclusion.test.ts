@@ -523,6 +523,29 @@ describe('resolveEncounterConclusion — step 1: Encounter Conclusion actions', 
         expect(action.effects.manaAfter).toBe(6);
     });
 
+    it('hasEscapedMap: no Encounter Conclusion actions after escaping (RB L576)', () => {
+        // "After escaping a battle, you cannot take encounter conclusion
+        // actions." (AUDIT-FIX-2 lore audit #10)
+        const r = resolveEncounterConclusion({
+            participants: [
+                participant({
+                    id: 'aria',
+                    hp: 10,
+                    maxHp: 20,
+                    mana: 3,
+                    maxMana: 6,
+                    hasEscapedMap: true,
+                    conclusionAction: { action: 'draw_mana' },
+                }),
+            ],
+        });
+        const action = r.participants[0].conclusionAction!;
+        expect(action.resolved).toBe(false);
+        expect(action.reason).toMatch(/escap/i);
+        // The step still reports the declared action, just rejected.
+        expect(action.action).toBe('draw_mana');
+    });
+
     it('gather_parts uses the canon DC by slain-monster tier (15/20/25)', () => {
         const run = (tier: 'grunt' | 'heroic' | 'boss', rollTotal: number) =>
             resolveEncounterConclusion({

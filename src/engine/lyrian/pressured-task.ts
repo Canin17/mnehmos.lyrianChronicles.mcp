@@ -141,7 +141,9 @@ export function applyPressuredTaskCheck(
   if (state.status !== 'active') {
     throw new Error(`Pressured task ${state.id} is already ${state.status}`);
   }
-  const damageDealt = Math.min(contribution.rollTotal, state.remainingHp);
+  // Ponytail #20: a negative roll must never ADD Challenge HP — canon
+  // subtracts ("The total is subtracted from the Challenge HP").
+  const damageDealt = Math.min(Math.max(0, contribution.rollTotal), state.remainingHp);
   const remainingHp = state.remainingHp - damageDealt;
   return {
     ...state,

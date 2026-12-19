@@ -8,7 +8,7 @@ import {
 } from './spell.js';
 import { ClimCurrencySchema } from './base-schemas.js';
 import { LyrianExpertiseSchema, LyrianSkillsRecordSchema } from './skills.js';
-import { findLyrianAncestry, findLyrianPrimaryRace } from '../content/lyrian-catalog.js';
+import { findLyrianAncestry, findLyrianPrimaryRace, normalizedLookup } from '../content/lyrian-catalog.js';
 
 export const SkillProficiencySchema = z.enum([
     'acrobatics', 'animal_handling', 'arcana', 'athletics', 'deception',
@@ -201,10 +201,6 @@ export interface LyrianRaceAncestryValidation {
     reason?: string;
 }
 
-function normalizeKey(value: string): string {
-    return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
-}
-
 /**
  * Validate an ancestry against the selected primary race using the runtime
  * catalog (rulebook: "Each subrace belongs to a primary race and you can
@@ -233,7 +229,7 @@ export function validateRaceAncestryPairing(primaryRace: string, ancestry?: stri
     if (!record) {
         return { valid: false, reason: `'${ancestry}' is not a canon ancestry` };
     }
-    if (normalizeKey(record.primaryRace) !== normalizeKey(race.name)) {
+    if (normalizedLookup(record.primaryRace) !== normalizedLookup(race.name)) {
         return {
             valid: false,
             reason: `Ancestry '${record.name}' belongs to ${record.primaryRace}, not ${race.name}`,

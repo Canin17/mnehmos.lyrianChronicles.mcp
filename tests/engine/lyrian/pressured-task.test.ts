@@ -102,6 +102,20 @@ describe('applyPressuredTaskCheck', () => {
     expect(state.contributions[0].damageDealt).toBe(30);
   });
 
+  it('a negative roll total never ADDs Challenge HP (clamped to 0)', () => {
+    // Ponytail #20: canon subtracts ("The total is subtracted from the
+    // Challenge HP") — a negative total must not push remainingHp back up.
+    const state = applyPressuredTaskCheck(freshTask(), {
+      actorId: 'actor-1',
+      skill: 'athletics',
+      rollTotal: -5,
+    });
+    expect(state.remainingHp).toBe(30); // unchanged — no HP added
+    expect(state.status).toBe('active');
+    expect(state.contributions[0].rollTotal).toBe(-5); // raw roll recorded
+    expect(state.contributions[0].damageDealt).toBe(0);
+  });
+
   it('does not mutate the input state', () => {
     const state = freshTask();
     applyPressuredTaskCheck(state, { actorId: 'actor-1', skill: 'athletics', rollTotal: 10 });

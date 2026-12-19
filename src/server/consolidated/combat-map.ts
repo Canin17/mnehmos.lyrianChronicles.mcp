@@ -339,10 +339,13 @@ export async function handleCombatMap(args: unknown, ctx: SessionContext): Promi
                     break;
                 case 'aoe':
                     output = RichFormatter.header('Area of Effect', '💥');
-                    if (parsed.affectedTiles) {
+                    // Ponytail #14: handleCalculateAoe embeds calculateAoE's
+                    // result — the keys are `tiles` / `affectedParticipants`
+                    // (the old affectedTiles/affectedEntities never existed).
+                    if (parsed.tiles) {
                         output += RichFormatter.keyValue({
-                            'Tiles Affected': parsed.affectedTiles.length,
-                            'Entities Hit': parsed.affectedEntities?.length || 0
+                            'Tiles Affected': parsed.tiles.length,
+                            'Entities Hit': parsed.affectedParticipants?.length || 0
                         });
                     }
                     break;

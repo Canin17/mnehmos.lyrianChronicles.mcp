@@ -89,4 +89,97 @@ describe('EncounterRepository', () => {
         expect(retrieved).toHaveLength(1);
         expect(retrieved[0]).toEqual(encounter);
     });
+
+    // Ponytail #3: the ruleset persists across save/load — an AP/RP-only
+    // Lyrian encounter (tokens carry no mainStats, default unit tier) must
+    // never silently reload as 'legacy'.
+    it('persists the ruleset across create -> loadState', () => {
+        const encounter: Encounter = {
+            id: 'enc-ruleset-lyrian',
+            regionId: 'region-1',
+            tokens: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            round: 1,
+            activeTokenId: 't1',
+            status: 'active',
+            ruleset: 'lyrian',
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+        };
+        repo.create(encounter);
+
+        // findByRegionId restores the persisted ruleset.
+        const retrieved = repo.findByRegionId('region-1')
+            .find((e) => e.id === 'enc-ruleset-lyrian');
+        expect(retrieved?.ruleset).toBe('lyrian');
+
+        // loadState: the raw tokens carry NO Lyrian evidence (no ap/rp, no
+        // unitTier) — the detector alone would read 'legacy'. The persisted
+        // column must win.
+        const loaded = repo.loadState('enc-ruleset-lyrian');
+        expect(loaded.ruleset).toBe('lyrian');
+        expect(loaded.phase).toBe('active');
+    });
+
+    it('saveState persists the engine state ruleset', () => {
+        repo.create({
+            id: 'enc-ruleset-save',
+            regionId: 'region-1',
+            tokens: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            round: 1,
+            activeTokenId: 't1',
+            status: 'active',
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+        });
+
+        repo.saveState('enc-ruleset-save', {
+            participants: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            turnOrder: ['t1'],
+            currentTurnIndex: 0,
+            round: 2,
+            ruleset: 'lyrian',
+        });
+
+        expect(repo.loadState('enc-ruleset-save').ruleset).toBe('lyrian');
+    });
+
+    it('falls back to raw-token detection when no ruleset was persisted', () => {
+        repo.create({
+            id: 'enc-ruleset-fallback',
+            regionId: 'region-1',
+            tokens: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            round: 1,
+            activeTokenId: 't1',
+            status: 'active',
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+        });
+
+        // No ruleset on the row -> the legacy detector decides ('legacy').
+        expect(repo.loadState('enc-ruleset-fallback').ruleset).toBe('legacy');
+    });
 });

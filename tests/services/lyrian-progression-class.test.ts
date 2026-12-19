@@ -464,3 +464,51 @@ describe('character_manage:unlock_class (handler wiring)', () => {
         expect(data.suggestions.join(' ')).toMatch(/Paladin/);
     });
 });
+
+// ── AUDIT-FIX-2 — active-combat gate + duplicate classification ────────────
+
+describe('LyrianProgressionService.unlockClass — AUDIT-FIX-2', () => {
+    it('rejects an unlock while the character is in an active encounter (Ponytail #11)', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000, interludePoints: 3, errandPoints: 3 });
+        const service = new LyrianProgressionService(db);
+
+        // The character token sits in an active encounter.
+        db.prepare(
+            `INSERT INTO encounters (id, tokens, round, active_token_id, status, created_at, updated_at)
+             VALUES (?, ?, 1, ?, 'active', ?, ?)`
+        ).run(
+            'enc-active',
+            JSON.stringify([{ id: charId, name: 'Unlock Tester', hp: 50, maxHp: 50, conditions: [] }]),
+            charId,
+            FIXED_TIMESTAMP,
+            FIXED_TIMESTAMP
+        );
+
+        expect(() => service.unlockClass(charId, 'fighter')).toThrow(/active combat/);
+
+        // Once the encounter is over, the same unlock succeeds.
+        db.prepare("UPDATE encounters SET status = 'completed' WHERE id = 'enc-active'").run();
+        expect(service.unlockClass(charId, 'fighter').success).toBe(true);
+    });
+
+    it('ladder-step & breakthrough knowledge feeds duplicate classification (Ponytail #4)', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000, interludePoints: 3, errandPoints: 3 });
+        const service = new LyrianProgressionService(db);
+
+        // Own Fighter and buy its step-1 True Ability — the ladder step now
+        // lands in knownAbilityIds (as do breakthrough abilityIds, P4.4).
+        service.unlockClass(charId, 'fighter');
+        service.unlockClassAbility(charId, 'fighter');
+
+        // Sword Paladin + Shield Paladin share a key ability: the second
+        // unlock still refunds fully with the expanded known set. (The
+        // v0.13.3 catalog has zero key-ability ∩ ladder/breakthrough
+        // overlaps, so this is the forward-looking case the guard exists for.)
+        service.unlockClass(charId, 'sword-paladin');
+        const shield = service.unlockClass(charId, 'shield-paladin');
+        expect(shield.keyAbilities.some((ka) => ka.status === 'duplicate')).toBe(true);
+        expect(shield.costs.refundKind).toBe('full');
+    });
+});

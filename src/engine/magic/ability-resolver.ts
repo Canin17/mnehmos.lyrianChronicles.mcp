@@ -85,7 +85,7 @@
  */
 
 import seedrandom from 'seedrandom';
-import { findLyrianKeyword } from '../../content/lyrian-catalog.js';
+import { findLyrianKeyword, normalizedLookup } from '../../content/lyrian-catalog.js';
 import type { LyrianTrueAbility } from '../../content/lyrian-catalog.schema.js';
 import {
     getAbility,
@@ -340,10 +340,6 @@ export interface LyrianAbilityResolution {
 // ---------------------------------------------------------------------------
 // Detection helpers (best-effort text heuristics — see module header)
 // ---------------------------------------------------------------------------
-
-function normalizedLookup(value: string): string {
-    return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
-}
 
 function hasKeyword(ability: LyrianTrueAbility, keyword: string): boolean {
     const norm = normalizedLookup(keyword);

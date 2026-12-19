@@ -29,7 +29,7 @@
  * spell-database.ts (5e SRD) stays untouched until Phase 7.4/12.4.
  */
 
-import { getLyrianCatalog } from '../../content/lyrian-catalog.js';
+import { getLyrianCatalog, normalizedLookup } from '../../content/lyrian-catalog.js';
 import {
     LyrianKeyAbilitySchema,
     LyrianTrueAbilitySchema,
@@ -114,12 +114,8 @@ export interface CustomAbilityInput {
 }
 
 // ---------------------------------------------------------------------------
-// Normalization (mirrors src/content/lyrian-catalog.ts; not exported there)
+// Normalization (single-sourced from src/content/lyrian-catalog.ts — Ponytail #10)
 // ---------------------------------------------------------------------------
-
-function normalizedLookup(value: string): string {
-    return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
-}
 
 /** Mirrors scripts/lib/lyrian-decode.mjs slugifyLyrian (mjs, not importable). */
 function slugifyLyrian(name: string): string {
@@ -326,12 +322,8 @@ export function unregisterCustomAbility(slugOrId: string): boolean {
     return customAbilities.length < before;
 }
 
+/** Drop all custom registrations (catalog entries are immutable). Test isolation. */
 export function clearCustomAbilities(): void {
-    customAbilities = [];
-}
-
-/** Drop all registrations (catalog entries are immutable). Test isolation. */
-export function resetAbilityDatabase(): void {
     customAbilities = [];
 }
 

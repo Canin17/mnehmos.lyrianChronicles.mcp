@@ -79,7 +79,12 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     grappleEscapePower: 3,
     mountedOnId: 'mount-1',
     hasRider: true,
-    hasEscapedMap: true
+    hasEscapedMap: true,
+    // AUDIT-FIX-2 — lore audit findings 3 & 4 (RB L941 / L818).
+    injuries: ['laceration', 'head'],
+    hasLacerationInjury: true,
+    spentAllApThisTurn: true,
+    presenceConcealed: true
 };
 
 function baseToken(id: string, name: string) {
@@ -175,6 +180,11 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.hasEscapedMap).toBe(false);
         // P6.8 static defaults.
         expect(p.playingDead).toBe(false);
+        // AUDIT-FIX-2 static defaults (lore audit #3 / #4).
+        expect(p.injuries).toEqual([]);
+        expect(p.hasLacerationInjury).toBe(false);
+        expect(p.spentAllApThisTurn).toBe(false);
+        expect(p.presenceConcealed).toBe(false);
         // P6.2 static defaults.
         expect(p.armorInitPenalty).toBe(0);
         expect(p.isSurprised).toBe(false);
@@ -196,7 +206,12 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
             activeUpkeeps: [{ id: 'upkeep-1', name: 'Grapple', apCost: 4 }],
             preparedAction: { trigger: 'enemy enters reach', actionId: 'opportunity-attack' },
             overwatchCone: { angleDeg: 90, rangeFt: 90 },
-            freeDefenseActive: true, dualWieldUsedThisTurn: true
+            freeDefenseActive: true, dualWieldUsedThisTurn: true,
+            // AUDIT-FIX-2 — explicit injury/concealment state wins over defaults.
+            injuries: ['laceration'],
+            hasLacerationInjury: true,
+            spentAllApThisTurn: true,
+            presenceConcealed: true
         });
         expect(p.ap).toBe(1);
         expect(p.maxAp).toBe(3);
@@ -222,6 +237,10 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.overwatchCone).toEqual({ angleDeg: 90, rangeFt: 90 });
         expect(p.freeDefenseActive).toBe(true);
         expect(p.dualWieldUsedThisTurn).toBe(true);
+        expect(p.injuries).toEqual(['laceration']);
+        expect(p.hasLacerationInjury).toBe(true);
+        expect(p.spentAllApThisTurn).toBe(true);
+        expect(p.presenceConcealed).toBe(true);
     });
 
     it('is idempotent', () => {

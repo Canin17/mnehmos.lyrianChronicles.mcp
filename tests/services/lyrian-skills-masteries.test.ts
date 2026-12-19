@@ -474,3 +474,32 @@ describe('character_manage:allocate_skills / grant_elemental_mastery (handler wi
         expect(data.message).toContain('cap of 15');
     });
 });
+
+// ── AUDIT-FIX-2 — allocation validation (Ponytail #20) ─────────────────────
+
+describe('allocateSkills — AUDIT-FIX-2 validation', () => {
+    it('rejects negative skill points', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db);
+        const service = new LyrianProgressionService(db);
+        expect(() => service.allocateSkills(charId, { skills: { athletics: -3 } }))
+            .toThrow(/positive integer/);
+    });
+
+    it('rejects fractional skill points', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db);
+        const service = new LyrianProgressionService(db);
+        expect(() => service.allocateSkills(charId, { skills: { athletics: 2.5 } }))
+            .toThrow(/positive integer/);
+    });
+
+    it('rejects zero/negative expertise points', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db);
+        const service = new LyrianProgressionService(db);
+        expect(() => service.allocateSkills(charId, {
+            expertises: [{ skill: 'survival', topic: 'forests', points: 0 }]
+        })).toThrow(/positive integer/);
+    });
+});

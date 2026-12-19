@@ -437,5 +437,19 @@ describe('CharacterRepository', () => {
             expect(retrieved.currency).toEqual({ clim: 25 });
             expect(retrieved.clim).toBe(25);
         });
+
+        it('updateCurrency bumps updated_at (Ponytail #20)', () => {
+            repo.create(lyrianCharacter('lyric-stale', { clim: 10 }));
+            const before = (repo.findById('lyric-stale') as Character).updatedAt;
+
+            repo.updateCurrency('lyric-stale', { clim: 25 });
+
+            const after = repo.findById('lyric-stale') as Character;
+            expect(after.clim).toBe(25);
+            // The row must not go stale — updated_at is bumped (ISO, matching
+            // CharacterSchema's z.string().datetime() round-trip).
+            expect(after.updatedAt).not.toBe(before);
+            expect(after.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
+        });
     });
 });

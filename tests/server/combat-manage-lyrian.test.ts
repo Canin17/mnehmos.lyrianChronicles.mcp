@@ -652,6 +652,21 @@ describe('combat_manage Lyrian wiring (P6.8b)', () => {
             expect(data.actionType).toBe('conclude');
             expect(data.steps).toHaveLength(5);
         });
+
+        it('escaped characters take no conclusion actions (RB L576)', async () => {
+            // AUDIT-FIX-2 lore audit #10: the combat_manage wiring forwards
+            // hasEscapedMap, and resolveEncounterConclusion rejects it.
+            participant('hero').hasEscapedMap = true;
+            const data = await manage('conclude', {
+                conclusionActions: [
+                    { participantId: 'hero', action: 'draw_mana' }
+                ]
+            });
+            expect(data.success).toBe(true);
+            const hero = data.participants.find((p: any) => p.id === 'hero');
+            expect(hero.conclusionAction.resolved).toBe(false);
+            expect(hero.conclusionAction.reason).toMatch(/escap/i);
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════

@@ -70,8 +70,15 @@ type LyrianCatalogIndex = {
 let catalogCache: LyrianRuntimeCatalog | undefined;
 let indexCache: LyrianCatalogIndex | undefined;
 
-function normalizedLookup(value: string): string {
-    return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
+/**
+ * The one lookup normalization (Ponytail #10). Every lookup contract —
+ * catalog finders, ability matching, requirement parsing, race/ancestry
+ * pairing — depends on this exact normalization; a tweak (e.g. keeping
+ * underscores) must apply everywhere or the indexes silently disagree.
+ * Null-tolerant: the progression service normalizes caller-declared input.
+ */
+export function normalizedLookup(value: string | null | undefined): string {
+    return (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
 }
 
 function displayName(record: LyrianRecord): string {

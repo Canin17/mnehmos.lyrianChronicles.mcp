@@ -1188,6 +1188,9 @@ export async function handleCreateEncounter(args: unknown, ctx: SessionContext) 
         round: state.round,
         activeTokenId: state.turnOrder[state.currentTurnIndex],
         status: 'active',
+        // Ponytail #3: persist the P6.2 ruleset so the encounter reloads
+        // with the right ruleset instead of re-inferring it.
+        ruleset: state.ruleset,
         createdAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
     });
@@ -1216,22 +1219,11 @@ export async function handleCreateEncounter(args: unknown, ctx: SessionContext) 
 
 export async function handleGetEncounterState(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.GET_ENCOUNTER_STATE.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        // Create engine and load state
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     // Get current state from engine
@@ -1281,7 +1273,18 @@ export function resolveCombatEngine(encounterId: string, sessionId: string): Com
 
     const engine = new CombatEngine(encounterId, pubsub || undefined, encounterId);
     engine.loadState(state);
-    getCombatManager().create(`${sessionId}:${encounterId}`, engine);
+    try {
+        getCombatManager().create(`${sessionId}:${encounterId}`, engine);
+    } catch {
+        // Ponytail #8: lost the race — another request created the engine
+        // between our get() and create(). Adopt the winner's engine (the
+        // PR #60 race-safe pattern).
+        const winner = getCombatManager().get(`${sessionId}:${encounterId}`);
+        if (!winner) {
+            throw new Error(`Encounter ${sessionId}:${encounterId} lost the create race`);
+        }
+        return winner;
+    }
     return engine;
 }
 
@@ -2228,21 +2231,11 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
 
 export async function handleAdvanceTurn(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.ADVANCE_TURN.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const previousParticipant = engine.getCurrentParticipant();
@@ -2251,14 +2244,13 @@ export async function handleAdvanceTurn(args: unknown, ctx: SessionContext) {
 
     // Save state
     if (state) {
+        // PLAYTEST-FIX (Ponytail #13): sync HP from the character database
+        // (source of truth) BEFORE the save so a character_manage HP change
+        // made mid-combat is persisted with the encounter row.
+        syncParticipantHpFromDb(state);
         const db = getDb();
         const repo = new EncounterRepository(db);
         repo.saveState(parsed.encounterId, state);
-    }
-
-    // PLAYTEST-FIX: Sync HP from character database before display
-    if (state) {
-        syncParticipantHpFromDb(state);
     }
 
     let output = `\n⏭️ TURN ENDED: ${previousParticipant?.name}\n`;
@@ -2302,7 +2294,8 @@ export async function handleEndEncounter(args: unknown, ctx: SessionContext) {
 
     if (finalState) {
         const db = getDb();
-        const { CharacterRepository } = await import('../../storage/repos/character.repo.js');
+        // CharacterRepository is statically imported (and used by
+        // syncParticipantHpFromDb) — no circular-import workaround needed here.
         const charRepo = new CharacterRepository(db);
 
         for (const participant of finalState.participants) {
@@ -2327,6 +2320,13 @@ export async function handleEndEncounter(args: unknown, ctx: SessionContext) {
                 });
             }
         }
+    }
+
+    // Ponytail #13: persist the final engine state (conditions, downed
+    // flags, Encounter Conclusion deaths/injuries) with the completed row —
+    // saveState BEFORE end() so 'completed' is the last status written.
+    if (finalState) {
+        new EncounterRepository(getDb()).saveState(parsed.encounterId, finalState);
     }
 
     // Preserve the terminal state after the in-memory encounter is removed.
@@ -2631,21 +2631,11 @@ export function clearCombatState() {
 
 export async function handleRenderMap(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.RENDER_MAP.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();
@@ -2669,21 +2659,11 @@ export async function handleRenderMap(args: unknown, ctx: SessionContext) {
 
 export async function handleCalculateAoe(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.CALCULATE_AOE.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();
@@ -3103,21 +3083,11 @@ function parseRangeShortcut(range: string, gridWidth: number, gridHeight: number
  */
 export async function handleUpdateTerrain(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.UPDATE_TERRAIN.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();
@@ -3198,21 +3168,11 @@ export async function handleUpdateTerrain(args: unknown, ctx: SessionContext) {
  */
 export async function handlePlaceProp(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.PLACE_PROP.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();
@@ -3292,21 +3252,11 @@ export async function handlePlaceProp(args: unknown, ctx: SessionContext) {
  */
 export async function handleMeasureDistance(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.MEASURE_DISTANCE.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();
@@ -3375,21 +3325,11 @@ export async function handleMeasureDistance(args: unknown, ctx: SessionContext) 
  */
 export async function handleGenerateTerrainPatch(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.GENERATE_TERRAIN_PATCH.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();
@@ -3653,21 +3593,11 @@ export async function handleGenerateTerrainPatch(args: unknown, ctx: SessionCont
  */
 export async function handleGenerateTerrainPattern(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.GENERATE_TERRAIN_PATTERN.inputSchema.parse(args);
-    let engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
-
-    // Auto-load from database if not in memory
+    // Ponytail #8: one race-safe auto-load path — resolveCombatEngine
+    // adopts the winner's engine on a create race (PR #60 pattern).
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
     if (!engine) {
-        const db = getDb();
-        const repo = new EncounterRepository(db);
-        const state = repo.loadState(parsed.encounterId);
-
-        if (!state) {
-            throw new Error(`Encounter ${parsed.encounterId} not found.`);
-        }
-
-        engine = new CombatEngine(parsed.encounterId, pubsub || undefined, parsed.encounterId);
-        engine.loadState(state);
-        getCombatManager().create(`${ctx.sessionId}:${parsed.encounterId}`, engine);
+        throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
     const state = engine.getState();

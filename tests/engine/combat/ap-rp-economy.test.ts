@@ -425,6 +425,53 @@ describe('Condition ticks at Lyrian turn boundaries (P6.3)', () => {
         expect(events.some(e => e.type === 'damage_applied' && e.amount === 3)).toBe(true);
         expect(hero.lyrianConditions?.find(c => c.id === 'burning')?.roundsRemaining).toBe(1);
     });
+
+    // AUDIT-FIX-2 (lore audit #3, RB L941): the Laceration Injury is
+    // participant state, not a condition — its start-of-turn tick fires even
+    // with zero Lyrian conditions, and only when all AP was spent.
+    it('start of turn: Laceration Injury deals 1d6 true damage after a full-AP turn', () => {
+        const events: EmittedEvent[] = [];
+        const engine = makeEngine(events);
+        engine.startEncounter([
+            heroParticipant({
+                hp: 30,
+                hasLacerationInjury: true,
+                spentAllApThisTurn: true,
+                ap: 0 // AP recovery runs AFTER the tick
+            }),
+            gruntParticipant()
+        ]);
+        const hero = participant(engine, 'hero');
+
+        engine.nextTurnWithConditions(); // -> grunt (round 1)
+        engine.nextTurnWithConditions(); // -> hero (round 2): start-of-turn tick
+
+        // "If you use all of your available AP in a turn you immediately
+        // receive 1d6 true damage." — 30 HP minus 1d6, reported like a
+        // condition tick even with an empty lyrianConditions list.
+        expect(hero.hp).toBeGreaterThanOrEqual(24);
+        expect(hero.hp).toBeLessThanOrEqual(29);
+        expect(events.some(e => e.type === 'damage_applied')).toBe(true);
+    });
+
+    it('start of turn: Laceration Injury is dormant while AP remains', () => {
+        const engine = makeEngine();
+        engine.startEncounter([
+            heroParticipant({
+                hp: 30,
+                hasLacerationInjury: true,
+                spentAllApThisTurn: false,
+                ap: 4
+            }),
+            gruntParticipant()
+        ]);
+        const hero = participant(engine, 'hero');
+
+        engine.nextTurnWithConditions(); // -> grunt (round 1)
+        engine.nextTurnWithConditions(); // -> hero (round 2): no full-AP spend
+
+        expect(hero.hp).toBe(30); // the injury never triggered
+    });
 });
 
 // ═══════════════════════════════════════════════════════════════════════════

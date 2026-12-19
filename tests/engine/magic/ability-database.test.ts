@@ -34,7 +34,6 @@ import {
     registerCustomAbility,
     unregisterCustomAbility,
     clearCustomAbilities,
-    resetAbilityDatabase,
     type AbilityFilter,
     type CustomAbilityInput,
 } from '../../../src/engine/magic/ability-database';
@@ -320,7 +319,7 @@ describe('ability-database search', () => {
 
 describe('ability-database custom abilities', () => {
     afterEach(() => {
-        resetAbilityDatabase();
+        clearCustomAbilities();
     });
 
     it('registers a custom ability and finds it through every lookup', () => {
@@ -406,13 +405,13 @@ describe('ability-database custom abilities', () => {
         expect(listAbilities()).toHaveLength(973 + 182);
     });
 
-    it('resetAbilityDatabase isolates registrations between tests', () => {
+    it('clearCustomAbilities isolates registrations between tests', () => {
         // This test runs after others registered customs; the shared
         // afterEach reset must have cleared them, so the count is exact.
         expect(listAbilities({ custom: true } as AbilityFilter)).toHaveLength(0);
         registerCustomAbility(CUSTOM_SLOW);
         expect(listAbilities({ custom: true } as AbilityFilter)).toHaveLength(1);
-        resetAbilityDatabase();
+        clearCustomAbilities();
         expect(listAbilities({ custom: true } as AbilityFilter)).toHaveLength(0);
     });
 });

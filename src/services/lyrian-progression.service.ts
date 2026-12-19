@@ -36,6 +36,7 @@ import {
     findLyrianBreakthrough,
     findLyrianClass,
     findLyrianKeyAbility,
+    normalizedLookup,
     searchLyrianCatalog,
 } from '../content/lyrian-catalog.js';
 import type { LyrianClass } from '../content/lyrian-catalog.schema.js';
@@ -88,10 +89,6 @@ const PRIMARY_STAT_TRAINING_MAX_COST = 700;
  *  steps raise MAIN stats; the v0.13.3 corpus never mixes the two). */
 const LYRIAN_SUB_STAT_NAMES = ['fitness', 'cunning', 'reason', 'awareness', 'presence'] as const;
 const LYRIAN_MAIN_STAT_NAMES = ['power', 'focus', 'agility', 'toughness'] as const;
-
-function normalizeKey(value: string): string {
-    return (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
-}
 
 // ----------------------------------------------------------------------------
 // CLASS REQUIREMENTS (rulebook: "a class of which you meet the requirements")
@@ -184,8 +181,8 @@ function anyClassFact(text: string, tier: number | undefined, ctx: LyrianRequire
 }
 
 function elementalFact(element: string, ctx: LyrianRequirementContext): LyrianRequirementFact {
-    const normalized = normalizeKey(element);
-    const mastered = (ctx.elementalMasteries ?? []).some((mastery) => normalizeKey(mastery) === normalized);
+    const normalized = normalizedLookup(element);
+    const mastered = (ctx.elementalMasteries ?? []).some((mastery) => normalizedLookup(mastery) === normalized);
     return {
         kind: 'elemental_mastery',
         text: `${element} mastery`,
@@ -204,7 +201,7 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
         // "Any tier 2 class mastered" are the same kind of gate.
         const key = fact.kind === 'any_class'
             ? `any_class:${/\btier\s+(\d+)\b/.exec(fact.text)?.[1] ?? 'any'}`
-            : `${fact.kind}:${normalizeKey(fact.text)}`;
+            : `${fact.kind}:${normalizedLookup(fact.text)}`;
         if (!seen.has(key)) {
             seen.add(key);
             facts.push(fact);
@@ -272,7 +269,7 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
                             ? `${klass.name} mastered`
                             : `${klass.name} not mastered`,
                     });
-                } else if (ELEMENTAL_MASTERY_WORDS.has(normalizeKey(trimmedName))) {
+                } else if (ELEMENTAL_MASTERY_WORDS.has(normalizedLookup(trimmedName))) {
                     // "Wind mastered" / "Frost mastery" — element, not class.
                     addFact(elementalFact(trimmedName, ctx));
                 }
@@ -307,7 +304,7 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
     const raceRe = /\b(human|demon|chimera|fae|youkai)\b/gi;
     for (const match of masked.matchAll(raceRe)) {
         const race = match[1].toLowerCase();
-        const satisfied = normalizeKey(ctx.primaryRace ?? '') === race;
+        const satisfied = normalizedLookup(ctx.primaryRace ?? '') === race;
         addFact({
             kind: 'race',
             text: match[0],
@@ -321,8 +318,8 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
     for (const match of masked.matchAll(ancRe)) {
         const record = findLyrianAncestry(match[1]);
         if (!record) continue;
-        const satisfied = normalizeKey(ctx.ancestry ?? '') === normalizeKey(record.slug)
-            || normalizeKey(ctx.ancestry ?? '') === normalizeKey(record.name);
+        const satisfied = normalizedLookup(ctx.ancestry ?? '') === normalizedLookup(record.slug)
+            || normalizedLookup(ctx.ancestry ?? '') === normalizedLookup(record.name);
         addFact({
             kind: 'ancestry',
             text: match[0],
@@ -446,8 +443,8 @@ function resolveStatPick(
             `Step ${step} of '${className}' offers a pick (${candidates.join(', ')}) — pass ${optionName}`,
         );
     }
-    const normalized = normalizeKey(declared);
-    const match = candidates.find((candidate) => normalizeKey(candidate) === normalized);
+    const normalized = normalizedLookup(declared);
+    const match = candidates.find((candidate) => normalizedLookup(candidate) === normalized);
     if (!match) {
         throw new Error(`'${declared}' is not one of the step ${step} options (${candidates.join(', ')})`);
     }
@@ -752,7 +749,7 @@ export type LyrianElementalMastery = (typeof LYRIAN_ELEMENTAL_MASTERIES)[number]
 const ELEMENT_ALIASES: Record<string, LyrianElementalMastery> = { ice: 'frost' };
 
 function resolveElementalMastery(element: string): LyrianElementalMastery | undefined {
-    const normalized = normalizeKey(element);
+    const normalized = normalizedLookup(element);
     if ((LYRIAN_ELEMENTAL_MASTERIES as readonly string[]).includes(normalized)) {
         return normalized as LyrianElementalMastery;
     }
@@ -861,6 +858,16 @@ export class LyrianProgressionService {
         // Tier gate: the catalog schema pins 1|2|3; the repo re-validates.
         if (![1, 2, 3].includes(klass.tier)) {
             throw new Error(`Class tier must be 1, 2 or 3 (got ${String(klass.tier)})`);
+        }
+
+        // Rulebook: classes unlock "outside of an Interlude phase ... when
+        // taking a rest" — never while the character fights. Same gate as
+        // unlockClassAbility (Ponytail #11).
+        if (this.isInActiveEncounter(characterId)) {
+            throw new Error(
+                `Cannot unlock '${klass.name}' while in active combat — classes are `
+                + 'unlocked during an Interlude or a rest',
+            );
         }
 
         // ── Requirements (surfaced; GM may override) ───────────────────────
@@ -1500,6 +1507,25 @@ export class LyrianProgressionService {
 
         const skillAdds = options.skills ?? {};
         const expertiseAdds = options.expertises ?? [];
+        // Ponytail #20: negative/fractional points are a caller bug — a
+        // negative entry silently "adds" points back and a fraction breaks
+        // the 1-skill-point = 2-expertise-points conversion.
+        for (const [skillId, points] of Object.entries(skillAdds)) {
+            if (!Number.isInteger(points) || points <= 0) {
+                throw new Error(
+                    `Skill '${skillId}' allocation must be a positive integer number ` +
+                    `of points (got ${points})`,
+                );
+            }
+        }
+        for (const entry of expertiseAdds) {
+            if (!Number.isInteger(entry.points) || entry.points <= 0) {
+                throw new Error(
+                    `Expertise '${entry.skill}/${entry.topic}' allocation must be a ` +
+                    `positive integer number of points (got ${entry.points})`,
+                );
+            }
+        }
         const skillPointsAdded = Object.values(skillAdds).reduce((sum, points) => sum + points, 0);
         const expertisePointsAdded = expertiseAdds.reduce((sum, entry) => sum + entry.points, 0);
         if (skillPointsAdded === 0 && expertisePointsAdded === 0) {
@@ -1625,7 +1651,7 @@ export class LyrianProgressionService {
         }
 
         const prior = (character.elementalMasteries ?? []) as string[];
-        const alreadyKnown = prior.some((mastery) => normalizeKey(mastery) === canonical);
+        const alreadyKnown = prior.some((mastery) => normalizedLookup(mastery) === canonical);
         const elementalMasteries = alreadyKnown ? prior : [...prior, canonical];
         const updated = this.characterRepo.update(characterId, { elementalMasteries });
         if (!updated) {
@@ -1679,7 +1705,7 @@ export class LyrianProgressionService {
         const ids = new Set<string>();
         for (const query of queries) {
             const record = findLyrianAbility(query);
-            ids.add(record?.indexId ?? normalizeKey(query));
+            ids.add(record?.indexId ?? normalizedLookup(query));
         }
         return ids;
     }
@@ -1713,12 +1739,12 @@ export class LyrianProgressionService {
         const unusable = this.resolveKeyAbilityIds(options.unusableKeyAbilities ?? []);
         const partial = this.resolveKeyAbilityIds(options.partialKeyAbilities ?? []);
 
-        const owned = new Set<string>();
-        for (const entry of this.classRepo.getClasses(characterId)) {
-            if (entry.classId === klass.slug) continue;
-            const other = findLyrianClass(entry.classId);
-            for (const id of other?.keyAbilityIds ?? []) owned.add(id);
-        }
+        // Ponytail #4: a duplicate is anything the character ALREADY knows —
+        // not only key abilities of other owned classes. Ladder steps and
+        // breakthroughs already purchased also count, so unlockClass and
+        // unlockClassAbility agree on what "duplicate" means (both refund
+        // through knownAbilityIds).
+        const owned = new Set<string>(this.knownAbilityIds(characterId));
 
         return klass.keyAbilityIds.map((id) => {
             const record = findLyrianKeyAbility(id);
@@ -1735,7 +1761,7 @@ export class LyrianProgressionService {
         const ids = new Set<string>();
         for (const query of queries) {
             const record = findLyrianKeyAbility(query);
-            ids.add(record?.indexId ?? normalizeKey(query));
+            ids.add(record?.indexId ?? normalizedLookup(query));
         }
         return ids;
     }

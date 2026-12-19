@@ -171,6 +171,14 @@ export interface LyrianAttackAttackerInput {
     /** Ability/item damage modifications — rules-math (flats before multipliers, round down). */
     damageModifiers?: readonly LyrianModifier[];
     keywords?: LyrianAttackKeywords;
+    /**
+     * Weapon-group damage profile (P8.4 resolveWeaponAttackProfile) — preferred
+     * over the attack-type base profile when the caller resolved one: the
+     * improvised ("2d4" no Power / "2d6 + Power"), unproficient-unarmed (flat
+     * 1) and 2H-melee (5d6 + 2xPower) rules only reach play through here
+     * (Ponytail #1). `flatDamage` carries the unproficient-unarmed flat value.
+     */
+    damageProfile?: LyrianAttackDamageProfile & { flatDamage?: number };
 }
 
 export interface LyrianAttackDefenderInput {
@@ -440,10 +448,15 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
     }
 
     // --- 3. Damage roll -----------------------------------------------------
-    const profile = getLyrianAttackDamageProfile(
-        attacker.attackType,
-        attacker.isTwoHandedMelee === true,
-    );
+    // A caller-resolved weapon profile (P8.4) wins over the attack-type base:
+    // the improvised ("2d4" no Power / "2d6 + Power"), unproficient-unarmed
+    // (flat 1) and 2H-melee (5d6) rules only reach play through here
+    // (Ponytail #1).
+    const profile: LyrianAttackDamageProfile & { flatDamage?: number } =
+        attacker.damageProfile ?? getLyrianAttackDamageProfile(
+            attacker.attackType,
+            attacker.isTwoHandedMelee === true,
+        );
     const diceRolls: number[] = [];
     let diceTotal = 0;
     if (critical) {
@@ -457,14 +470,17 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
         }
     }
     const powerBonus = profile.powerMultiplier * attacker.power;
-    const rolledDamage = diceTotal + powerBonus;
+    const flatDamage = profile.flatDamage ?? 0;
+    const rolledDamage = diceTotal + powerBonus + flatDamage;
     const modifiers = attacker.damageModifiers ?? [];
     const attackDamage = applyModifiers(rolledDamage, modifiers);
     breakdown.push(
         `Damage: ${profile.formula} = ` +
             (critical
                 ? `MAX ${diceTotal}`
-                : `${diceRolls.join(' + ')} = ${diceTotal}`) +
+                : diceRolls.length > 0
+                    ? `${diceRolls.join(' + ')} = ${diceTotal}`
+                    : `0 (flat damage ${flatDamage})`) +
             ` + Power ${powerBonus} = ${rolledDamage}` +
             (modifiers.length > 0 ? `; ability/item modifiers -> ${attackDamage}` : ''),
     );

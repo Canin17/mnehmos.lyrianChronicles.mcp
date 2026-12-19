@@ -237,7 +237,16 @@ export const LyrianParticipantStateShape = {
         .describe('Mount (P6.10): the mount participant this rider is mounted on'),
     hasRider: z.boolean().optional().describe('Mount participant carrying a rider (an "unused mount" is mountable)'),
     hasEscapedMap: z.boolean().optional()
-        .describe('Escaped the battle map — no Encounter Conclusion actions afterwards')
+        .describe('Escaped the battle map — no Encounter Conclusion actions afterwards'),
+    // AUDIT-FIX-2 — lore/rules audit findings 3 & 4 (RB L941 / L818).
+    injuries: z.array(z.string()).optional()
+        .describe('Injuries carried by the participant (injury-table ids; the Laceration source of the P6.8 injury roll)'),
+    hasLacerationInjury: z.boolean().optional()
+        .describe('Laceration Injury (RB L941): "If you use all of your available AP in a turn you immediately receive 1d6 true damage" — the start-of-turn tick fires on this flag plus a spent AP ledger'),
+    spentAllApThisTurn: z.boolean().optional()
+        .describe('All available AP spent this turn (Laceration Injury trigger — set when the AP pool reaches 0)'),
+    presenceConcealed: z.boolean().optional()
+        .describe('Presence Concealment keyword (RB L818): "An enemy in presence concealment always shows as non-heroic" to Aurasense — spirit core 0 for detection')
 };
 
 const LyrianParticipantStateSchema = z.object(LyrianParticipantStateShape);
@@ -258,7 +267,8 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'overwatchCone', 'freeDefenseActive', 'dualWieldUsedThisTurn',
     'isHiding', 'declaredDefense', 'hunkeredDown', 'attackedSinceLastTurn',
     'lyrianActionsThisTurn', 'grapplingTargetId', 'grappledBy', 'grappleEscapePower',
-    'mountedOnId', 'hasRider', 'hasEscapedMap'
+    'mountedOnId', 'hasRider', 'hasEscapedMap',
+    'injuries', 'hasLacerationInjury', 'spentAllApThisTurn', 'presenceConcealed'
 ] as const satisfies ReadonlyArray<keyof LyrianParticipantState>;
 
 /**
@@ -355,7 +365,12 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         grappleEscapePower: p.grappleEscapePower ?? 0,
         mountedOnId: p.mountedOnId ?? null,
         hasRider: p.hasRider ?? false,
-        hasEscapedMap: p.hasEscapedMap ?? false
+        hasEscapedMap: p.hasEscapedMap ?? false,
+        // AUDIT-FIX-2 — lore/rules audit defaults (RB L941 / L818).
+        injuries: p.injuries ?? [],
+        hasLacerationInjury: p.hasLacerationInjury ?? false,
+        spentAllApThisTurn: p.spentAllApThisTurn ?? false,
+        presenceConcealed: p.presenceConcealed ?? false
     } as T & LyrianParticipantState;
 }
 
@@ -457,6 +472,11 @@ export const EncounterSchema = z.object({
     round: z.number().int().min(0),
     activeTokenId: z.string().optional(),
     status: z.enum(['active', 'completed', 'paused']),
+    // Ponytail #3: the ruleset persists with the encounter row so an
+    // AP/RP-only Lyrian encounter (no mainStats, default unit tier) reloads
+    // as Lyrian instead of silently re-detecting as legacy.
+    ruleset: z.enum(['lyrian', 'legacy']).optional()
+        .describe('P6.2 ruleset — persisted across save/load (EncounterRepository)'),
     terrain: TerrainSchema.optional(), // CRIT-003: Terrain obstacles
     props: z.array(PropSchema).optional(), // PHASE 1: Improvised props
     gridBounds: GridBoundsSchema.optional(), // BUG-001: Spatial boundary validation

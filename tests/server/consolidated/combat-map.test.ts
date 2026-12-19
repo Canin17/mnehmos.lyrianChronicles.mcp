@@ -176,6 +176,22 @@ describe('combat_map consolidated tool', () => {
             const data = parseResult(result);
             expect(data.success).toBe(true);
         });
+
+        it('reports the AoE tile count from the real result keys (Ponytail #14)', async () => {
+            const result = await handleCombatMap({
+                action: 'aoe',
+                encounterId: testEncounterId,
+                shape: 'circle',
+                origin: { x: 10, y: 10 },
+                radius: 4
+            }, ctx);
+
+            const text = result.content[0].text;
+            // The formatter reads calculateAoE's real keys (tiles /
+            // affectedParticipants). The old affectedTiles/affectedEntities
+            // never existed on the result, so the counts always rendered 0.
+            expect(text).toMatch(/Tiles Affected:\*\* [1-9]/);
+        });
     });
 
     describe('measure action', () => {

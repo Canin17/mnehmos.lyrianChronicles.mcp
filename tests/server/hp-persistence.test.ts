@@ -521,5 +521,51 @@ describe('PLAYTEST-FIX: HP Sync from character_manage to combat display', () => 
         const heroInCombat = state.participants.find((p: any) => p.id === character.id);
 
         expect(heroInCombat.hp).toBe(22);
+
+        // Ponytail #13: the DB sync runs BEFORE saveState in handleAdvanceTurn,
+        // so the encounter row persists the synced HP too (not a stale row).
+        const { EncounterRepository } = await import('../../src/storage/repos/encounter.repo');
+        const persisted = new EncounterRepository(getDb()).loadState(encounterId);
+        const persistedHero = persisted.participants.find((p: any) => p.id === character.id);
+        expect(persistedHero.hp).toBe(22);
+    });
+
+    it('persists the final engine state when the encounter ends (Ponytail #13)', async () => {
+        const charResult = await handleCreateCharacter({
+            name: 'End Persist',
+            stats: { str: 14, dex: 14, con: 14, int: 14, wis: 14, cha: 14 },
+            hp: 40,
+            maxHp: 40,
+            ac: 15,
+            level: 3,
+            provisionEquipment: false
+        }, mockCtx);
+        const character = extractEmbeddedJson(charResult.content[0].text, "CHARACTER");
+
+        const encounterResult = await handleCreateEncounter({
+            seed: 'end-persist-test',
+            participants: [
+                {
+                    id: character.id,
+                    name: character.name,
+                    initiativeBonus: 5,
+                    hp: 40,
+                    maxHp: 40,
+                    conditions: []
+                }
+            ]
+        }, mockCtx);
+        const encounterId = encounterResult.content[0].text.match(/Encounter ID: (encounter-[^\n]+)/)![1];
+
+        await handleEndEncounter({ encounterId }, mockCtx);
+
+        const { EncounterRepository } = await import('../../src/storage/repos/encounter.repo');
+        const repo = new EncounterRepository(getDb());
+        const row = repo.findById(encounterId);
+        expect(row).toBeDefined();
+        // saveState runs BEFORE end(), so the final engine state is persisted
+        // with the completed status (not a stale 'active' row).
+        expect(row!.status).toBe('completed');
+        expect(row!.tokens).toBeTruthy();
     });
 });

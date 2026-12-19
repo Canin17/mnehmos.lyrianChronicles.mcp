@@ -671,6 +671,9 @@ export interface EncounterConclusionParticipantInput {
     effectInjuries?: readonly LyrianInjuryType[];
     /** The single Encounter Conclusion action this PC takes (step 1). */
     conclusionAction?: ConclusionActionInput;
+    /** RB L576: "After escaping a battle, you cannot take encounter
+     *  conclusion actions." (AUDIT-FIX-2 lore audit #10) */
+    hasEscapedMap?: boolean;
     /** GM-decided loot share (step 4). */
     lootShare?: { clim?: number; items?: readonly string[] };
     /** GM-decided EXP share (step 5). */
@@ -761,6 +764,15 @@ function resolveConclusionAction(
             'Encounter Conclusion actions are player actions ("Players may use ' +
                 `one Encounter Conclusion action each") — '${participant.unitTier}' ` +
                 'does not qualify.',
+        );
+    }
+
+    // AUDIT-FIX-2 lore audit #10 (RB L576): "After escaping a battle, you
+    // cannot take encounter conclusion actions."
+    if (participant.hasEscapedMap === true) {
+        return reject(
+            'After escaping a battle, you cannot take encounter conclusion ' +
+            'actions (RB L576).'
         );
     }
 

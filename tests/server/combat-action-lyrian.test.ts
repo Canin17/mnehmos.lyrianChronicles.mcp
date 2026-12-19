@@ -585,7 +585,7 @@ describe('combat_action Lyrian actions (P6.7)', () => {
 
     describe('stealth actions', () => {
         it('hide costs 3 AP (2 at Stealth +10) and enters Hiding', async () => {
-            const data = await act('hide', { actorId: 'hero' });
+            const data = await act('hide', { actorId: 'hero', coverTier: 'low' });
             expect(data.success).toBe(true);
             expect(data.apSpent).toBe(3);
             expect(participant('hero').ap).toBe(1);
@@ -593,7 +593,7 @@ describe('combat_action Lyrian actions (P6.7)', () => {
         });
 
         it('hide is 2 AP at a +10 Stealth bonus', async () => {
-            const data = await act('hide', { actorId: 'hero', stealthBonus: 12 });
+            const data = await act('hide', { actorId: 'hero', stealthBonus: 12, coverTier: 'low' });
             expect(data.success).toBe(true);
             expect(data.apSpent).toBe(2);
             expect(participant('hero').ap).toBe(2);
@@ -622,7 +622,7 @@ describe('combat_action Lyrian actions (P6.7)', () => {
         });
 
         it('sneak without ending in cover loses Hiding', async () => {
-            await act('hide', { actorId: 'hero', stealthBonus: 12 });
+            await act('hide', { actorId: 'hero', stealthBonus: 12, coverTier: 'low' });
             const data = await act('sneak', {
                 actorId: 'hero', targetPosition: { x: 3, y: 5 } // no cover near (3,5)
             });
@@ -654,19 +654,36 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             });
         });
 
-        it('search reveals Hidden foes within the Perception-scaled range', async () => {
+        it('search reveals Hidden foes within the Perception-scaled 20x20ft search area', async () => {
             participant('goblin').isHiding = true;
             participant('goblin').position = { x: 12, y: 5 }; // 35ft from (5,5)
 
+            // Default area = the actor's position: the goblin is 35ft from the
+            // area centre — outside the 20x20ft area even at 40ft range.
             const shortRange = await act('search', { actorId: 'hero' });
             expect(shortRange.success).toBe(true);
             expect(shortRange.apSpent).toBe(2);
             expect(shortRange.revealed).toEqual([]); // 30ft base range
 
+            // Declare the search area around the goblin's square: 35ft away is
+            // within the +10ft-per-+5 range (40ft), and the goblin is inside
+            // the 20x20ft area → revealed (RB L856).
             const longRange = await act('search', {
-                actorId: 'hero', perceptionBonus: 5 // +10ft per +5 → 40ft
+                actorId: 'hero',
+                perceptionBonus: 5, // +10ft per +5 → 40ft
+                searchAreaCenter: { x: 12, y: 5 }
             });
+            expect(longRange.areaWithinRange).toBe(true);
             expect(longRange.revealed).toContain('goblin');
+
+            // A declared area beyond the range reveals nothing.
+            participant('hero').ap = 4; // the two searches above drained the pool
+            const outOfRange = await act('search', {
+                actorId: 'hero',
+                searchAreaCenter: { x: 40, y: 5 } // 175ft from (5,5) > 30ft
+            });
+            expect(outOfRange.areaWithinRange).toBe(false);
+            expect(outOfRange.revealed).toEqual([]);
         });
     });
 
@@ -820,6 +837,166 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             const result = await handleCombatAction(
                 { action: 'hide', encounterId: legacyEid, actorId: 'hero' }, ctx);
             expect(result.content[0].text).toMatch(/Lyrian/i);
+        });
+    });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // AUDIT-FIX-2 — combined Ponytail + Lore/Rules audit regressions
+    // ═══════════════════════════════════════════════════════════════════════
+
+    describe('AUDIT-FIX-2 regressions', () => {
+        // Ponytail #1 — the P8.4 weapon damage profile reaches the resolver.
+        it('improvised light attack rolls 2d4 with NO Power bonus (Ponytail #1)', async () => {
+            const data = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', weaponGroup: 'improvised'
+            });
+            expect(data.success).toBe(true);
+            // "2d4 (no power bonus)" — the resolver reports the weapon's own
+            // damage rule, not the attack-type base (2d4 + Power).
+            expect(data.rawText).toMatch(/Damage: 2d4 =/);
+            expect(data.rawText).not.toMatch(/Damage: 2d4 \+ Power/);
+        });
+
+        it('unproficient unarmed attack deals flat 1 damage (Ponytail #1)', async () => {
+            const data = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', weaponGroup: 'unarmed', isProficient: false
+            });
+            expect(data.success).toBe(true);
+            expect(data.rawText).toMatch(/Damage: 1 =/);
+        });
+
+        // Ponytail #2 / lore #12 / #28 — Downed / Mortally Wound gating.
+        it('attacks against a Downed target are Sure Hit + Full Pierce (RB L706)', async () => {
+            participant('goblin').isDowned = true;
+            const data = await act('light_attack', { actorId: 'hero', targetId: 'goblin' });
+            expect(data.success).toBe(true);
+            expect(data.hit).toBe(true); // Sure Hit — always hits
+            expect(data.downedTarget).toBe(true);
+        });
+
+        it('a Mortally Wounded actor takes no actions (RB L710)', async () => {
+            participant('hero').isMortallyWounded = true;
+            const result = await handleCombatAction(
+                { action: 'light_attack', encounterId: eid, actorId: 'hero', targetId: 'goblin' }, ctx);
+            expect(result.content[0].text).toMatch(/Mortally Wounded/i);
+        });
+
+        it('a Downed actor may only use Downed actions (RB L868)', async () => {
+            // Down for real (HP 0) — useLyrianDownedAction re-derives the
+            // downed state from HP via the engine transitions.
+            engine().applyDamage('hero', 30);
+            const attack = await handleCombatAction(
+                { action: 'light_attack', encounterId: eid, actorId: 'hero', targetId: 'goblin' }, ctx);
+            expect(attack.content[0].text).toMatch(/Downed/i);
+            // Grit (a Downed action) stays available.
+            const grit = await act('grit', { actorId: 'hero' });
+            expect(grit.success).toBe(true);
+        });
+
+        // Lore #4 — Aurasense reads Presence Concealment, not Hiding (RB L818).
+        it('aurasense reads Presence Concealment, not Hiding (RB L818)', async () => {
+            participant('goblin').presenceConcealed = true;
+            const concealed = await act('aurasense', { actorId: 'hero', targetId: 'goblin' });
+            expect(concealed.auraTier).toMatch(/Non-heroic/i);
+
+            // Hiding alone does NOT conceal from Aurasense.
+            participant('goblin').presenceConcealed = false;
+            participant('goblin').isHiding = true;
+            const hiding = await act('aurasense', { actorId: 'hero', targetId: 'goblin' });
+            expect(hiding.auraTier).toBe('Grunt');
+        });
+
+        // Lore #5 / #8 — move clears Hiding and reveals movers to Overwatch.
+        it('move clears Hiding (RB L568) and reveals the mover to Overwatch (RB L848)', async () => {
+            participant('hero').isHiding = true;
+            participant('goblin').position = { x: 5, y: 9 };
+            participant('goblin').overwatchCone = {
+                directionDeg: 270, rangeFt: 90, angleDeg: 90, actorId: 'goblin'
+            };
+            const data = await act('move', { actorId: 'hero', targetPosition: { x: 5, y: 2 } });
+            expect(data.success).toBe(true);
+            expect(participant('hero').isHiding).toBe(false);
+            expect(data.lostHiding).toBe(true);
+            expect(data.revealedByOverwatch).toBe(true);
+        });
+
+        // Lore #6 — Hide requires cover (RB L566/L838).
+        it('hide requires cover (RB L566/L838)', async () => {
+            // No cover prop near (5,5) and no declared coverTier.
+            const result = await handleCombatAction(
+                { action: 'hide', encounterId: eid, actorId: 'hero' }, ctx);
+            expect(result.content[0].text).toMatch(/cover/i);
+        });
+
+        // Lore #13 — Crawl requires Prone or Downed (RB L824/L870).
+        it('crawl requires Prone or Downed (RB L824/L870)', async () => {
+            const standing = await handleCombatAction(
+                { action: 'crawl', encounterId: eid, actorId: 'hero', targetPosition: { x: 6, y: 5 } }, ctx);
+            expect(standing.content[0].text).toMatch(/Prone or Downed/i);
+        });
+
+        // Lore #14 — Trick Attack only applies to attacks costing <= 2 AP (RB L698).
+        it('Trick Attack is gated to attacks with an AP cost of 2 or less (RB L698)', async () => {
+            participant('hero').isHiding = true;
+            const data = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', apCost: 3
+            });
+            expect(data.success).toBe(true);
+            expect(data.trickAttack).toBe(false);
+        });
+
+        // Lore #16 — coverDestroyed nullifies the cover bonus (RB L688).
+        it('coverDestroyed nullifies the cover bonus (RB L688)', async () => {
+            const withCover = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', coverTier: 'high'
+            });
+            const destroyed = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', coverTier: 'high', coverDestroyed: true
+            });
+            expect(withCover.success).toBe(true);
+            expect(destroyed.success).toBe(true);
+            // High cover grants +6 Evasion; a destroyed cover grants neither
+            // ("the cover bonus is nullified", RB L688).
+            expect(withCover.coverDefense?.evasionBonus).toBe(6);
+            expect(destroyed.coverDefense?.evasionBonus).toBe(0);
+        });
+
+        // Lore #17 — a ranged attack reports melee-range opportunity attackers (RB L676).
+        it('thrown_attack reports melee-range opportunity attackers (RB L676)', async () => {
+            participant('goblin').position = { x: 6, y: 5 }; // adjacent to hero (5,5)
+            const data = await act('thrown_attack', { actorId: 'hero', targetId: 'boss' });
+            expect(data.success).toBe(true);
+            expect(data.meleeOpportunityAttackers).toContain('goblin');
+        });
+
+        // Ponytail #7 — mount requires the mount to be a participant.
+        it('mount requires the mount to be a participant (Ponytail #7)', async () => {
+            const result = await handleCombatAction(
+                { action: 'mount', encounterId: eid, actorId: 'hero', mountId: 'horse' }, ctx);
+            expect(result.content[0].text).toMatch(/participant/i);
+        });
+
+        it('mount -> dismount round-trips with a real mount participant (Ponytail #7)', async () => {
+            const mount = await act('mount', {
+                actorId: 'hero', mountId: 'horse', targetId: 'horse'
+            });
+            expect(mount.success).toBe(true);
+            expect(participant('hero').mountedOnId).toBe('horse');
+            expect(participant('horse').hasRider).toBe(true);
+            const dismount = await act('dismount', { actorId: 'hero', destinationFt: 0 });
+            expect(dismount.success).toBe(true);
+            expect(participant('hero').mountedOnId).toBeNull();
+            expect(participant('horse').hasRider).toBe(false);
+        });
+
+        // Lore #10 — escape_map rejects a Rooted actor (RB L576).
+        it('escape_map rejects a Rooted actor (RB L576)', async () => {
+            engine().getState()!.gridBounds = { minX: 0, maxX: 10, minY: 0, maxY: 10 };
+            participant('hero').position = { x: 0, y: 5 }; // map edge
+            participant('hero').lyrianConditions = [{ id: 'root', value: 0 }];
+            const result = await handleCombatAction(
+                { action: 'escape_map', encounterId: eid, actorId: 'hero' }, ctx);
+            expect(result.content[0].text).toMatch(/rooted/i);
         });
     });
 });

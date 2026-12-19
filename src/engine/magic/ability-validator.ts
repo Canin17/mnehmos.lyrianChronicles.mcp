@@ -59,7 +59,7 @@
  * spell-validator.ts (5e SRD) stays untouched until Phase 7.4/12.4.
  */
 
-import { findLyrianKeyword } from '../../content/lyrian-catalog.js';
+import { findLyrianKeyword, normalizedLookup } from '../../content/lyrian-catalog.js';
 import type {
     LyrianAbilityCost,
     LyrianTrueAbility,
@@ -162,10 +162,6 @@ export interface AbilityUseResult {
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
-
-function normalizedLookup(value: string): string {
-    return value.trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
-}
 
 /** Keyword tokens are slug forms ('secret-art'); display names normalize identically. */
 function hasKeyword(ability: LyrianTrueAbility, keyword: string): boolean {

@@ -52,13 +52,20 @@ export class EncounterRepository {
         if (!columnNames.includes('props')) {
             this.db.prepare('ALTER TABLE encounters ADD COLUMN props TEXT').run();
         }
+        // Ponytail #3: the ruleset persists with the row so an AP/RP-only
+        // Lyrian encounter (no mainStats, default unit tier — hydration
+        // stamps defaults on every token) reloads as Lyrian instead of
+        // silently re-detecting as legacy.
+        if (!columnNames.includes('ruleset')) {
+            this.db.prepare('ALTER TABLE encounters ADD COLUMN ruleset TEXT').run();
+        }
     }
 
     create(encounter: Encounter): void {
         const validEncounter = EncounterSchema.parse(encounter);
         const stmt = this.db.prepare(`
-      INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, terrain, props, grid_bounds, created_at, updated_at)
-      VALUES (@id, @regionId, @tokens, @round, @activeTokenId, @status, @terrain, @props, @gridBounds, @createdAt, @updatedAt)
+      INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, terrain, props, grid_bounds, ruleset, created_at, updated_at)
+      VALUES (@id, @regionId, @tokens, @round, @activeTokenId, @status, @terrain, @props, @gridBounds, @ruleset, @createdAt, @updatedAt)
     `);
         stmt.run({
             id: validEncounter.id,
@@ -74,6 +81,8 @@ export class EncounterRepository {
             props: validEncounter.props ? JSON.stringify(validEncounter.props) : null,
             // PHASE 2: Persist grid bounds
             gridBounds: validEncounter.gridBounds ? JSON.stringify(validEncounter.gridBounds) : null,
+            // Ponytail #3: persist the ruleset (P6.2) with the row.
+            ruleset: validEncounter.ruleset ?? null,
             createdAt: validEncounter.createdAt,
             updatedAt: validEncounter.updatedAt,
         });
@@ -95,6 +104,10 @@ export class EncounterRepository {
                 props: row.props ? JSON.parse(row.props) : undefined,
                 // Restoring terrain
                 terrain: row.terrain ? JSON.parse(row.terrain) : undefined,
+                // Ponytail #3: restore the persisted ruleset.
+                ruleset: row.ruleset === 'lyrian' || row.ruleset === 'legacy'
+                    ? row.ruleset
+                    : undefined,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at,
             })
@@ -110,7 +123,7 @@ export class EncounterRepository {
     saveState(encounterId: string, state: any): void {
         const stmt = this.db.prepare(`
             UPDATE encounters
-            SET tokens = ?, round = ?, active_token_id = ?, status = ?, terrain = ?, props = ?, grid_bounds = ?, updated_at = ?
+            SET tokens = ?, round = ?, active_token_id = ?, status = ?, terrain = ?, props = ?, grid_bounds = ?, ruleset = ?, updated_at = ?
             WHERE id = ?
         `);
 
@@ -129,6 +142,9 @@ export class EncounterRepository {
             state.props ? JSON.stringify(state.props) : null,
             // PHASE 2: Persist grid bounds
             state.gridBounds ? JSON.stringify(state.gridBounds) : null,
+            // Ponytail #3: persist the ruleset so loadState never re-infers
+            // it (an AP/RP-only Lyrian encounter stays Lyrian).
+            state.ruleset ?? null,
             new Date().toISOString(),
             encounterId
         );
@@ -156,10 +172,13 @@ export class EncounterRepository {
 
         // PHASE 1: Parse participants with position data
         const rawParticipants = JSON.parse(row.tokens);
-        // P6.2: ruleset detection runs on the RAW tokens with the persisted
-        // variant — hydration materializes unitTier 'pc' + defaults on every
-        // row, which would read Lyrian even for legacy-created encounters.
-        const ruleset = detectPersistedLyrianRuleset(rawParticipants as Array<Record<string, unknown>>);
+        // Ponytail #3: the persisted ruleset column wins. Rows written before
+        // it existed (or by callers that pass no ruleset) fall back to the
+        // raw-token detector — which cannot see AP/RP-only evidence that
+        // hydration stamps on every row.
+        const ruleset = row.ruleset === 'lyrian' || row.ruleset === 'legacy'
+            ? row.ruleset
+            : detectPersistedLyrianRuleset(rawParticipants as Array<Record<string, unknown>>);
         // P6.1: Hydrate Lyrian combat state — rows written before Lyrian
         // state existed (or by unmigrated callers) load with tier-correct
         // canon defaults instead of undefined resources/trackers.
@@ -220,7 +239,8 @@ export class EncounterRepository {
             // LAIR action support
             hasLairActions: !!lairOwner,
             lairOwnerId: lairOwner?.id,
-            // P6.2: ruleset re-detected from the raw tokens; a reloaded
+            // Ponytail #3: the persisted ruleset column wins; rows written
+            // before it existed fall back to raw-token detection. A reloaded
             // Lyrian encounter resumes in the active phase (the Encounter
             // Start phase and its declaration ledger are in-memory state —
             // persisting them is handler-wiring work, P6.8b/P12.4).
@@ -252,6 +272,8 @@ interface EncounterRow {
     terrain: string | null;
     props: string | null;
     grid_bounds: string | null;
+    // Ponytail #3: persisted P6.2 ruleset ('lyrian' | 'legacy' | null).
+    ruleset: string | null;
     created_at: string;
     updated_at: string;
 }

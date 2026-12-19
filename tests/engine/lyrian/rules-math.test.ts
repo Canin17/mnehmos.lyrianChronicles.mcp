@@ -200,6 +200,31 @@ describe('rules-math / resolveActiveModifiers', () => {
             expect(resolution.total).toBe(-4);
         });
 
+        it('multiplier debuffs: the reduction closest to 0 is the more severe (0.25 beats 0.5)', () => {
+            // Ponytail #12: a naive Math.abs compared 0.5 vs 0.25 as
+            // |0.5| > |0.25| and kept the WEAKER slow. Severity is distance
+            // from the neutral 1 — 0.25 (a 75% cut) outranks 0.5 (a 50% cut).
+            const resolution = resolveActiveModifiers([
+                { name: 'Slow', source: 'hex', target: 'speed', kind: 'multiplier', value: 0.5 },
+                { name: 'Slow', source: 'hex', target: 'speed', kind: 'multiplier', value: 0.25 },
+            ]);
+            expect(resolution.applied).toHaveLength(1);
+            expect(resolution.applied[0]!.value).toBe(0.25);
+            expect(resolution.suppressed[0]!.reason).toBe('same-name');
+            // Composed with a base: 100 speed x 0.25 = 25 (the 0.5 would be 50).
+            expect(applyModifiers(100, resolution.applied)).toBe(25);
+        });
+
+        it('multiplier buffs: the largest multiplier survives (2.0 beats 1.5)', () => {
+            const resolution = resolveActiveModifiers([
+                { name: 'Embolden', source: 'banner', target: 'power', kind: 'multiplier', value: 1.5 },
+                { name: 'Embolden', source: 'banner', target: 'power', kind: 'multiplier', value: 2 },
+            ]);
+            expect(resolution.applied).toHaveLength(1);
+            expect(resolution.applied[0]!.value).toBe(2);
+            expect(resolution.suppressed[0]!.reason).toBe('same-name');
+        });
+
         it('rulebook example: +2 Power is the same effect as +1 Power — only +2 takes effect', () => {
             const resolution = resolveActiveModifiers([
                 { name: 'Power Increase', source: 'potion', target: 'power', kind: 'flat', value: 1 },

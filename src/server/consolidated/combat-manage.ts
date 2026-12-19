@@ -693,6 +693,9 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                     mana: p.mana,
                     maxMana: p.maxMana,
                     downedCountThisCombat: p.downedCountThisCombat ?? 0,
+                    // AUDIT-FIX-2 lore audit #10 (RB L576): escaped characters
+                    // take no Encounter Conclusion actions.
+                    hasEscapedMap: p.hasEscapedMap === true,
                     effectInjuries: effectInjuriesByParticipant.get(p.id),
                     conclusionAction: conclusionByParticipant.get(p.id),
                     lootShare: lootByParticipant.get(p.id),
