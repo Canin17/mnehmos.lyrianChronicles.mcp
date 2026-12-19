@@ -1,10 +1,23 @@
 import { MinHeap } from './heap.js';
+import {
+    SizeCategory,
+    getSizeFootprint,
+    getSqueezingMovementCost,
+    MAX_TINY_PER_SQUARE
+} from '../../schema/encounter.js';
 
 export interface Point {
     x: number;
     y: number;
     z?: number; // Optional z-coordinate for 3D support
 }
+
+/**
+ * Lyrian v0.13.3 occupancy lookup: "x,y" square key -> sizes of the creatures
+ * sharing that square. Used by canPlaceAt/resolvePlacement for creature-size
+ * footprint rules.
+ */
+export type OccupancyMap = Map<string, SizeCategory[]>;
 
 export type Point3D = Required<Point>; // Point with mandatory z
 
@@ -310,6 +323,82 @@ export class SpatialEngine {
         this.validatePoint(start, 'start');
         this.validatePoint(end, 'end');
         return this.bresenhamLine(start, end);
+    }
+
+    // =========================================================================
+    // Lyrian v0.13.3 creature size rules (rulebook-0.13.3.md, §Creature Sizes)
+    // =========================================================================
+
+    /**
+     * Grid tiles covered by a creature footprint: a footprint x footprint block
+     * anchored at +x/+y from the anchor point. Tiny (footprint 0) covers no
+     * tiles — it occupies no space and shares squares instead.
+     * @param anchor Top-left (minimum x/y) corner of the footprint
+     * @param footprint Side length in squares (getSizeFootprint result)
+     */
+    getFootprintTiles(anchor: Point, footprint: number): Point[] {
+        const tiles: Point[] = [];
+        for (let dy = 0; dy < footprint; dy++) {
+            for (let dx = 0; dx < footprint; dx++) {
+                tiles.push({ x: anchor.x + dx, y: anchor.y + dy });
+            }
+        }
+        return tiles;
+    }
+
+    /**
+     * Lyrian v0.13.3 placement legality for a creature of `size` at `anchor`.
+     * - Tiny: shares any square with allies or enemies; illegal only when the
+     *   square already holds MAX_TINY_PER_SQUARE (4) tiny creatures.
+     * - Small/Medium/Large/Huge: every footprint tile must be free of
+     *   non-tiny occupants (tiles shared only by tinies are legal).
+     * @param occupancy Square key ("x,y") -> sizes sharing that square
+     */
+    canPlaceAt(anchor: Point, size: SizeCategory, occupancy: OccupancyMap): boolean {
+        const footprint = getSizeFootprint(size);
+        if (size === 'tiny') {
+            const square = occupancy.get(this.pointToKey(anchor)) ?? [];
+            return square.filter(s => s === 'tiny').length < MAX_TINY_PER_SQUARE;
+        }
+        return this.getFootprintTiles(anchor, footprint)
+            .every(tile => !(occupancy.get(this.pointToKey(tile)) ?? [])
+                .some(s => s !== 'tiny'));
+    }
+
+    /**
+     * Lyrian v0.13.3 overlap shunting: "If there is a situation where two
+     * characters larger than tiny size would occupy the same space, the
+     * character that was latest to occupy it is instead shunted to the
+     * closest free space." The latest occupant is the mover, so the mover's
+     * requested anchor is kept when legal; otherwise the closest valid space
+     * is found by expanding Chebyshev rings (row-major within each ring).
+     * @param maxRadius Ring limit before giving up (null = no valid space)
+     */
+    resolvePlacement(anchor: Point, size: SizeCategory, occupancy: OccupancyMap, maxRadius: number = 10): Point | null {
+        if (this.canPlaceAt(anchor, size, occupancy)) {
+            return { x: anchor.x, y: anchor.y };
+        }
+        for (let r = 1; r <= maxRadius; r++) {
+            for (let dy = -r; dy <= r; dy++) {
+                for (let dx = -r; dx <= r; dx++) {
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; // ring boundary only
+                    const candidate = { x: anchor.x + dx, y: anchor.y + dy };
+                    if (this.canPlaceAt(candidate, size, occupancy)) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Lyrian v0.13.3 squeezing: "Creatures of a bigger size can squeeze into a
+     * space for one size smaller, but it is considered difficult terrain for
+     * them." Returns the movement cost multiplier (2 = difficult terrain).
+     */
+    getSqueezingCost(creatureSize: SizeCategory, spaceSize: SizeCategory): number {
+        return getSqueezingMovementCost(getSizeFootprint(creatureSize), getSizeFootprint(spaceSize));
     }
 
     /**

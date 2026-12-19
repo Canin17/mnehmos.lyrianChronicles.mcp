@@ -49,27 +49,38 @@ export const DEFAULT_GRID_BOUNDS: GridBounds = {
 
 /**
  * Size category for creatures (affects occupied squares)
- * Based on D&D 5e size categories
+ * Lyrian Chronicles v0.13.3 (rulebook-0.13.3.md, §Creature Sizes):
+ * tiny occupies no space (up to 4 share one square), small/medium 5x5ft,
+ * large 10x10ft, huge 15x15ft+. 'gargantuan' is a legacy 5e category kept
+ * mapped cleanly (4x4) for existing presets/tokens; Lyrian tops out at huge.
  */
 export const SizeCategorySchema = z.enum([
-    'tiny',      // 2.5ft, shares space
-    'small',     // 5ft, 1 square
-    'medium',    // 5ft, 1 square
-    'large',     // 10ft, 2x2 squares
-    'huge',      // 15ft, 3x3 squares
-    'gargantuan' // 20ft+, 4x4+ squares
+    'tiny',      // 0 space, shares squares (max 4 per square)
+    'small',     // 5x5ft, 1 square
+    'medium',    // 5x5ft, 1 square
+    'large',     // 10x10ft, 2x2 squares
+    'huge',      // 15x15ft+, 3x3+ squares
+    'gargantuan' // legacy 5e, 4x4 squares (kept for compatibility)
 ]);
 
 export type SizeCategory = z.infer<typeof SizeCategorySchema>;
 
 /**
+ * Lyrian v0.13.3: maximum number of tiny creatures sharing one 5x5ft square.
+ * Tiny creatures occupy no space and share with any ally or enemy.
+ */
+export const MAX_TINY_PER_SQUARE = 4;
+
+/**
  * Get the grid footprint (squares occupied) for a size category
+ * Lyrian v0.13.3: tiny occupies NO space (0 — it shares squares instead).
  * @param size The creature's size category
- * @returns Number of squares on each side (e.g., 2 for Large = 2x2)
+ * @returns Number of squares on each side (e.g., 2 for Large = 2x2; 0 for Tiny)
  */
 export function getSizeFootprint(size: SizeCategory): number {
     switch (size) {
         case 'tiny':
+            return 0; // occupies no space; shares squares (see MAX_TINY_PER_SQUARE)
         case 'small':
         case 'medium':
             return 1;
@@ -80,6 +91,18 @@ export function getSizeFootprint(size: SizeCategory): number {
         case 'gargantuan':
             return 4;
     }
+}
+
+/**
+ * Lyrian v0.13.3 squeezing: a creature moving into a space one size smaller
+ * than its own footprint treats that space as difficult terrain (2x movement
+ * cost). Equal or larger spaces cost normal (1x).
+ * @param creatureFootprint Footprint side length of the moving creature
+ * @param spaceFootprint Footprint side length of the destination space
+ * @returns Movement cost multiplier (2 = difficult terrain, 1 = normal)
+ */
+export function getSqueezingMovementCost(creatureFootprint: number, spaceFootprint: number): number {
+    return spaceFootprint < creatureFootprint ? 2 : 1;
 }
 
 export const TokenSchema = z.object({
