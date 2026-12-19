@@ -135,10 +135,8 @@ const LootTableCreateSchema = z.object({
     guaranteedDrops: z.array(LootTableEntrySchema).default([]).describe('Items that always drop'),
     randomDrops: z.array(LootTableEntrySchema).default([]).describe('Items with chance to drop'),
     currencyRange: z.object({
-        gold: z.object({ min: z.number(), max: z.number() }),
-        silver: z.object({ min: z.number(), max: z.number() }).optional(),
-        copper: z.object({ min: z.number(), max: z.number() }).optional()
-    }).optional().describe('Currency drop ranges'),
+        clim: z.object({ min: z.number(), max: z.number() })
+    }).optional().describe('Currency drop ranges (Clim)'),
     harvestableResources: z.array(z.object({
         resourceType: z.string(),
         quantity: z.object({ min: z.number(), max: z.number() }),
@@ -506,7 +504,7 @@ export const CorpseManageTool = {
 
 💀 POST-COMBAT WORKFLOW:
 1. create - Corpse appears when enemy dies (characterId optional for ephemeral enemies)
-2. loot - Take items/gold from corpse
+2. loot - Take items/Clim from corpse
 3. harvest - Extract monster parts (alchemical components)
 
 📋 LOOT TABLES:

@@ -58,7 +58,7 @@ export class CharacterRepository {
             maxSpellLevel: validChar.maxSpellLevel || 0,
             concentratingOn: validChar.concentratingOn || null,
             conditions: JSON.stringify(validChar.conditions || []),
-            currency: JSON.stringify(validChar.currency || { gold: 0, silver: 0, copper: 0 }),
+            currency: JSON.stringify(validChar.currency || { clim: 0 }),
             // HIGH-007: Legendary creature fields
             legendaryActions: validChar.legendaryActions ?? null,
             legendaryActionsRemaining: validChar.legendaryActionsRemaining ?? null,
@@ -175,7 +175,7 @@ export class CharacterRepository {
             validChar.maxSpellLevel || 0,
             validChar.concentratingOn || null,
             JSON.stringify(validChar.conditions || []),
-            JSON.stringify(validChar.currency || { gold: 0, silver: 0, copper: 0 }),
+            JSON.stringify(validChar.currency || { clim: 0 }),
             // HIGH-007: Legendary creature fields
             validChar.legendaryActions ?? null,
             validChar.legendaryActionsRemaining ?? null,
@@ -214,7 +214,7 @@ export class CharacterRepository {
      * Write only the currency column. InventoryRepository used to issue its own
      * UPDATE against `characters`; routing it here keeps one writer per table.
      */
-    updateCurrency(id: string, currency: { gold: number; silver: number; copper: number }): void {
+    updateCurrency(id: string, currency: { clim: number }): void {
         this.db.prepare('UPDATE characters SET currency = ? WHERE id = ?')
             .run(JSON.stringify(currency), id);
     }
@@ -247,7 +247,7 @@ export class CharacterRepository {
             maxSpellLevel: row.max_spell_level || 0,
             concentratingOn: row.concentrating_on || null,
             conditions: row.conditions ? JSON.parse(row.conditions) : [],
-            currency: row.currency ? JSON.parse(row.currency) : { gold: 0, silver: 0, copper: 0 },
+            currency: row.currency ? JSON.parse(row.currency) : { clim: 0 },
             // HIGH-007: Legendary creature fields
             legendaryActions: row.legendary_actions ?? undefined,
             legendaryActionsRemaining: row.legendary_actions_remaining ?? undefined,

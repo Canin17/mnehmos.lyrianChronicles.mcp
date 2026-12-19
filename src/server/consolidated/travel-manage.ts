@@ -70,7 +70,7 @@ const TravelManageInputSchema = z.object({
     looterId: z.string().optional().describe('Character ID to receive loot'),
     distributeEvenly: z.boolean().optional().default(false).describe('Distribute among party'),
     includeItems: z.boolean().optional().default(true).describe('Include equipment'),
-    includeCurrency: z.boolean().optional().default(true).describe('Include gold/silver'),
+    includeCurrency: z.boolean().optional().default(true).describe('Include Clim'),
     includeHarvestable: z.boolean().optional().default(false).describe('Auto-harvest resources'),
 
     // rest fields
@@ -285,9 +285,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
 
     // Collect all loot
     const allItems: string[] = [];
-    let totalGold = 0;
-    let totalSilver = 0;
-    let totalCopper = 0;
+    let totalClim = 0;
     const harvestedMaterials: string[] = [];
     let corpsesLooted = 0;
 
@@ -301,9 +299,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
         if (input.includeCurrency && looterId) {
             const currencyResult = corpseRepo.lootCurrency(corpse.id, looterId, false);
             if (currencyResult.success) {
-                totalGold += currencyResult.currency.gold;
-                totalSilver += currencyResult.currency.silver;
-                totalCopper += currencyResult.currency.copper;
+                totalClim += currencyResult.currency.clim;
             }
         }
 
@@ -316,14 +312,14 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
     }
 
     // Distribute loot
-    const distributions: Array<{ characterId: string; characterName: string; items: string[]; gold?: number }> = [];
+    const distributions: Array<{ characterId: string; characterName: string; items: string[]; clim?: number }> = [];
 
     if (input.distributeEvenly && input.partyId) {
         const party = partyRepo.getPartyWithMembers(input.partyId);
         if (party && party.members) {
             const memberCount = party.members.length;
             const itemsPerMember = Math.ceil(allItems.length / memberCount);
-            const goldPerMember = Math.floor(totalGold / memberCount);
+            const climPerMember = Math.floor(totalClim / memberCount);
 
             for (let i = 0; i < party.members.length; i++) {
                 const member = party.members[i];
@@ -342,7 +338,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
                     characterId: member.character.id,
                     characterName: member.character.name,
                     items: memberItems,
-                    gold: goldPerMember
+                    clim: climPerMember
                 });
             }
         }
@@ -358,7 +354,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
                 characterId: input.looterId,
                 characterName: looter.name,
                 items: allItems,
-                gold: totalGold
+                clim: totalClim
             });
         }
     }
@@ -367,9 +363,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
     output += RichFormatter.keyValue({
         'Corpses Looted': corpsesLooted,
         'Total Items': allItems.length,
-        'Gold': totalGold,
-        'Silver': totalSilver,
-        'Copper': totalCopper
+        'Clim': totalClim
     });
 
     if (distributions.length > 0) {
@@ -379,8 +373,8 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
             if (dist.items.length > 0) {
                 output += dist.items.join(', ');
             }
-            if (dist.gold) {
-                output += ` + ${dist.gold}gp`;
+            if (dist.clim) {
+                output += ` + ${dist.clim} clim`;
             }
             output += '\n';
         }
@@ -397,7 +391,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
         encounterId: input.encounterId,
         corpsesLooted,
         totalItems: allItems.length,
-        currency: { gold: totalGold, silver: totalSilver, copper: totalCopper },
+        currency: { clim: totalClim },
         distributions,
         harvestedMaterials
     };
@@ -592,7 +586,7 @@ export const TravelManageTool = {
 💰 POST-COMBAT LOOT:
 After combat ends, use loot action to:
 - Collect all items from corpses in encounter
-- distributeEvenly: true spreads gold/items across party
+- distributeEvenly: true spreads Clim/items across party
 - Auto-removes looted corpses
 
 ⏰ PARTY REST:

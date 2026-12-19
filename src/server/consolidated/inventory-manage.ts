@@ -612,9 +612,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 inventory: inventory.items,
                 itemIds: inventory.items.map(entry => entry.item.id),
                 currency: inventory.currency,
-                gold: inventory.currency.gold,
-                silver: inventory.currency.silver,
-                copper: inventory.currency.copper,
+                clim: inventory.currency.clim,
                 itemCount: inventory.items.length
             };
         },
@@ -636,9 +634,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 totalWeight: inventory.totalWeight,
                 capacity: inventory.capacity,
                 currency: inventory.currency,
-                gold: inventory.currency.gold,
-                silver: inventory.currency.silver,
-                copper: inventory.currency.copper,
+                clim: inventory.currency.clim,
                 itemCount: inventory.items.length
             };
         },
@@ -776,7 +772,7 @@ export async function handleInventoryManage(args: unknown, _ctx: SessionContext)
                 ...(parsed.totalWeight !== undefined && {
                     'Weight': `${parsed.totalWeight}/${parsed.capacity} lbs`
                 }),
-                ...(parsed.gold !== undefined && { 'Gold': parsed.gold }),
+                ...(parsed.clim !== undefined && { 'Clim': parsed.clim }),
                 'Items': parsed.itemCount || 0
             });
             if (parsed.inventory?.length) {

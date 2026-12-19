@@ -383,7 +383,7 @@ export class TheftRepository {
 
     /**
      * Record a fence transaction
-     * @param paySeller - If true, transfers gold from fence to seller
+     * @param paySeller - If true, transfers Clim from fence to seller
      * @param sellerId - Required if paySeller is true
      * @param price - Required if paySeller is true (amount to pay)
      */
@@ -416,7 +416,7 @@ export class TheftRepository {
         // Optionally pay the seller
         let paid = false;
         if (options?.paySeller && options?.sellerId && options?.price) {
-            this.inventoryRepo.addCurrency(options.sellerId, { gold: options.price });
+            this.inventoryRepo.addCurrency(options.sellerId, { clim: options.price });
             paid = true;
         }
 

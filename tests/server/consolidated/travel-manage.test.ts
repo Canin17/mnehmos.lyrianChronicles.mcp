@@ -164,7 +164,7 @@ describe('travel_manage consolidated tool', () => {
             randomUUID(), randomUUID(), 'Goblin Warrior', 'enemy', 'goblin', 0.25,
             null, null, 0, 0, testEncounterId,
             'fresh', now, 0, JSON.stringify([]),
-            JSON.stringify({ gold: 5, silver: 10, copper: 25 }), 0, now, now
+            JSON.stringify({ clim: 5 }), 0, now, now
         );
         db.prepare(`
             INSERT INTO corpses (
@@ -177,7 +177,7 @@ describe('travel_manage consolidated tool', () => {
             randomUUID(), randomUUID(), 'Goblin Archer', 'enemy', 'goblin', 0.25,
             null, null, 0, 0, testEncounterId,
             'fresh', now, 0, JSON.stringify([]),
-            JSON.stringify({ gold: 3, silver: 5, copper: 15 }), 0, now, now
+            JSON.stringify({ clim: 3 }), 0, now, now
         );
     });
 
@@ -282,8 +282,7 @@ describe('travel_manage consolidated tool', () => {
             expect(data.success).toBe(true);
             expect(data.actionType).toBe('loot');
             expect(data.corpsesLooted).toBe(2);
-            expect(data.currency.gold).toBe(8); // 5 + 3
-            expect(data.currency.silver).toBe(15); // 10 + 5
+            expect(data.currency.clim).toBe(8); // 5 + 3
         });
 
         it('should distribute loot evenly to party', async () => {

@@ -17,7 +17,7 @@ export const QuestSchema = z.object({
     })),
     rewards: z.object({
         experience: z.number().int().min(0).default(0),
-        gold: z.number().int().min(0).default(0),
+        clim: z.number().int().min(0).default(0),
         items: z.array(z.string()).default([]) // Item IDs
     }),
     prerequisites: z.array(z.string()).default([]), // Quest IDs that must be completed first

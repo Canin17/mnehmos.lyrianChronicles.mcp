@@ -52,7 +52,7 @@ describe('inventory_manage consolidated tool', () => {
             maxHp: 10,
              ac: 10,
              stats: { str: 14, dex: 12, con: 13, int: 10, wis: 11, cha: 10 },
-             currency: { gold: 5, silver: 0, copper: 0 },
+             currency: { clim: 5 },
              speed: 30,
             createdAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
@@ -678,7 +678,7 @@ describe('inventory_manage consolidated tool', () => {
             expect(data.inventory).toBeDefined();
             expect(data.itemCount).toBeGreaterThan(0);
             expect(data.inventory[0].item.name).toBe('Test Sword');
-            expect(data.currency).toEqual({ gold: 5, silver: 0, copper: 0 });
+            expect(data.currency).toEqual({ clim: 5 });
         });
 
         it('should accept "list" alias', async () => {
@@ -713,7 +713,7 @@ describe('inventory_manage consolidated tool', () => {
             expect(data.actionType).toBe('get_detailed');
             expect(data.totalWeight).toBeDefined();
             expect(data.capacity).toBe(210);
-            expect(data.currency).toEqual({ gold: 5, silver: 0, copper: 0 });
+            expect(data.currency).toEqual({ clim: 5 });
         });
 
         it('should accept "detailed" alias', async () => {

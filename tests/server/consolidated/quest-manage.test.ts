@@ -82,7 +82,7 @@ describe('quest_manage consolidated tool', () => {
                 { description: 'Find the dragon\'s lair', type: 'explore', target: 'dragon-lair', required: 1 },
                 { description: 'Defeat the dragon', type: 'kill', target: 'dragon', required: 1 }
             ],
-            rewards: { experience: 500, gold: 100, items: [] }
+            rewards: { experience: 500, clim: 100, items: [] }
         }, ctx);
         testQuestId = parseResult(createResult).questId;
     });
@@ -124,7 +124,7 @@ describe('quest_manage consolidated tool', () => {
                 objectives: [
                     { description: 'Find the tower', type: 'explore', target: 'tower', required: 1 }
                 ],
-                rewards: { experience: 200, gold: 50 }
+                rewards: { experience: 200, clim: 50 }
             }, ctx);
 
             const data = parseResult(result);
@@ -392,7 +392,7 @@ describe('quest_manage consolidated tool', () => {
             expect(data.success).toBe(true);
             expect(data.actionType).toBe('complete');
             expect(data.rewards.xp).toBe(500);
-            expect(data.rewards.gold).toBe(100);
+            expect(data.rewards.clim).toBe(100);
         });
 
         it('should accept "finish" alias', async () => {

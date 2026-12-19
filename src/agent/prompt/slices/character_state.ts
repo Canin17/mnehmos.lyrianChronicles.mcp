@@ -201,8 +201,8 @@ export function buildCharacterStateSlice(
             lines.push('Inventory:');
             lines.push(`  Equipped: ${equipped}`);
             lines.push(`  Carried: ${carried}`);
-            if (inv.currency.gold || inv.currency.silver || inv.currency.copper) {
-                lines.push(`  Currency: ${inv.currency.gold}gp / ${inv.currency.silver}sp / ${inv.currency.copper}cp`);
+            if (inv.currency.clim) {
+                lines.push(`  Currency: ${inv.currency.clim} clim`);
             }
         }
     } catch {

@@ -673,7 +673,7 @@ async function handleGetFullContext(args: z.infer<typeof GetFullContextSchema>):
             sectionsIncluded.push('inventory');
         } catch (e) {
             warningsArr.push(`inventory query failed: ${(e as Error).message}`);
-            inventory = { equipped: [], carried: [], currency: { gold: 0, silver: 0, copper: 0 } };
+            inventory = { equipped: [], carried: [], currency: { clim: 0 } };
         }
     } else {
         sectionsSkipped.push('inventory');

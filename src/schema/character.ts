@@ -6,6 +6,7 @@ import {
     PactMagicSlotsSchema,
     SpellcastingAbilitySchema
 } from './spell.js';
+import { ClimCurrencySchema } from './base-schemas.js';
 
 export const SkillProficiencySchema = z.enum([
     'acrobatics', 'animal_handling', 'arcana', 'athletics', 'deception',
@@ -16,11 +17,12 @@ export const SkillProficiencySchema = z.enum([
 
 export const SaveProficiencySchema = z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']);
 
-export const CurrencySchema = z.object({
-    gold: z.number().int().min(0).default(0),
-    silver: z.number().int().min(0).default(0),
-    copper: z.number().int().min(0).default(0),
-});
+/**
+ * Lyrian Clim currency. ADR-006 Decision #2 replaces the D&D
+ * `{ gold, silver, copper }` shape with `{ clim }`.
+ * @deprecated 5e-era export name — use {@link ClimCurrencySchema}. Remove in Phase 12.4.
+ */
+export const CurrencySchema = ClimCurrencySchema;
 
 /**
  * Bastion world-brief origin tracker.
@@ -145,7 +147,7 @@ export const CharacterSchema = z.object({
     languages: z.array(z.string()).optional().default([])
         .describe('Languages the character can speak or understand'),
     currency: CurrencySchema.optional().prefault({})
-        .describe('Character currency in gold, silver, and copper denominations'),
+        .describe('Character currency in Clim (Lyrian Chronicles)'),
 
     // Background and alignment — accepted previously but silently dropped on
     // persistence (no migration column). See docs/bastion/05-world-brief-vs-tool-surface.md.

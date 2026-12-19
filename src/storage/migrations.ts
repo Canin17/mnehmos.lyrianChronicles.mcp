@@ -861,11 +861,11 @@ function runMigrations(db: Database.Database) {
     db.exec(`ALTER TABLE characters ADD COLUMN immunities TEXT DEFAULT '[]';`);
   }
 
-  // Add currency column for gold/silver/copper tracking
+  // Add currency column for Clim tracking (Lyrian currency; ADR-006 Decision #2)
   const hasCurrency = charColumns.some(col => col.name === 'currency');
   if (!hasCurrency) {
     console.error('[Migration] Adding currency column to characters table');
-    db.exec(`ALTER TABLE characters ADD COLUMN currency TEXT DEFAULT '{"gold":0,"silver":0,"copper":0}';`);
+    db.exec(`ALTER TABLE characters ADD COLUMN currency TEXT DEFAULT '{"clim":0}';`);
   }
 
   // Add currency column to corpses table for generated loot currency
@@ -873,7 +873,7 @@ function runMigrations(db: Database.Database) {
   const hasCorpseCurrency = corpseColumns.some(col => col.name === 'currency');
   if (!hasCorpseCurrency) {
     console.error('[Migration] Adding currency column to corpses table');
-    db.exec(`ALTER TABLE corpses ADD COLUMN currency TEXT DEFAULT '{"gold":0,"silver":0,"copper":0}';`);
+    db.exec(`ALTER TABLE corpses ADD COLUMN currency TEXT DEFAULT '{"clim":0}';`);
   }
 
   // Add currency_looted flag to corpses table
@@ -882,6 +882,54 @@ function runMigrations(db: Database.Database) {
     console.error('[Migration] Adding currency_looted column to corpses table');
     db.exec(`ALTER TABLE corpses ADD COLUMN currency_looted INTEGER NOT NULL DEFAULT 0;`);
   }
+
+  // P2.2 (ADR-006 Decision #2): legacy 5e currency { gold, silver, copper } -> Lyrian { clim }.
+  // Canon conversion (docs/fort-caen Conversion Notes): 1 Clim = 1 gold; silver/copper convert
+  // at the 5e rates (10 sp / 100 cp per gp), rounded down per the Lyrian round-down rule.
+  // Idempotent: the guard only matches rows still carrying a gold/silver/copper key, so rows
+  // already in Clim shape (or NULL) are left untouched on every later open.
+  db.exec(`
+    UPDATE characters
+    SET currency = json_object('clim',
+        COALESCE(CAST(json_extract(currency, '$.gold') AS INTEGER), 0)
+      + COALESCE(CAST(json_extract(currency, '$.silver') AS INTEGER), 0) / 10
+      + COALESCE(CAST(json_extract(currency, '$.copper') AS INTEGER), 0) / 100)
+    WHERE json_extract(currency, '$.gold') IS NOT NULL
+       OR json_extract(currency, '$.silver') IS NOT NULL
+       OR json_extract(currency, '$.copper') IS NOT NULL;
+
+    UPDATE corpses
+    SET currency = json_object('clim',
+        COALESCE(CAST(json_extract(currency, '$.gold') AS INTEGER), 0)
+      + COALESCE(CAST(json_extract(currency, '$.silver') AS INTEGER), 0) / 10
+      + COALESCE(CAST(json_extract(currency, '$.copper') AS INTEGER), 0) / 100)
+    WHERE json_extract(currency, '$.gold') IS NOT NULL
+       OR json_extract(currency, '$.silver') IS NOT NULL
+       OR json_extract(currency, '$.copper') IS NOT NULL;
+
+    UPDATE quests
+    SET rewards = json_remove(
+        json_set(rewards, '$.clim',
+            COALESCE(CAST(json_extract(rewards, '$.gold') AS INTEGER), 0)
+          + COALESCE(CAST(json_extract(rewards, '$.silver') AS INTEGER), 0) / 10
+          + COALESCE(CAST(json_extract(rewards, '$.copper') AS INTEGER), 0) / 100),
+        '$.gold', '$.silver', '$.copper')
+    WHERE json_extract(rewards, '$.gold') IS NOT NULL
+       OR json_extract(rewards, '$.silver') IS NOT NULL
+       OR json_extract(rewards, '$.copper') IS NOT NULL;
+
+    UPDATE loot_tables
+    SET currency_range = json_object('clim', json_object(
+        'min', COALESCE(CAST(json_extract(currency_range, '$.gold.min') AS INTEGER), 0)
+              + COALESCE(CAST(json_extract(currency_range, '$.silver.min') AS INTEGER), 0) / 10
+              + COALESCE(CAST(json_extract(currency_range, '$.copper.min') AS INTEGER), 0) / 100,
+        'max', COALESCE(CAST(json_extract(currency_range, '$.gold.max') AS INTEGER), 0)
+              + COALESCE(CAST(json_extract(currency_range, '$.silver.max') AS INTEGER), 0) / 10
+              + COALESCE(CAST(json_extract(currency_range, '$.copper.max') AS INTEGER), 0) / 100))
+    WHERE json_extract(currency_range, '$.gold') IS NOT NULL
+       OR json_extract(currency_range, '$.silver') IS NOT NULL
+       OR json_extract(currency_range, '$.copper') IS NOT NULL;
+  `);
 
   // PHASE-1: Add current_room_id to characters table for spatial awareness
   const hasCurrentRoomId = charColumns.some(col => col.name === 'current_room_id');

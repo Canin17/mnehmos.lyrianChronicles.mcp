@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ClimCurrencySchema } from './base-schemas.js';
 
 /**
  * FAILED-004: Corpse/Loot System Schema
@@ -35,12 +36,8 @@ export const CorpseSchema = z.object({
     lootedBy: z.string().nullable(),
     lootedAt: z.string().datetime().nullable(),
 
-    // Currency (from loot generation)
-    currency: z.object({
-        gold: z.number().int().min(0).default(0),
-        silver: z.number().int().min(0).default(0),
-        copper: z.number().int().min(0).default(0)
-    }).default({ gold: 0, silver: 0, copper: 0 }),
+    // Currency (from loot generation) — Lyrian Clim (ADR-006 Decision #2)
+    currency: ClimCurrencySchema,
     currencyLooted: z.boolean().default(false),
 
     // Harvesting
@@ -82,9 +79,7 @@ export const LootTableSchema = z.object({
     guaranteedDrops: z.array(LootTableEntrySchema).default([]),
     randomDrops: z.array(LootTableEntrySchema).default([]),
     currencyRange: z.object({
-        gold: z.object({ min: z.number(), max: z.number() }),
-        silver: z.object({ min: z.number(), max: z.number() }).optional(),
-        copper: z.object({ min: z.number(), max: z.number() }).optional()
+        clim: z.object({ min: z.number(), max: z.number() })
     }).optional(),
     harvestableResources: z.array(z.object({
         resourceType: z.string(),
@@ -117,9 +112,7 @@ export const DEFAULT_LOOT_TABLES: Omit<LootTable, 'id' | 'createdAt' | 'updatedA
             { itemId: null, itemTemplateId: null, itemName: 'Crude Arrow', quantity: { min: 1, max: 10 }, weight: 0.5 }
         ],
         currencyRange: {
-            gold: { min: 0, max: 2 },
-            silver: { min: 1, max: 10 },
-            copper: { min: 5, max: 30 }
+            clim: { min: 0, max: 3 }
         },
         harvestableResources: [
             { resourceType: 'goblin ear', quantity: { min: 1, max: 2 }, dcRequired: 10 }
@@ -135,8 +128,7 @@ export const DEFAULT_LOOT_TABLES: Omit<LootTable, 'id' | 'createdAt' | 'updatedA
             { itemId: null, itemTemplateId: null, itemName: 'Javelin', quantity: { min: 1, max: 4 }, weight: 0.5 }
         ],
         currencyRange: {
-            gold: { min: 1, max: 5 },
-            silver: { min: 5, max: 20 }
+            clim: { min: 1, max: 7 }
         },
         harvestableResources: [
             { resourceType: 'orc tusk', quantity: { min: 1, max: 2 }, dcRequired: 12 }
@@ -154,7 +146,7 @@ export const DEFAULT_LOOT_TABLES: Omit<LootTable, 'id' | 'createdAt' | 'updatedA
             { itemId: null, itemTemplateId: null, itemName: 'Dragon Blood Vial', quantity: { min: 0, max: 2 }, weight: 0.3 }
         ],
         currencyRange: {
-            gold: { min: 500, max: 5000 }
+            clim: { min: 500, max: 5000 }
         },
         harvestableResources: [
             { resourceType: 'dragon hide', quantity: { min: 5, max: 20 }, dcRequired: 15 },
@@ -171,8 +163,7 @@ export const DEFAULT_LOOT_TABLES: Omit<LootTable, 'id' | 'createdAt' | 'updatedA
             { itemId: null, itemTemplateId: null, itemName: 'Tattered Cloth', quantity: { min: 0, max: 1 }, weight: 0.3 }
         ],
         currencyRange: {
-            gold: { min: 0, max: 3 },
-            silver: { min: 0, max: 10 }
+            clim: { min: 0, max: 4 }
         },
         harvestableResources: [
             { resourceType: 'ectoplasm', quantity: { min: 0, max: 1 }, dcRequired: 14 }

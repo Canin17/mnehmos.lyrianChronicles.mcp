@@ -106,7 +106,7 @@ describe('session_manage consolidated tool', () => {
                 { id: '1', description: 'Find the dragon lair', type: 'explore', target: 'lair', required: 1, current: 0, completed: false },
                 { id: '2', description: 'Defeat the dragon', type: 'kill', target: 'dragon', required: 1, current: 0, completed: false }
             ],
-            rewards: { experience: 500, gold: 100, items: [] },
+            rewards: { experience: 500, clim: 100, items: [] },
             prerequisites: [],
             createdAt: now,
             updatedAt: now

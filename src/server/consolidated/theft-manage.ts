@@ -66,7 +66,7 @@ const SellSchema = z.object({
     sellerId: z.string().describe('Character selling'),
     fenceId: z.string().describe('Fence NPC'),
     itemId: z.string().describe('Item to sell'),
-    itemValue: z.number().int().min(0).describe('Base value in gold')
+    itemValue: z.number().int().min(0).describe('Base value in Clim')
 });
 
 const RegisterFenceSchema = z.object({
@@ -280,7 +280,7 @@ async function handleSell(args: z.infer<typeof SellSchema>): Promise<object> {
         price: check.price,
         baseValue: args.itemValue,
         heatLevel: record.heatLevel,
-        message: `Sold for ${check.price} gold (${Math.floor((check.price! / args.itemValue) * 100)}% of value)`
+        message: `Sold for ${check.price} Clim (${Math.floor((check.price! / args.itemValue) * 100)}% of value)`
     };
 }
 
@@ -580,8 +580,8 @@ export async function handleTheftManage(args: unknown, _ctx: SessionContext): Pr
                 output = RichFormatter.header('Fence Sale', '');
                 output += RichFormatter.keyValue({
                     'Item': `\`${parsed.itemId}\``,
-                    'Price': `${parsed.price} gold`,
-                    'Base Value': `${parsed.baseValue} gold`,
+                    'Price': `${parsed.price} Clim`,
+                    'Base Value': `${parsed.baseValue} Clim`,
                     'Heat': parsed.heatLevel
                 });
                 break;
@@ -599,7 +599,7 @@ export async function handleTheftManage(args: unknown, _ctx: SessionContext): Pr
                 output = RichFormatter.header('Theft Reported', '');
                 output += RichFormatter.keyValue({
                     'Item': `\`${parsed.itemId}\``,
-                    'Bounty': `${parsed.bounty} gold`
+                    'Bounty': `${parsed.bounty} Clim`
                 });
                 break;
 

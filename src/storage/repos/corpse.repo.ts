@@ -316,22 +316,22 @@ export class CorpseRepository {
      */
     lootCurrency(corpseId: string, looterId: string, transferToLooter?: boolean): {
         success: boolean;
-        currency: { gold: number; silver: number; copper: number };
+        currency: { clim: number };
         transferred: boolean;
         reason?: string;
     } {
         const corpse = this.findById(corpseId);
         if (!corpse) {
-            return { success: false, currency: { gold: 0, silver: 0, copper: 0 }, transferred: false, reason: 'Corpse not found' };
+            return { success: false, currency: { clim: 0 }, transferred: false, reason: 'Corpse not found' };
         }
 
         if (corpse.currencyLooted) {
-            return { success: false, currency: { gold: 0, silver: 0, copper: 0 }, transferred: false, reason: 'Currency already looted' };
+            return { success: false, currency: { clim: 0 }, transferred: false, reason: 'Currency already looted' };
         }
 
         const currency = corpse.currency;
-        if (currency.gold === 0 && currency.silver === 0 && currency.copper === 0) {
-            return { success: false, currency: { gold: 0, silver: 0, copper: 0 }, transferred: false, reason: 'No currency on corpse' };
+        if (currency.clim === 0) {
+            return { success: false, currency: { clim: 0 }, transferred: false, reason: 'No currency on corpse' };
         }
 
         // Mark currency as looted
@@ -356,12 +356,12 @@ export class CorpseRepository {
      */
     generateLoot(corpseId: string, creatureType: string, cr?: number): {
         itemsAdded: Array<{ name: string; quantity: number }>;
-        currency: { gold: number; silver: number; copper: number };
+        currency: { clim: number };
         harvestable: Array<{ resourceType: string; quantity: number }>;
     } {
         const corpse = this.findById(corpseId);
         if (!corpse || corpse.lootGenerated) {
-            return { itemsAdded: [], currency: { gold: 0, silver: 0, copper: 0 }, harvestable: [] };
+            return { itemsAdded: [], currency: { clim: 0 }, harvestable: [] };
         }
 
         // Find matching loot table
@@ -369,7 +369,7 @@ export class CorpseRepository {
         if (!lootTable) {
             // Mark as generated but empty
             this.markLootGenerated(corpseId);
-            return { itemsAdded: [], currency: { gold: 0, silver: 0, copper: 0 }, harvestable: [] };
+            return { itemsAdded: [], currency: { clim: 0 }, harvestable: [] };
         }
 
         const itemsAdded: Array<{ name: string; quantity: number }> = [];
@@ -394,16 +394,10 @@ export class CorpseRepository {
             }
         }
 
-        // Process currency
-        let gold = 0, silver = 0, copper = 0;
-        if (lootTable.currencyRange) {
-            gold = this.rollQuantity(lootTable.currencyRange.gold.min, lootTable.currencyRange.gold.max);
-            if (lootTable.currencyRange.silver) {
-                silver = this.rollQuantity(lootTable.currencyRange.silver.min, lootTable.currencyRange.silver.max);
-            }
-            if (lootTable.currencyRange.copper) {
-                copper = this.rollQuantity(lootTable.currencyRange.copper.min, lootTable.currencyRange.copper.max);
-            }
+        // Process currency (Lyrian Clim)
+        let clim = 0;
+        if (lootTable.currencyRange?.clim) {
+            clim = this.rollQuantity(lootTable.currencyRange.clim.min, lootTable.currencyRange.clim.max);
         }
 
         // Process harvestable resources
@@ -431,9 +425,9 @@ export class CorpseRepository {
             );
         }
 
-        this.markLootGenerated(corpseId, { gold, silver, copper });
+        this.markLootGenerated(corpseId, { clim });
 
-        return { itemsAdded, currency: { gold, silver, copper }, harvestable };
+        return { itemsAdded, currency: { clim }, harvestable };
     }
 
     /**
@@ -580,9 +574,9 @@ export class CorpseRepository {
     /**
      * Mark corpse as loot generated
      */
-    private markLootGenerated(corpseId: string, currency?: { gold: number; silver: number; copper: number }): void {
+    private markLootGenerated(corpseId: string, currency?: { clim: number }): void {
         const now = new Date().toISOString();
-        if (currency && (currency.gold > 0 || currency.silver > 0 || currency.copper > 0)) {
+        if (currency && currency.clim > 0) {
             const stmt = this.db.prepare(`
                 UPDATE corpses SET loot_generated = 1, currency = ?, updated_at = ? WHERE id = ?
             `);
@@ -706,15 +700,11 @@ export class CorpseRepository {
     }
 
     private rowToCorpse(row: CorpseRow): Corpse {
-        let currency = { gold: 0, silver: 0, copper: 0 };
+        let currency = { clim: 0 };
         if (row.currency) {
             try {
                 const parsed = JSON.parse(row.currency);
-                currency = {
-                    gold: parsed.gold ?? 0,
-                    silver: parsed.silver ?? 0,
-                    copper: parsed.copper ?? 0
-                };
+                currency = { clim: parsed.clim ?? 0 };
             } catch {
                 // Keep default
             }

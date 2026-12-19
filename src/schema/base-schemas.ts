@@ -294,15 +294,21 @@ export type ConditionType = z.infer<typeof ConditionTypeEnum>;
 // ============================================================================
 
 /**
- * Standard D&D currency object
+ * Lyrian Chronicles currency: Clim (ADR-006 Decision #2 replaces the D&D
+ * `{ gold, silver, copper }` object with a single non-negative integer).
+ * Canon conversion (docs/fort-caen Conversion Notes): 1 Clim = 1 gold.
  */
-export const CurrencyFields = z.object({
-    gold: z.number().int().min(0).default(0),
-    silver: z.number().int().min(0).default(0),
-    copper: z.number().int().min(0).default(0),
+export const ClimCurrencySchema = z.object({
+    clim: z.number().int().min(0).default(0),
 }).prefault({});
 
-export type CurrencyType = z.infer<typeof CurrencyFields>;
+export type ClimCurrency = z.infer<typeof ClimCurrencySchema>;
+
+/** @deprecated 5e-era name — use {@link ClimCurrencySchema}. Remove in Phase 12.4. */
+export const CurrencyFields = ClimCurrencySchema;
+
+/** @deprecated 5e-era name — use {@link ClimCurrency}. Remove in Phase 12.4. */
+export type CurrencyType = ClimCurrency;
 
 // ============================================================================
 // COMBAT & ENCOUNTER

@@ -271,15 +271,14 @@ describe('base-schemas', () => {
     });
 
     describe('Currency Fields', () => {
-        it('CurrencyFields defaults to zeros', () => {
+        it('CurrencyFields defaults to zero Clim', () => {
             const currency = CurrencyFields.parse(undefined);
-            expect(currency).toEqual({ gold: 0, silver: 0, copper: 0 });
+            expect(currency).toEqual({ clim: 0 });
         });
 
         it('CurrencyFields validates partial input', () => {
-            const currency = CurrencyFields.parse({ gold: 100 });
-            expect(currency.gold).toBe(100);
-            expect(currency.silver).toBe(0);
+            const currency = CurrencyFields.parse({ clim: 100 });
+            expect(currency.clim).toBe(100);
         });
     });
 

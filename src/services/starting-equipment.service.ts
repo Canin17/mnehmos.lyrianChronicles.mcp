@@ -111,13 +111,14 @@ export function provisionStartingEquipment(
             }
         }
 
-        // Grant starting gold
+        // Grant starting Clim (Lyrian currency; the option/field name stays
+        // `startingGold` until the 5e provisioning data is removed in Phase 12.4)
         const goldAmount = options.startingGold ?? (classData?.startingGold ?? 10);
         try {
-            invRepo.addCurrency(characterId, { gold: goldAmount });
+            invRepo.addCurrency(characterId, { clim: goldAmount });
             result.startingGold = goldAmount;
         } catch (err) {
-            result.errors.push(`Failed to grant starting gold: ${(err as Error).message}`);
+            result.errors.push(`Failed to grant starting Clim: ${(err as Error).message}`);
         }
     }
 

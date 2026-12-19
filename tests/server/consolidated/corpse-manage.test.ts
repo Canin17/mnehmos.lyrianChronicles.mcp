@@ -457,9 +457,7 @@ describe('corpse_manage consolidated tool', () => {
                     { itemName: 'Gold Pieces', weight: 0.8, quantity: { min: 1, max: 5 } }
                 ],
                 currencyRange: {
-                    gold: { min: 0, max: 2 },
-                    silver: { min: 1, max: 10 },
-                    copper: { min: 5, max: 30 }
+                    clim: { min: 0, max: 3 }
                 }
             }, ctx);
 

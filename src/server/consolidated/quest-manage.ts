@@ -59,9 +59,9 @@ const CreateSchema = z.object({
     })).min(1).describe('Quest objectives'),
     rewards: z.object({
         experience: z.number().int().min(0).default(0),
-        gold: z.number().int().min(0).default(0),
+        clim: z.number().int().min(0).default(0),
         items: z.array(z.string()).default([])
-    }).default({ experience: 0, gold: 0, items: [] }),
+    }).default({ experience: 0, clim: 0, items: [] }),
     prerequisites: z.array(z.string()).default([]).describe('Required completed quest IDs'),
     status: z.enum(['available', 'active', 'completed', 'failed']).default('available')
 });
@@ -380,9 +380,9 @@ async function handleComplete(args: z.infer<typeof CompleteSchema>): Promise<obj
     }
 
     // Grant rewards
-    const rewardsGranted: { xp: number; gold: number; items: string[] } = {
+    const rewardsGranted: { xp: number; clim: number; items: string[] } = {
         xp: quest.rewards.experience || 0,
-        gold: quest.rewards.gold || 0,
+        clim: quest.rewards.clim || 0,
         items: []
     };
 
@@ -413,7 +413,7 @@ async function handleComplete(args: z.infer<typeof CompleteSchema>): Promise<obj
         characterId: args.characterId,
         characterName: character.name,
         rewards: rewardsGranted,
-        message: `${character.name} completed "${quest.name}"! Rewards: ${rewardsGranted.xp} XP, ${rewardsGranted.gold} gold`
+        message: `${character.name} completed "${quest.name}"! Rewards: ${rewardsGranted.xp} XP, ${rewardsGranted.clim} Clim`
     };
 }
 
@@ -656,7 +656,7 @@ export async function handleQuestManage(args: unknown, _ctx: SessionContext): Pr
                 output += '\n**Rewards:**\n';
                 output += RichFormatter.keyValue({
                     'XP': parsed.rewards?.xp || 0,
-                    'Gold': parsed.rewards?.gold || 0
+                    'Clim': parsed.rewards?.clim || 0
                 });
                 if (parsed.rewards?.items?.length > 0) {
                     output += '**Items:** ' + parsed.rewards.items.join(', ') + '\n';

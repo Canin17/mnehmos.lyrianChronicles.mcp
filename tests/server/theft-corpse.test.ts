@@ -1331,112 +1331,101 @@ describe('Category 12: Currency Operations', () => {
 
         const currency = invRepo.getCurrency(character.id);
 
-        expect(currency.gold).toBe(0);
-        expect(currency.silver).toBe(0);
-        expect(currency.copper).toBe(0);
+        expect(currency.clim).toBe(0);
     });
 
     test('12.2 - can set currency for character', () => {
         const character = createCharacter({ name: 'Wealthy' });
 
-        invRepo.setCurrency(character.id, { gold: 100, silver: 50, copper: 25 });
+        invRepo.setCurrency(character.id, { clim: 175 });
 
         const currency = invRepo.getCurrency(character.id);
-        expect(currency.gold).toBe(100);
-        expect(currency.silver).toBe(50);
-        expect(currency.copper).toBe(25);
+        expect(currency.clim).toBe(175);
     });
 
     test('12.3 - can add currency to character', () => {
         const character = createCharacter({ name: 'Earner' });
-        invRepo.setCurrency(character.id, { gold: 10 });
+        invRepo.setCurrency(character.id, { clim: 10 });
 
-        const updated = invRepo.addCurrency(character.id, { gold: 5, silver: 30 });
+        const updated = invRepo.addCurrency(character.id, { clim: 5 });
 
-        expect(updated.gold).toBe(15);
-        expect(updated.silver).toBe(30);
-        expect(updated.copper).toBe(0);
+        expect(updated.clim).toBe(15);
     });
 
     test('12.4 - can remove currency from character', () => {
         const character = createCharacter({ name: 'Spender' });
-        invRepo.setCurrency(character.id, { gold: 50, silver: 20 });
+        invRepo.setCurrency(character.id, { clim: 50 });
 
-        const success = invRepo.removeCurrency(character.id, { gold: 30, silver: 10 });
+        const success = invRepo.removeCurrency(character.id, { clim: 30 });
 
         expect(success).toBe(true);
         const currency = invRepo.getCurrency(character.id);
-        expect(currency.gold).toBe(20);
-        expect(currency.silver).toBe(10);
+        expect(currency.clim).toBe(20);
     });
 
     test('12.5 - cannot remove more currency than available', () => {
         const character = createCharacter({ name: 'Poor' });
-        invRepo.setCurrency(character.id, { gold: 10 });
+        invRepo.setCurrency(character.id, { clim: 10 });
 
-        const success = invRepo.removeCurrency(character.id, { gold: 50 });
+        const success = invRepo.removeCurrency(character.id, { clim: 50 });
 
         expect(success).toBe(false);
         // Currency should be unchanged
         const currency = invRepo.getCurrency(character.id);
-        expect(currency.gold).toBe(10);
+        expect(currency.clim).toBe(10);
     });
 
     test('12.6 - can transfer currency between characters', () => {
         const giver = createCharacter({ name: 'Giver' });
         const receiver = createCharacter({ name: 'Receiver' });
-        invRepo.setCurrency(giver.id, { gold: 100 });
+        invRepo.setCurrency(giver.id, { clim: 100 });
 
-        const success = invRepo.transferCurrency(giver.id, receiver.id, { gold: 40 });
+        const success = invRepo.transferCurrency(giver.id, receiver.id, { clim: 40 });
 
         expect(success).toBe(true);
-        expect(invRepo.getCurrency(giver.id).gold).toBe(60);
-        expect(invRepo.getCurrency(receiver.id).gold).toBe(40);
+        expect(invRepo.getCurrency(giver.id).clim).toBe(60);
+        expect(invRepo.getCurrency(receiver.id).clim).toBe(40);
     });
 
     test('12.7 - currency transfer fails if insufficient funds', () => {
         const giver = createCharacter({ name: 'Broke Giver' });
         const receiver = createCharacter({ name: 'Hopeful Receiver' });
-        invRepo.setCurrency(giver.id, { gold: 10 });
+        invRepo.setCurrency(giver.id, { clim: 10 });
 
-        const success = invRepo.transferCurrency(giver.id, receiver.id, { gold: 50 });
+        const success = invRepo.transferCurrency(giver.id, receiver.id, { clim: 50 });
 
         expect(success).toBe(false);
         // Neither should have changed
-        expect(invRepo.getCurrency(giver.id).gold).toBe(10);
-        expect(invRepo.getCurrency(receiver.id).gold).toBe(0);
+        expect(invRepo.getCurrency(giver.id).clim).toBe(10);
+        expect(invRepo.getCurrency(receiver.id).clim).toBe(0);
     });
 
     test('12.8 - hasCurrency checks correctly', () => {
         const character = createCharacter({ name: 'Checker' });
-        invRepo.setCurrency(character.id, { gold: 50, silver: 25 });
+        invRepo.setCurrency(character.id, { clim: 50 });
 
-        expect(invRepo.hasCurrency(character.id, { gold: 30 })).toBe(true);
-        expect(invRepo.hasCurrency(character.id, { gold: 50, silver: 25 })).toBe(true);
-        expect(invRepo.hasCurrency(character.id, { gold: 100 })).toBe(false);
+        expect(invRepo.hasCurrency(character.id, { clim: 30 })).toBe(true);
+        expect(invRepo.hasCurrency(character.id, { clim: 50 })).toBe(true);
+        expect(invRepo.hasCurrency(character.id, { clim: 100 })).toBe(false);
     });
 
-    test('12.9 - hasCurrency works with mixed denominations', () => {
+    test('12.9 - hasCurrency checks exact Clim boundaries', () => {
         const character = createCharacter({ name: 'Mixed' });
-        // 50 gold = 5000 copper, 25 silver = 250 copper, 10 copper = 10 copper
-        // Total: 5260 copper
-        invRepo.setCurrency(character.id, { gold: 50, silver: 25, copper: 10 });
+        invRepo.setCurrency(character.id, { clim: 50 });
 
-        // 52 gold 60 copper = 5260 copper - should have exactly enough
-        expect(invRepo.hasCurrency(character.id, { gold: 52, copper: 60 })).toBe(true);
-        // 53 gold = 5300 copper - should not have enough
-        expect(invRepo.hasCurrency(character.id, { gold: 53 })).toBe(false);
+        // Exactly enough
+        expect(invRepo.hasCurrency(character.id, { clim: 50 })).toBe(true);
+        // One Clim short
+        expect(invRepo.hasCurrency(character.id, { clim: 51 })).toBe(false);
     });
 
     test('12.10 - inventory includes currency', () => {
         const character = createCharacter({ name: 'Investor' });
-        invRepo.setCurrency(character.id, { gold: 75, silver: 50, copper: 100 });
+        invRepo.setCurrency(character.id, { clim: 75 });
 
         const inventory = invRepo.getInventory(character.id);
 
-        expect(inventory.currency.gold).toBe(75);
-        expect(inventory.currency.silver).toBe(50);
-        expect(inventory.currency.copper).toBe(100);
+        expect(inventory.currency.clim).toBe(75);
     });
 });
 
@@ -1472,8 +1461,8 @@ describe('Category 13: Fence Payment', () => {
         expect(result.paid).toBe(false);
         expect(result.amountPaid).toBeUndefined();
 
-        // Thief should have no gold
-        expect(invRepo.getCurrency(thief.id).gold).toBe(0);
+        // Thief should have no Clim
+        expect(invRepo.getCurrency(thief.id).clim).toBe(0);
     });
 
     test('13.2 - fence transaction with payment', () => {
@@ -1497,7 +1486,7 @@ describe('Category 13: Fence Payment', () => {
         // Cool the item down
         theftRepo.updateHeatLevel(itemId, 'cold');
 
-        // Calculate price (500 * 0.4 = 200 gold)
+        // Calculate price (500 * 0.4 = 200 Clim)
         const result = theftRepo.recordFenceTransaction(fenceNpc.id, itemId, 'cold', {
             paySeller: true,
             sellerId: thief.id,
@@ -1508,17 +1497,17 @@ describe('Category 13: Fence Payment', () => {
         expect(result.paid).toBe(true);
         expect(result.amountPaid).toBe(200);
 
-        // Thief should have the gold
-        expect(invRepo.getCurrency(thief.id).gold).toBe(200);
+        // Thief should have the Clim
+        expect(invRepo.getCurrency(thief.id).clim).toBe(200);
     });
 
-    test('13.3 - fence payment accumulates with existing gold', () => {
+    test('13.3 - fence payment accumulates with existing Clim', () => {
         const fenceNpc = createCharacter({ name: 'Second Fence' });
         const thief = createCharacter({ name: 'Repeat Thief' });
         const merchant = createCharacter({ name: 'Merchant 2' });
 
-        // Thief already has some gold
-        invRepo.setCurrency(thief.id, { gold: 50 });
+        // Thief already has some Clim
+        invRepo.setCurrency(thief.id, { clim: 50 });
 
         theftRepo.registerFence({
             npcId: fenceNpc.id,
@@ -1540,8 +1529,8 @@ describe('Category 13: Fence Payment', () => {
             price: 50 // 100 * 0.5
         });
 
-        // Thief should have 50 + 50 = 100 gold
-        expect(invRepo.getCurrency(thief.id).gold).toBe(100);
+        // Thief should have 50 + 50 = 100 Clim
+        expect(invRepo.getCurrency(thief.id).clim).toBe(100);
     });
 
     test('13.4 - canFenceAccept calculates correct price', () => {
@@ -1594,7 +1583,7 @@ describe('Category 13: Fence Payment', () => {
 
         expect(result.fenced).toBe(true);
         expect(result.paid).toBe(false);
-        expect(invRepo.getCurrency(thief.id).gold).toBe(0);
+        expect(invRepo.getCurrency(thief.id).clim).toBe(0);
     });
 });
 
@@ -1613,9 +1602,7 @@ describe('Category 14: Corpse Currency Looting', () => {
             { worldId: 'test-world' }
         );
 
-        expect(corpse.currency.gold).toBe(0);
-        expect(corpse.currency.silver).toBe(0);
-        expect(corpse.currency.copper).toBe(0);
+        expect(corpse.currency.clim).toBe(0);
         expect(corpse.currencyLooted).toBe(false);
     });
 
@@ -1636,24 +1623,18 @@ describe('Category 14: Corpse Currency Looting', () => {
             guaranteedDrops: [],
             randomDrops: [],
             currencyRange: {
-                gold: { min: 5, max: 5 }, // Fixed 5 gold for testing
-                silver: { min: 10, max: 10 },
-                copper: { min: 20, max: 20 }
+                clim: { min: 5, max: 5 } // Fixed 5 Clim for testing
             }
         });
 
         const loot = corpseRepo.generateLoot(corpse.id, 'goblin', 0.25);
 
         // Check returned currency
-        expect(loot.currency.gold).toBe(5);
-        expect(loot.currency.silver).toBe(10);
-        expect(loot.currency.copper).toBe(20);
+        expect(loot.currency.clim).toBe(5);
 
         // Check currency stored on corpse
         const updated = corpseRepo.findById(corpse.id);
-        expect(updated?.currency.gold).toBe(5);
-        expect(updated?.currency.silver).toBe(10);
-        expect(updated?.currency.copper).toBe(20);
+        expect(updated?.currency.clim).toBe(5);
     });
 
     test('14.3 - lootCurrency without transfer (narrative only)', () => {
@@ -1669,17 +1650,16 @@ describe('Category 14: Corpse Currency Looting', () => {
 
         // Manually set currency on corpse
         db.prepare('UPDATE corpses SET currency = ? WHERE id = ?')
-            .run(JSON.stringify({ gold: 10, silver: 5, copper: 0 }), corpse.id);
+            .run(JSON.stringify({ clim: 10 }), corpse.id);
 
         const result = corpseRepo.lootCurrency(corpse.id, looter.id, false);
 
         expect(result.success).toBe(true);
-        expect(result.currency.gold).toBe(10);
-        expect(result.currency.silver).toBe(5);
+        expect(result.currency.clim).toBe(10);
         expect(result.transferred).toBe(false);
 
-        // Looter should NOT have the gold
-        expect(invRepo.getCurrency(looter.id).gold).toBe(0);
+        // Looter should NOT have the Clim
+        expect(invRepo.getCurrency(looter.id).clim).toBe(0);
 
         // Corpse should be marked as currency looted
         const updated = corpseRepo.findById(corpse.id);
@@ -1699,19 +1679,17 @@ describe('Category 14: Corpse Currency Looting', () => {
 
         // Manually set currency on corpse
         db.prepare('UPDATE corpses SET currency = ? WHERE id = ?')
-            .run(JSON.stringify({ gold: 25, silver: 10, copper: 50 }), corpse.id);
+            .run(JSON.stringify({ clim: 25 }), corpse.id);
 
         const result = corpseRepo.lootCurrency(corpse.id, looter.id, true);
 
         expect(result.success).toBe(true);
-        expect(result.currency.gold).toBe(25);
+        expect(result.currency.clim).toBe(25);
         expect(result.transferred).toBe(true);
 
         // Looter should have the currency
         const currency = invRepo.getCurrency(looter.id);
-        expect(currency.gold).toBe(25);
-        expect(currency.silver).toBe(10);
-        expect(currency.copper).toBe(50);
+        expect(currency.clim).toBe(25);
     });
 
     test('14.5 - cannot loot currency twice', () => {
@@ -1726,20 +1704,20 @@ describe('Category 14: Corpse Currency Looting', () => {
         );
 
         db.prepare('UPDATE corpses SET currency = ? WHERE id = ?')
-            .run(JSON.stringify({ gold: 15, silver: 0, copper: 0 }), corpse.id);
+            .run(JSON.stringify({ clim: 15 }), corpse.id);
 
         // First loot succeeds
         const first = corpseRepo.lootCurrency(corpse.id, looter.id, true);
         expect(first.success).toBe(true);
-        expect(invRepo.getCurrency(looter.id).gold).toBe(15);
+        expect(invRepo.getCurrency(looter.id).clim).toBe(15);
 
         // Second loot fails
         const second = corpseRepo.lootCurrency(corpse.id, looter.id, true);
         expect(second.success).toBe(false);
         expect(second.reason).toContain('already looted');
 
-        // Looter should still only have 15 gold
-        expect(invRepo.getCurrency(looter.id).gold).toBe(15);
+        // Looter should still only have 15 Clim
+        expect(invRepo.getCurrency(looter.id).clim).toBe(15);
     });
 
     test('14.6 - lootCurrency fails on empty corpse', () => {
@@ -1760,12 +1738,12 @@ describe('Category 14: Corpse Currency Looting', () => {
         expect(result.reason).toContain('No currency');
     });
 
-    test('14.7 - lootCurrency accumulates with existing gold', () => {
+    test('14.7 - lootCurrency accumulates with existing Clim', () => {
         const enemy = createCharacter({ name: 'Bonus Enemy' });
         const looter = createCharacter({ name: 'Already Rich' });
 
-        // Looter already has some gold
-        invRepo.setCurrency(looter.id, { gold: 100, silver: 50 });
+        // Looter already has some Clim
+        invRepo.setCurrency(looter.id, { clim: 100 });
 
         const corpse = corpseRepo.createFromDeath(
             enemy.id,
@@ -1775,14 +1753,12 @@ describe('Category 14: Corpse Currency Looting', () => {
         );
 
         db.prepare('UPDATE corpses SET currency = ? WHERE id = ?')
-            .run(JSON.stringify({ gold: 30, silver: 20, copper: 10 }), corpse.id);
+            .run(JSON.stringify({ clim: 30 }), corpse.id);
 
         corpseRepo.lootCurrency(corpse.id, looter.id, true);
 
         const currency = invRepo.getCurrency(looter.id);
-        expect(currency.gold).toBe(130); // 100 + 30
-        expect(currency.silver).toBe(70); // 50 + 20
-        expect(currency.copper).toBe(10);
+        expect(currency.clim).toBe(130); // 100 + 30
     });
 
     test('14.8 - corpse findById includes currency info', () => {
@@ -1796,13 +1772,11 @@ describe('Category 14: Corpse Currency Looting', () => {
         );
 
         db.prepare('UPDATE corpses SET currency = ?, currency_looted = 1 WHERE id = ?')
-            .run(JSON.stringify({ gold: 50, silver: 25, copper: 100 }), corpse.id);
+            .run(JSON.stringify({ clim: 50 }), corpse.id);
 
         const found = corpseRepo.findById(corpse.id);
 
-        expect(found?.currency.gold).toBe(50);
-        expect(found?.currency.silver).toBe(25);
-        expect(found?.currency.copper).toBe(100);
+        expect(found?.currency.clim).toBe(50);
         expect(found?.currencyLooted).toBe(true);
     });
 });

@@ -171,42 +171,34 @@ export class InventoryRepository {
     }
 
     // ============================================================
-    // CURRENCY OPERATIONS
+    // CURRENCY OPERATIONS (Lyrian Clim; ADR-006 Decision #2)
     // ============================================================
 
     /**
      * Get currency for a character
      */
-    getCurrency(characterId: string): { gold: number; silver: number; copper: number } {
+    getCurrency(characterId: string): { clim: number } {
         const stmt = this.db.prepare('SELECT currency FROM characters WHERE id = ?');
         const row = stmt.get(characterId) as { currency: string | null } | undefined;
 
         if (!row || !row.currency) {
-            return { gold: 0, silver: 0, copper: 0 };
+            return { clim: 0 };
         }
 
         try {
             const parsed = JSON.parse(row.currency);
-            return {
-                gold: parsed.gold ?? 0,
-                silver: parsed.silver ?? 0,
-                copper: parsed.copper ?? 0
-            };
+            return { clim: parsed.clim ?? 0 };
         } catch {
-            return { gold: 0, silver: 0, copper: 0 };
+            return { clim: 0 };
         }
     }
 
     /**
      * Set currency for a character (replaces existing)
      */
-    setCurrency(characterId: string, currency: { gold?: number; silver?: number; copper?: number }): void {
+    setCurrency(characterId: string, currency: { clim?: number }): void {
         const current = this.getCurrency(characterId);
-        const updated = {
-            gold: currency.gold ?? current.gold,
-            silver: currency.silver ?? current.silver,
-            copper: currency.copper ?? current.copper
-        };
+        const updated = { clim: currency.clim ?? current.clim };
 
         new CharacterRepository(this.db).updateCurrency(characterId, updated);
     }
@@ -214,13 +206,9 @@ export class InventoryRepository {
     /**
      * Add currency to a character
      */
-    addCurrency(characterId: string, currency: { gold?: number; silver?: number; copper?: number }): { gold: number; silver: number; copper: number } {
+    addCurrency(characterId: string, currency: { clim?: number }): { clim: number } {
         const current = this.getCurrency(characterId);
-        const updated = {
-            gold: current.gold + (currency.gold ?? 0),
-            silver: current.silver + (currency.silver ?? 0),
-            copper: current.copper + (currency.copper ?? 0)
-        };
+        const updated = { clim: current.clim + (currency.clim ?? 0) };
 
         new CharacterRepository(this.db).updateCurrency(characterId, updated);
 
@@ -231,41 +219,15 @@ export class InventoryRepository {
      * Remove currency from a character
      * @returns true if successful, false if insufficient funds
      */
-    removeCurrency(characterId: string, currency: { gold?: number; silver?: number; copper?: number }): boolean {
+    removeCurrency(characterId: string, currency: { clim?: number }): boolean {
         const current = this.getCurrency(characterId);
+        const removeAmount = currency.clim ?? 0;
 
-        // Convert everything to copper for comparison
-        const currentTotal = current.gold * 100 + current.silver * 10 + current.copper;
-        const removeTotal = (currency.gold ?? 0) * 100 + (currency.silver ?? 0) * 10 + (currency.copper ?? 0);
-
-        if (removeTotal > currentTotal) {
+        if (removeAmount > current.clim) {
             return false;
         }
 
-        // Simple subtraction (doesn't auto-convert denominations)
-        const updated = {
-            gold: current.gold - (currency.gold ?? 0),
-            silver: current.silver - (currency.silver ?? 0),
-            copper: current.copper - (currency.copper ?? 0)
-        };
-
-        // Handle negative values by borrowing
-        if (updated.copper < 0) {
-            const needed = Math.ceil(-updated.copper / 10);
-            updated.silver -= needed;
-            updated.copper += needed * 10;
-        }
-        if (updated.silver < 0) {
-            const needed = Math.ceil(-updated.silver / 10);
-            updated.gold -= needed;
-            updated.silver += needed * 10;
-        }
-
-        if (updated.gold < 0) {
-            return false; // Shouldn't happen if our total check was correct
-        }
-
-        new CharacterRepository(this.db).updateCurrency(characterId, updated);
+        new CharacterRepository(this.db).updateCurrency(characterId, { clim: current.clim - removeAmount });
 
         return true;
     }
@@ -274,7 +236,7 @@ export class InventoryRepository {
      * Transfer currency between characters
      * @returns true if successful, false if insufficient funds
      */
-    transferCurrency(fromCharacterId: string, toCharacterId: string, currency: { gold?: number; silver?: number; copper?: number }): boolean {
+    transferCurrency(fromCharacterId: string, toCharacterId: string, currency: { clim?: number }): boolean {
         const transfer = this.db.transaction(() => {
             if (!this.removeCurrency(fromCharacterId, currency)) {
                 return false;
@@ -289,11 +251,9 @@ export class InventoryRepository {
     /**
      * Check if character has at least this much currency
      */
-    hasCurrency(characterId: string, currency: { gold?: number; silver?: number; copper?: number }): boolean {
+    hasCurrency(characterId: string, currency: { clim?: number }): boolean {
         const current = this.getCurrency(characterId);
-        const currentTotal = current.gold * 100 + current.silver * 10 + current.copper;
-        const requiredTotal = (currency.gold ?? 0) * 100 + (currency.silver ?? 0) * 10 + (currency.copper ?? 0);
-        return currentTotal >= requiredTotal;
+        return current.clim >= (currency.clim ?? 0);
     }
 }
 
@@ -328,7 +288,7 @@ interface InventoryWithItems {
     }>;
     totalWeight: number;
     capacity: number;
-    currency: { gold: number; silver: number; copper: number };
+    currency: { clim: number };
 }
 
 interface InventoryRow {
