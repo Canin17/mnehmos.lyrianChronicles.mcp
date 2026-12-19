@@ -20,6 +20,7 @@
  */
 
 import { z } from 'zod';
+import { LyrianDamageTypeSchema, LEGACY_5E_DAMAGE_TYPE_SCHEMA } from './damage.js';
 
 // ============================================================================
 // IDENTIFIERS
@@ -262,15 +263,12 @@ export type BaseSizeCategoryType = z.infer<typeof BaseSizeCategory>;
 // ============================================================================
 
 /**
- * Standard damage types in D&D 5e
+ * Standard damage types — Lyrian Chronicles v0.13.3 hierarchy (P2.1) plus
+ * deprecated 5e aliases (cold, radiant, force, psychic, thunder) so unmigrated
+ * Phase 5–7 data keeps parsing during the migration.
  * Note: Named BaseDamageType to avoid conflict with spell.ts DamageType
  */
-export const BaseDamageTypeEnum = z.enum([
-    'slashing', 'piercing', 'bludgeoning',
-    'fire', 'cold', 'lightning', 'thunder',
-    'acid', 'poison', 'necrotic', 'radiant',
-    'psychic', 'force'
-]);
+export const BaseDamageTypeEnum = z.union([LyrianDamageTypeSchema, LEGACY_5E_DAMAGE_TYPE_SCHEMA]);
 
 export type BaseDamageType = z.infer<typeof BaseDamageTypeEnum>;
 

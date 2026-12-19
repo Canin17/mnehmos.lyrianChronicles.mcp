@@ -215,6 +215,20 @@ describe('base-schemas', () => {
             expect(() => BaseDamageTypeEnum.parse('invalid')).toThrow();
         });
 
+        it('BaseDamageTypeEnum accepts Lyrian hierarchy types (P2.1)', () => {
+            // Lyrian main types + canonical subtypes
+            expect(BaseDamageTypeEnum.parse('frost')).toBe('frost');
+            expect(BaseDamageTypeEnum.parse('holy')).toBe('holy');
+            expect(BaseDamageTypeEnum.parse('dark')).toBe('dark');
+            expect(BaseDamageTypeEnum.parse('astra')).toBe('astra');
+            expect(BaseDamageTypeEnum.parse('true')).toBe('true');
+            // Deprecated 5e aliases still parse during the migration
+            // (cold, radiant, force, psychic, thunder — removed in Phase 12.4)
+            expect(BaseDamageTypeEnum.parse('cold')).toBe('cold');
+            expect(BaseDamageTypeEnum.parse('radiant')).toBe('radiant');
+            expect(BaseDamageTypeEnum.parse('force')).toBe('force');
+        });
+
         it('BaseDamageTypeArray defaults to empty array', () => {
             const result = BaseDamageTypeArray.parse(undefined);
             expect(result).toEqual([]);

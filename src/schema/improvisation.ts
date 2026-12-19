@@ -8,6 +8,7 @@
  */
 
 import { z } from 'zod';
+import { LyrianDamageTypeSchema, LEGACY_5E_DAMAGE_TYPE_SCHEMA } from './damage.js';
 
 // ============================================================================
 // SHARED TYPES
@@ -26,11 +27,11 @@ export const AbilityNameSchema = z.enum([
 ]);
 export type AbilityName = z.infer<typeof AbilityNameSchema>;
 
-export const DamageTypeSchema = z.enum([
-    'slashing', 'piercing', 'bludgeoning',
-    'fire', 'cold', 'lightning', 'thunder', 'acid', 'poison',
-    'necrotic', 'radiant', 'force', 'psychic'
-]);
+// Damage types — Lyrian Chronicles v0.13.3 hierarchy (P2.1) plus deprecated
+// 5e aliases (cold, radiant, force, psychic, thunder) so unmigrated stunt /
+// synthesis fixtures keep validating during the migration. Aliases removed
+// in Phase 12.4 (ADR-006).
+export const DamageTypeSchema = z.union([LyrianDamageTypeSchema, LEGACY_5E_DAMAGE_TYPE_SCHEMA]);
 export type DamageType = z.infer<typeof DamageTypeSchema>;
 
 export const ConditionTypeSchema = z.enum([
