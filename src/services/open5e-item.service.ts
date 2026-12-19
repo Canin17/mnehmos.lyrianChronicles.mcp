@@ -7,6 +7,14 @@ import {
 } from '../content/open5e-catalog.js';
 import { getLightSourceProfile, lightSourceProperties } from './light-source.service.js';
 
+/**
+ * Open5e SRD item materialization.
+ *
+ * @deprecated Remove in Phase 12.4 — superseded by lyrian-item.service.ts
+ * (P8.1): the Lyrian v0.13.3 runtime catalog is the primary item source;
+ * this SRD path remains for legacy SRD source keys and the transitional
+ * item_manage fallback until Phase 12.4.
+ */
 export interface MaterializedOpen5eItem {
     item: Item;
     created: boolean;

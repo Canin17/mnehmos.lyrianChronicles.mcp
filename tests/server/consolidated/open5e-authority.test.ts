@@ -247,9 +247,13 @@ describe('pinned Open5e engine authority', () => {
             action: 'materialize',
             sourceKey: 'Chain mail',
         }, ctx as any));
+        // P8.1: item_manage defaults to the Lyrian v0.13.3 catalog, and the
+        // Lyrian catalog has its own "Shield" item — pin the SRD source for
+        // the Open5e authority assertions below.
         const shield = embeddedJson(await handleItemManage({
             action: 'materialize',
             sourceKey: 'Shield',
+            source: 'open5e',
         }, ctx as any));
 
         expect(longswordFirst.created).toBe(true);

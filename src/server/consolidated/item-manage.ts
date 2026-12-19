@@ -10,8 +10,14 @@ import { ItemRepository } from '../../storage/repos/item.repo.js';
 import { getDb } from '../../storage/index.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
-import { findOpen5eItem, searchOpen5eItems } from '../../content/open5e-catalog.js';
+import { findOpen5eItem, searchOpen5eItems, type Open5eItemType } from '../../content/open5e-catalog.js';
 import { materializeOpen5eItem } from '../../services/open5e-item.service.js';
+import { findLyrianItem } from '../../content/lyrian-catalog.js';
+import {
+    getLyrianItemProvenance,
+    materializeLyrianItem,
+    searchLyrianItems,
+} from '../../services/lyrian-item.service.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -19,6 +25,16 @@ import { materializeOpen5eItem } from '../../services/open5e-item.service.js';
 
 const ACTIONS = ['create', 'get', 'list', 'search', 'update', 'delete', 'catalog_search', 'catalog_get', 'materialize'] as const;
 type ItemAction = typeof ACTIONS[number];
+
+// Engine template types (ItemSchema). The catalog actions additionally accept
+// the capitalized Lyrian v0.13.3 catalog types (Alchemy, Equipment, Mount,
+// ...), which filter the Lyrian path of catalog_search.
+const ENGINE_ITEM_TYPES = ['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman'] as const;
+const LYRIAN_CATALOG_TYPES = [
+    'Adventuring Essentials', 'Alchemy', 'Artifice', 'Crafting',
+    'Divine Arms', 'Equipment', 'Mount', 'Talisman', 'Astra Relic',
+] as const;
+const CATALOG_FILTER_TYPES = [...ENGINE_ITEM_TYPES, ...LYRIAN_CATALOG_TYPES] as const;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // DATABASE HELPER
@@ -80,20 +96,30 @@ const DeleteSchema = z.object({
 
 const CatalogSearchSchema = z.object({
     action: z.literal('catalog_search'),
-    query: z.string().optional().describe('Name, source key, or category to search in the pinned Open5e SRD catalog'),
-    // SRD catalog types only — 'talisman' is a Lyrian item type, not an SRD one.
-    type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll']).optional(),
+    source: z.enum(['lyrian', 'open5e']).optional()
+        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014)"),
+    query: z.string().optional().describe('Name, slug, catalog id, or description text to search in the pinned Lyrian v0.13.3 catalog'),
+    // Engine/SRD types filter the Open5e path; capitalized Lyrian catalog
+    // types (Alchemy, Equipment, Mount, ...) filter the Lyrian path.
+    type: z.enum(CATALOG_FILTER_TYPES).optional().describe('Type filter: engine/SRD type or Lyrian catalog type'),
+    subType: z.string().optional().describe('Lyrian subType filter (e.g. Weapon, Armor, Potion, Kit)'),
     limit: z.number().int().min(1).max(100).optional().default(20)
 });
 
 const CatalogGetSchema = z.object({
     action: z.literal('catalog_get'),
-    sourceKey: z.string().describe('Open5e source key, content key, or exact item name')
+    sourceKey: z.string().describe('Lyrian slug/name/catalog id, or Open5e source key, content key, or exact item name'),
+    source: z.enum(['lyrian', 'open5e']).optional()
+        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014)"),
 });
 
 const MaterializeSchema = z.object({
     action: z.literal('materialize'),
-    sourceKey: z.string().describe('Open5e source key, content key, or exact item name to create as an engine item template')
+    sourceKey: z.string().describe('Lyrian slug/name/catalog id, or Open5e source key/name to create as an engine item template'),
+    source: z.enum(['lyrian', 'open5e']).optional()
+        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014)"),
+    name: z.string().optional().describe('Override the materialized item name'),
+    description: z.string().optional().describe('Override the materialized item description'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -237,9 +263,36 @@ const definitions: Record<ItemAction, ActionDefinition> = {
     catalog_search: {
         schema: CatalogSearchSchema,
         handler: async (params: z.infer<typeof CatalogSearchSchema>) => {
+            const source = params.source ?? 'lyrian';
+
+            if (source === 'lyrian') {
+                const hits = searchLyrianItems({
+                    query: params.query,
+                    itemType: params.type,
+                    subType: params.subType,
+                    limit: params.limit
+                });
+                if (hits.length > 0) {
+                    return {
+                        success: true,
+                        actionType: 'catalog_search',
+                        source: 'lyrian',
+                        items: hits.map((hit) => ({ ...hit, value: hit.clim ?? 0, weight: hit.burden ?? 0 })),
+                        count: hits.length,
+                        query: params.query ?? null,
+                        filter: params.type ?? null,
+                        subType: params.subType ?? null,
+                        provenance: getLyrianItemProvenance(),
+                        catalogOnly: true,
+                        message: 'Pinned Lyrian v0.13.3 results; call materialize before giving an item to a character.'
+                    };
+                }
+                // @deprecated Remove in Phase 12.4 — Lyrian catalog miss falls back to the SRD.
+            }
+
             const items = searchOpen5eItems({
                 query: params.query,
-                type: params.type,
+                type: params.type as Open5eItemType | undefined,
                 limit: params.limit
             }).map((item) => ({
                 ...item,
@@ -249,12 +302,13 @@ const definitions: Record<ItemAction, ActionDefinition> = {
             return {
                 success: true,
                 actionType: 'catalog_search',
+                source: 'open5e',
                 items,
                 count: items.length,
                 query: params.query ?? null,
                 filter: params.type ?? null,
                 catalogOnly: true,
-                message: 'Pinned Open5e SRD results; call materialize before giving an item to a character.'
+                message: `${source === 'lyrian' ? 'No Lyrian v0.13.3 matches; ' : ''}Pinned Open5e SRD results; call materialize before giving an item to a character.`
             };
         },
         aliases: ['source_search', 'srd_search']
@@ -263,12 +317,39 @@ const definitions: Record<ItemAction, ActionDefinition> = {
     catalog_get: {
         schema: CatalogGetSchema,
         handler: async (params: z.infer<typeof CatalogGetSchema>) => {
+            const source = params.source ?? 'lyrian';
+
+            if (source === 'lyrian') {
+                const catalogItem = findLyrianItem(params.sourceKey);
+                if (catalogItem) {
+                    return {
+                        success: true,
+                        actionType: 'catalog_get',
+                        source: 'lyrian',
+                        catalogItem: {
+                            ...catalogItem,
+                            value: catalogItem.cost ?? 0,
+                            weight: catalogItem.burden ?? 0
+                        },
+                        provenance: getLyrianItemProvenance(),
+                        catalogOnly: true,
+                        message: 'Call materialize to create the authoritative engine item template.'
+                    };
+                }
+                // @deprecated Remove in Phase 12.4 — legacy SRD slug fallback.
+            }
+
             const catalogItem = findOpen5eItem(params.sourceKey);
-            if (!catalogItem) throw new Error(`Open5e SRD item not found: ${params.sourceKey}`);
+            if (!catalogItem) {
+                throw new Error(source === 'lyrian'
+                    ? `Lyrian v0.13.3 or Open5e SRD item not found: ${params.sourceKey}`
+                    : `Open5e SRD item not found: ${params.sourceKey}`);
+            }
 
             return {
                 success: true,
                 actionType: 'catalog_get',
+                source: 'open5e',
                 catalogItem: {
                     ...catalogItem,
                     value: catalogItem.valueCopper / 100
@@ -284,11 +365,36 @@ const definitions: Record<ItemAction, ActionDefinition> = {
         schema: MaterializeSchema,
         handler: async (params: z.infer<typeof MaterializeSchema>) => {
             const { itemRepo } = ensureDb();
+            const source = params.source ?? 'lyrian';
+
+            if (source === 'lyrian' && findLyrianItem(params.sourceKey)) {
+                const overrides = {
+                    ...(params.name !== undefined ? { name: params.name } : {}),
+                    ...(params.description !== undefined ? { description: params.description } : {}),
+                };
+                const materialized = materializeLyrianItem(itemRepo, params.sourceKey, overrides);
+
+                return {
+                    success: true,
+                    actionType: 'materialize',
+                    source: 'lyrian',
+                    item: materialized.item,
+                    created: materialized.created,
+                    sourceKey: materialized.sourceItem.slug,
+                    provenance: getLyrianItemProvenance(),
+                    message: materialized.created
+                        ? `Materialized Lyrian v0.13.3 item "${materialized.item.name}"`
+                        : `Refreshed Lyrian v0.13.3 item "${materialized.item.name}"`
+                };
+            }
+            // @deprecated Remove in Phase 12.4 — legacy SRD materialization fallback.
+
             const materialized = materializeOpen5eItem(itemRepo, params.sourceKey);
 
             return {
                 success: true,
                 actionType: 'materialize',
+                source: 'open5e',
                 item: materialized.item,
                 created: materialized.created,
                 sourceKey: materialized.sourceItem.sourceKey,
@@ -316,16 +422,21 @@ export const ItemManageTool = {
     description: `Manage item templates (definitions, not instances).
 
 📦 ITEM WORKFLOW:
-1. create - Define a custom item template
-2. catalog_search/catalog_get - Read exact pinned SRD definitions without mutating state
-3. materialize - Create or refresh a deterministic source-backed template
+1. catalog_search/catalog_get - Read exact pinned Lyrian v0.13.3 definitions without mutating state (source: 'open5e' for the SRD 2014 catalog)
+2. materialize - Create or refresh a deterministic source-backed template (Lyrian v0.13.3 by default; Clim cost -> value, Burden -> weight, full catalog metadata in properties)
+3. create - Define a custom item template
 4. Then use inventory_manage to give items to characters
 
-🗡️ ITEM TYPES:
+🗡️ ENGINE ITEM TYPES (create/update):
 - weapon: Attack bonuses, damage dice in properties
 - armor: AC bonuses, baseAC for armor class calculation
-- consumable: One-use items (potions, scrolls)
+- consumable: One-use items (potions, elixirs, flasks)
+- talisman: Lyrian single-use sealed items
 - quest/misc: Story items and general goods
+
+📜 LYRIAN v0.13.3 CATALOG (default source):
+- catalog_search filters: type (Alchemy, Artifice, Equipment, Mount, Talisman, Adventuring Essentials, Crafting, Astra Relic, Divine Arms) and subType (Weapon, Armor, Potion, Kit, ...)
+- materialize accepts a Lyrian slug/name/catalog id; legacy SRD source keys still resolve (@deprecated Remove in Phase 12.4)
 
 ⚔️ WEAPON PROPERTIES EXAMPLE:
 { attackBonus: 1, damageDice: "1d8", damageType: "slashing" }
@@ -339,16 +450,18 @@ Aliases: new→create, fetch→get, query→search`,
     inputSchema: z.object({
         action: z.string().describe(`Action to perform: ${ACTIONS.join(', ')}`),
         itemId: z.string().optional().describe('Item ID (for get, update, delete)'),
-        name: z.string().optional().describe('Item name'),
-        type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).optional().describe('Item type'),
-        description: z.string().optional().describe('Item description'),
+        name: z.string().optional().describe('Item name (or name override for materialize)'),
+        type: z.enum(CATALOG_FILTER_TYPES).optional().describe('Item type: engine/SRD type or Lyrian catalog type'),
+        description: z.string().optional().describe('Item description (or description override for materialize)'),
         weight: z.number().optional().describe('Item weight in lbs'),
         value: z.number().optional().describe('Item value in gp'),
         properties: z.record(z.string(), z.any()).optional().describe('Additional properties'),
         minValue: z.number().optional().describe('Minimum value for search'),
         maxValue: z.number().optional().describe('Maximum value for search'),
-        sourceKey: z.string().optional().describe('Pinned Open5e source key/name (for catalog_get or materialize)'),
-        query: z.string().optional().describe('Pinned Open5e catalog search text'),
+        sourceKey: z.string().optional().describe('Lyrian slug/name/catalog id, or pinned Open5e source key/name (for catalog_get or materialize)'),
+        query: z.string().optional().describe('Catalog search text (Lyrian v0.13.3 by default)'),
+        subType: z.string().optional().describe('Lyrian subType filter for catalog_search'),
+        source: z.enum(['lyrian', 'open5e']).optional().describe("Catalog source for catalog_search/catalog_get/materialize: 'lyrian' (default, v0.13.3) or 'open5e' (SRD 2014)"),
         limit: z.number().int().optional().describe('Maximum catalog results (1-100)')
     })
 };
@@ -377,23 +490,35 @@ export async function handleItemManage(args: unknown, _ctx: SessionContext): Pro
         }
     } else if (parsed.catalogItem) {
         const item = parsed.catalogItem;
-        output = RichFormatter.header(`${item.name} (SRD Catalog)`, 'ðŸ“š');
-        output += RichFormatter.keyValue({
-            'Source Key': item.sourceKey,
-            'Type': item.type,
-            'Weight': `${item.weight} lbs`,
-            'Value': `${item.value} gp`
-        });
+        if (parsed.source === 'lyrian') {
+            output = RichFormatter.header(`${item.name} (Lyrian v0.13.3 Catalog)`, '📚');
+            output += RichFormatter.keyValue({
+                'Slug': item.slug,
+                'Type': item.subType ? `${item.type} / ${item.subType}` : item.type,
+                'Burden': `${item.burden ?? 0}`,
+                'Cost': `${item.value} Clim`,
+                'Activation Cost': item.activationCost || '—',
+            });
+        } else {
+            output = RichFormatter.header(`${item.name} (SRD Catalog)`, 'ðŸ“š');
+            output += RichFormatter.keyValue({
+                'Source Key': item.sourceKey,
+                'Type': item.type,
+                'Weight': `${item.weight} lbs`,
+                'Value': `${item.value} gp`
+            });
+        }
         if (item.description) output += `\n${item.description}\n`;
         output += RichFormatter.alert(parsed.message, 'info');
     } else if (parsed.item) {
         const item = parsed.item;
+        const valueUnit = parsed.source === 'lyrian' ? 'Clim' : 'gp';
         output = RichFormatter.header(item.name || 'Item', '📦');
         output += RichFormatter.keyValue({
             'ID': `\`${item.id}\``,
             'Type': item.type,
             'Weight': `${item.weight} lbs`,
-            'Value': `${item.value} gp`,
+            'Value': `${item.value} ${valueUnit}`,
         });
         if (item.description) {
             output += `\n${item.description}\n`;
@@ -421,8 +546,9 @@ export async function handleItemManage(args: unknown, _ctx: SessionContext): Pro
         if (parsed.items.length === 0) {
             output += RichFormatter.alert('No items found.', 'info');
         } else {
+            const valueUnit = parsed.source === 'lyrian' ? 'Clim' : 'gp';
             const rows = parsed.items.map((i: { name: string; type: string; weight: number; value: number }) =>
-                [i.name, i.type, `${i.weight}`, `${i.value} gp`]
+                [i.name, i.type, `${i.weight}`, `${i.value} ${valueUnit}`]
             );
             output += RichFormatter.table(['Name', 'Type', 'Weight', 'Value'], rows);
             output += `\n*${parsed.count} item(s) total*\n`;
