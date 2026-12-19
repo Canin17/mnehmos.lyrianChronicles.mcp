@@ -73,7 +73,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -321,6 +321,22 @@ const UnlockClassSchema = z.object({
         .describe('Key ability ids/slugs/names the character literally cannot use — full EXP refund (canon: Living Lightning for Arachne/Centaur)'),
     partialKeyAbilities: z.array(z.string()).optional()
         .describe('Key ability ids/slugs/names the character has everything of but not exactly — half EXP refund'),
+});
+
+const UnlockClassAbilitySchema = z.object({
+    action: z.literal('unlock_class_ability'),
+    characterId: z.string().describe('Character ID advancing the class ladder'),
+    class: z.string().describe('Lyrian class whose ladder is being advanced (name, slug, or id; catalog-resolved — close matches are suggested on a miss)'),
+    skillChoice: z.any().optional()
+        .describe('Step 2 (skills) passive pick: where the "+5 skill points" go (string, skill list, or {skill: points}; expertise points cost 2x) — recorded in stepChoices'),
+    heartChoice: z.string().optional()
+        .describe('Step 4 (Heart) passive pick: which sub stat gains +1 (validated against the class step text; forced single-option steps need no pick)'),
+    soulChoice: z.string().optional()
+        .describe('Step 6 (Soul) passive pick: which main stat gains +1 (validated against the class step text; forced single-option steps need no pick)'),
+    unusableAbilities: z.array(z.string()).optional()
+        .describe('Ladder ability ids/slugs/names the character literally cannot use — full EXP refund'),
+    partialAbilities: z.array(z.string()).optional()
+        .describe('Ladder ability ids/slugs/names the character has everything of but not exactly — half EXP refund'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1298,6 +1314,55 @@ async function handleUnlockClass(args: z.infer<typeof UnlockClassSchema>): Promi
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN CLASS LADDER STEP (P4.3)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon: rulebook-0.13.3.md § Classes "Unlocking more abilities". The service
+// owns the rules (costs, passive picks, duplicate refunds, Spirit Core cap);
+// this handler wires the action and renders the sheet. All persistence runs
+// inside the call's Unit-of-Work.
+
+async function handleUnlockClassAbility(args: z.infer<typeof UnlockClassAbilitySchema>): Promise<object> {
+    const { db } = ensureDb();
+    const service = new LyrianProgressionService(db);
+
+    try {
+        const result = service.unlockClassAbility(args.characterId, args.class, {
+            skillChoice: args.skillChoice,
+            heartChoice: args.heartChoice,
+            soulChoice: args.soulChoice,
+            unusableAbilities: args.unusableAbilities,
+            partialAbilities: args.partialAbilities,
+        });
+
+        const response: Record<string, unknown> = {
+            success: true,
+            character: result.character,
+            classId: result.classId,
+            className: result.className,
+            tier: result.tier,
+            step: result.step,
+            stepKind: result.stepKind,
+            ability: result.ability,
+            stepChoice: result.stepChoice,
+            costs: result.costs,
+            classProgress: result.classProgress,
+            mastered: result.mastered,
+            message: result.message,
+        };
+        // P3.8 pattern: Lyrian sheets recompute derived stats on read.
+        if (result.character.mainStats) {
+            response.derivedStats = computeLyrianSheetDerivedStats(result.character);
+        }
+        return response;
+    } catch (error) {
+        if (error instanceof LyrianClassNotFoundError) {
+            return { error: true, message: error.message, suggestions: error.suggestions };
+        }
+        throw error;
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1404,6 +1469,12 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleUnlockClass,
         aliases: ['unlock'],
         description: 'Unlock a Lyrian class at an interlude (1 IP + tier x 100 EXP; mentored: 1 EP)'
+    },
+    unlock_class_ability: {
+        schema: UnlockClassAbilitySchema,
+        handler: handleUnlockClassAbility,
+        aliases: ['unlock_ability', 'class_ability'],
+        description: 'Learn the next ordered step of an owned class ladder (100 EXP, 0 IP, rest/interlude only; step 7 masters the class)'
     }
 };
 
@@ -1466,13 +1537,19 @@ export const CharacterManageTool = {
 - unlock_class — Unlock a Lyrian class during an interlude: 1 Interlude Point + tier x 100 EXP
   (T1 100 / T2 200 / T3 300). Key abilities are learned immediately; duplicate/unusable/partial
   key abilities refund EXP (full/half per the rulebook). mentored: true pays 1 Errand Point instead.
+- unlock_class_ability — Learn the next ordered step of an owned class's 7-step ladder: 100 EXP,
+  0 Interlude Points, during an interlude or a rest (never mid-combat). Steps 1/3/5 are True
+  Abilities, step 7 the Ultimate Ability (and the class becomes Mastered); steps 2/4/6 are passive
+  picks (skill points / Heart sub stat / Soul main stat) declared via skillChoice/heartChoice/soulChoice
+  and recorded in the class track. Duplicate abilities refund their EXP (half on partial match), so
+  Spirit Core only grows by the net spend.
 - Requirements are engine-checked against persisted state (mastered classes, breakthroughs, race/ancestry,
   elemental masteries, skill points); clauses the engine cannot verify are surfaced for GM review;
   overrideRequirements: true waives the check (GM).
 - Spirit Core = total EXP spent; spending past 9999 EXP requires completing the Skybound Trial.
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1545,6 +1622,13 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         overrideRequirements: z.boolean().optional(),
         unusableKeyAbilities: z.array(z.string()).optional(),
         partialKeyAbilities: z.array(z.string()).optional(),
+        // Lyrian class ladder fields (P4.3) — declared here too for the same
+        // withSession stripping reason as the fields above.
+        skillChoice: z.any().optional(),
+        heartChoice: z.string().optional(),
+        soulChoice: z.string().optional(),
+        unusableAbilities: z.array(z.string()).optional(),
+        partialAbilities: z.array(z.string()).optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -1767,6 +1851,29 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 }
             }
             output += RichFormatter.alert(data.message || 'Class unlocked', 'success');
+        } else if (action === 'unlock_class_ability' || action === 'unlock_ability' || action === 'class_ability') {
+            output = RichFormatter.header(`Class Ability Step ${data.step ?? '?'} — ${data.className ?? 'Unknown'}`, '📜');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Class': `${data.className ?? 'Unknown'} (Tier ${data.tier ?? '?'})`,
+                'Step': `${data.step ?? '?'}/7 (${data.stepKind ?? ''})`,
+                ...(data.ability ? {
+                    'Ability': `${data.ability.name}${data.ability.status === 'learned' ? '' : ` — ${data.ability.status} (EXP refunded)`}`,
+                } : {}),
+                ...(data.stepChoice ? {
+                    'Choice recorded': typeof data.stepChoice.choice === 'string'
+                        ? data.stepChoice.choice
+                        : JSON.stringify(data.stepChoice.choice),
+                } : {}),
+                'EXP spent': data.costs?.expNet ?? 0,
+                ...((data.costs?.expRefunded ?? 0) > 0 ? { 'EXP refunded': data.costs.expRefunded } : {}),
+                'Spirit Core': data.character?.spiritCore,
+                'EXP remaining': data.character?.exp,
+            });
+            if (data.mastered) {
+                output += RichFormatter.alert(`${data.className} MASTERED — all 7 ladder steps learned`, 'success');
+            }
+            output += RichFormatter.alert(data.message || 'Ability learned', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

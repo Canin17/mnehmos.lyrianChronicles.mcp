@@ -1,5 +1,6 @@
 /**
- * Lyrian Chronicles v0.13.3 progression service (P4.2) — class unlocking.
+ * Lyrian Chronicles v0.13.3 progression service (P4.2/P4.3) — class unlocking
+ * and the ordered 7-step class ladder.
  *
  * Canon: rulebook-0.13.3.md § Classes ("Unlocking new classes",
  * "Unlocking more abilities"), § Interlude Actions ("Mentor Class",
@@ -26,6 +27,7 @@
  */
 import Database from 'better-sqlite3';
 import {
+    findLyrianAbility,
     findLyrianAncestry,
     findLyrianBreakthrough,
     findLyrianClass,
@@ -35,12 +37,13 @@ import {
 import type { LyrianClass } from '../content/lyrian-catalog.schema.js';
 import { CharacterRepository } from '../storage/repos/character.repo.js';
 import {
+    CLASS_STEPS,
     ClassProgressionRepo,
     EXP_PER_CLASS_TIER,
     type LyrianClassProgress,
 } from '../storage/repos/class-progression.repo.js';
 import { halve } from '../engine/lyrian/rules-math.js';
-import type { Character, NPC } from '../schema/character.js';
+import type { Character, NPC, LyrianMainStats, LyrianSubStats } from '../schema/character.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS & TYPES
@@ -48,6 +51,16 @@ import type { Character, NPC } from '../schema/character.js';
 
 /** Rulebook: "Until the trial is completed, EXP cannot be spent past 9999 exp." */
 export const LYRIAN_SPIRIT_CORE_EXP_CAP = 9999;
+
+/** Rulebook: "You may spend 100 EXP in a class that is not yet maxed to learn
+ *  the next ability in that class." Every ladder step costs the same 100 EXP. */
+export const LYRIAN_CLASS_STEP_EXP_COST = 100;
+
+/** The stat names the step 4/6 passive texts pick from (rulebook: "passive
+ *  increases to your stats or skills" — Heart steps raise SUB stats, Soul
+ *  steps raise MAIN stats; the v0.13.3 corpus never mixes the two). */
+const LYRIAN_SUB_STAT_NAMES = ['fitness', 'cunning', 'reason', 'awareness', 'presence'] as const;
+const LYRIAN_MAIN_STAT_NAMES = ['power', 'focus', 'agility', 'toughness'] as const;
 
 function normalizeKey(value: string): string {
     return (value ?? '').trim().toLowerCase().replace(/[^a-z0-9]+/gu, '');
@@ -367,6 +380,64 @@ export function evaluateClassRequirements(
 }
 
 // ----------------------------------------------------------------------------
+// CLASS LADDER PASSIVE PICKS (P4.3 — steps 2, 4, 6)
+// ----------------------------------------------------------------------------
+
+function defaultMainStats(): LyrianMainStats {
+    return { power: 0, focus: 0, agility: 0, toughness: 0 };
+}
+
+function defaultSubStats(): LyrianSubStats {
+    return { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 };
+}
+
+/** The stat names a step 4/6 text offers ("You gain +1 to Fitness, Awareness or Presence."). */
+function parseStatChoices(text: string, stats: readonly string[]): string[] {
+    return stats.filter((stat) => new RegExp(`\\b${stat}\\b`, 'i').test(text));
+}
+
+/**
+ * Resolve the stat a Heart/Soul step grants. A single-option text forces the
+ * gain (no pick offered); a multi-option text requires the caller's declared
+ * pick (rulebook: the player chooses the passive increase).
+ */
+function resolveStatPick(
+    candidates: string[],
+    declared: string | undefined,
+    step: number,
+    optionName: string,
+    className: string,
+): string {
+    if (candidates.length === 0) {
+        throw new Error(
+            `Step ${step} of '${className}' has no parseable stat pick — the step text must name main/sub stats`,
+        );
+    }
+    if (candidates.length === 1) return candidates[0];
+    if (!declared || !declared.trim()) {
+        throw new Error(
+            `Step ${step} of '${className}' offers a pick (${candidates.join(', ')}) — pass ${optionName}`,
+        );
+    }
+    const normalized = normalizeKey(declared);
+    const match = candidates.find((candidate) => normalizeKey(candidate) === normalized);
+    if (!match) {
+        throw new Error(`'${declared}' is not one of the step ${step} options (${candidates.join(', ')})`);
+    }
+    return match;
+}
+
+/** Human-readable label for a recorded step choice (result messages). */
+function formatChoiceLabel(choice: unknown): string {
+    if (typeof choice === 'string') return choice;
+    try {
+        return JSON.stringify(choice) ?? String(choice);
+    } catch {
+        return String(choice);
+    }
+}
+
+// ----------------------------------------------------------------------------
 // UNLOCK CLASS
 // ----------------------------------------------------------------------------
 
@@ -425,6 +496,84 @@ export interface UnlockClassResult {
     message: string;
 }
 
+// ----------------------------------------------------------------------------
+// UNLOCK CLASS ABILITY (P4.3 — the ordered 7-step class ladder)
+// ----------------------------------------------------------------------------
+
+export interface UnlockClassAbilityOptions {
+    /** Step 2 (skills) passive pick: where the "+5 skill points" (expertise
+     *  at 2x cost) go. Free declaration — string, skill list, or
+     *  {skill: points} — recorded verbatim in stepChoices. */
+    skillChoice?: unknown;
+    /** Step 4 (Heart) passive pick: which sub stat gains +1 (id/slug/name;
+     *  validated against the class's step4HeartText options). */
+    heartChoice?: string;
+    /** Step 6 (Soul) passive pick: which main stat gains +1 (id/slug/name;
+     *  validated against the class's step6SoulText options). */
+    soulChoice?: string;
+    /** Ladder abilities the character literally cannot use → full EXP refund. */
+    unusableAbilities?: string[];
+    /** Ladder abilities the character has everything of but not exactly →
+     *  half EXP refund ("the abilities don't exactly match, but you still
+     *  have everything else the ability has to give"). */
+    partialAbilities?: string[];
+}
+
+/** Step 1/3/5/7 grant abilities (step 7 the Ultimate); 2/4/6 are passive. */
+export type LyrianClassStepKind = 'ability' | 'skills' | 'heart' | 'soul' | 'ultimate';
+
+export interface UnlockClassAbilityStepAbility {
+    /** Catalog indexId as listed in the class's progression. */
+    id: string;
+    slug: string;
+    name: string;
+    status: 'learned' | 'duplicate' | 'unusable' | 'partial';
+}
+
+/** The passive pick recorded in character_classes.step_choices_json. */
+export interface LyrianClassStepChoiceRecord {
+    step: number;
+    kind: 'skills' | 'heart' | 'soul';
+    /** Catalog step text — the pick's source of truth. */
+    text: string;
+    /** The taken pick: a stat name for heart/soul, the caller's declaration
+     *  for skills. */
+    choice: unknown;
+}
+
+export interface UnlockClassAbilityCosts {
+    /** 100 EXP — the rulebook's flat per-step cost. */
+    expGross: number;
+    /** 0, half, or the full 100 (duplicate/unusable/partial refunds). */
+    expRefunded: number;
+    /** What the character actually pays: EXP deducted, Spirit Core gained. */
+    expNet: number;
+    refundKind: 'none' | 'half' | 'full';
+}
+
+export interface UnlockClassAbilityResult {
+    success: true;
+    characterId: string;
+    /** Full character record after the spend (CharacterRepository.update). */
+    character: Character | NPC;
+    classId: string;
+    className: string;
+    tier: number;
+    /** The step just learned, 1..7. */
+    step: number;
+    stepKind: LyrianClassStepKind;
+    /** Present on ability steps (1/3/5/7). */
+    ability?: UnlockClassAbilityStepAbility;
+    /** The passive pick recorded for this step (2/4/6). */
+    stepChoice?: LyrianClassStepChoiceRecord;
+    costs: UnlockClassAbilityCosts;
+    /** The class track row after advancing (isMastered at step 7). */
+    classProgress: LyrianClassProgress;
+    /** True when step 7 marked the class Mastered. */
+    mastered: boolean;
+    message: string;
+}
+
 /** Unknown class lookup; carries close-match suggestions for the caller. */
 export class LyrianClassNotFoundError extends Error {
     readonly suggestions: string[];
@@ -440,10 +589,12 @@ export class LyrianClassNotFoundError extends Error {
 }
 
 export class LyrianProgressionService {
+    private readonly db: Database.Database;
     private readonly characterRepo: CharacterRepository;
     private readonly classRepo: ClassProgressionRepo;
 
     constructor(db: Database.Database) {
+        this.db = db;
         this.characterRepo = new CharacterRepository(db);
         this.classRepo = new ClassProgressionRepo(db);
     }
@@ -586,6 +737,252 @@ export class LyrianProgressionService {
                 + `${mentored ? ' via Mentor Class (1 EP)' : ' (1 IP)'}: `
                 + `spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`,
         };
+    }
+
+    /**
+     * Learn the next ordered step of an owned class's 7-step ladder
+     * (rulebook § Classes "Unlocking more abilities"):
+     *  - costs 100 EXP and 0 Interlude Points; bought during an Interlude or
+     *    a rest, never while the character is in active combat;
+     *  - steps are learned strictly in order (nextStep = unlockedStep + 1;
+     *    ClassProgressionRepo re-validates the ordering);
+     *  - steps 1/3/5 are True Abilities and step 7 the Ultimate Ability —
+     *    which also marks the class Mastered;
+     *  - steps 2/4/6 are passive increases (skill/expertise points, a Heart
+     *    sub stat, a Soul main stat): the pick is recorded in stepChoices
+     *    and, for Heart/Soul, applied to the character's stats;
+     *  - a duplicate ability refunds its EXP (full; half on a partial match,
+     *    full when literally unusable) — Spirit Core grows by the NET spend;
+     *  - the 9999 EXP Skybound cap is judged on the net spend.
+     */
+    unlockClassAbility(
+        characterId: string,
+        classQuery: string,
+        options: UnlockClassAbilityOptions = {},
+    ): UnlockClassAbilityResult {
+        const character = this.characterRepo.findById(characterId);
+        if (!character) {
+            throw new Error(`Character ${characterId} not found`);
+        }
+
+        // ── Class lookup (close-match suggestions on a miss) ───────────────
+        const klass = findLyrianClass(classQuery);
+        if (!klass) {
+            const suggestions = searchLyrianCatalog(classQuery, { types: ['classes'], limit: 5 })
+                .map((result) => `${result.name} (Tier ${result.tier})`);
+            throw new LyrianClassNotFoundError(classQuery, suggestions);
+        }
+
+        const progress = this.classRepo.getClass(characterId, klass.slug);
+        if (!progress) {
+            throw new Error(
+                `Character does not own the class '${klass.name}' (${klass.slug})`
+                + ' — unlock it first (character_manage:unlock_class)',
+            );
+        }
+        if (progress.unlockedStep >= CLASS_STEPS) {
+            throw new Error(
+                `Class '${klass.name}' is already Mastered (all ${CLASS_STEPS} ladder steps learned)`,
+            );
+        }
+        // Rulebook: steps may be bought "outside of an Interlude phase ...
+        // when taking a rest" — never while the character fights.
+        if (this.isInActiveEncounter(characterId)) {
+            throw new Error(
+                `Cannot learn a class ability while in active combat — '${klass.name}' ladder steps `
+                + 'are bought during an Interlude or a rest',
+            );
+        }
+
+        // Strictly sequential (the repo re-validates nextStep === current + 1).
+        const nextStep = progress.unlockedStep + 1;
+
+        // ── Resolve the step: ability (1/3/5/7) or passive pick (2/4/6) ────
+        let stepKind: LyrianClassStepKind;
+        let ability: UnlockClassAbilityStepAbility | undefined;
+        let stepChoice: LyrianClassStepChoiceRecord | undefined;
+        let statUpdates: Partial<Character | NPC> = {};
+
+        if (nextStep === 2) {
+            if (options.skillChoice === undefined) {
+                throw new Error(
+                    `Step 2 of '${klass.name}' is a skill/expertise pick — pass skillChoice `
+                    + '(the "+5 skill points" allocation; expertise points cost 2x)',
+                );
+            }
+            stepKind = 'skills';
+            stepChoice = {
+                step: nextStep,
+                kind: 'skills',
+                text: klass.progression.step2SkillsText ?? '',
+                choice: options.skillChoice,
+            };
+        } else if (nextStep === 4) {
+            const text = klass.progression.step4HeartText ?? '';
+            const pick = resolveStatPick(
+                parseStatChoices(text, LYRIAN_SUB_STAT_NAMES),
+                options.heartChoice, nextStep, 'heartChoice', klass.name,
+            );
+            // Heart passives raise a SUB stat — apply +1.
+            const subStats: LyrianSubStats = { ...(character.subStats ?? defaultSubStats()) };
+            subStats[pick as keyof LyrianSubStats] += 1;
+            statUpdates = { subStats };
+            stepKind = 'heart';
+            stepChoice = { step: nextStep, kind: 'heart', text, choice: pick };
+        } else if (nextStep === 6) {
+            const text = klass.progression.step6SoulText ?? '';
+            const pick = resolveStatPick(
+                parseStatChoices(text, LYRIAN_MAIN_STAT_NAMES),
+                options.soulChoice, nextStep, 'soulChoice', klass.name,
+            );
+            // Soul passives raise a MAIN stat — apply +1.
+            const mainStats: LyrianMainStats = { ...(character.mainStats ?? defaultMainStats()) };
+            mainStats[pick as keyof LyrianMainStats] += 1;
+            statUpdates = { mainStats };
+            stepKind = 'soul';
+            stepChoice = { step: nextStep, kind: 'soul', text, choice: pick };
+        } else {
+            // Steps 1/3/5 (True Abilities) and 7 (the Ultimate Ability).
+            const abilityId = {
+                1: klass.progression.step1AbilityId,
+                3: klass.progression.step3AbilityId,
+                5: klass.progression.step5AbilityId,
+                7: klass.progression.step7UltimateAbilityId,
+            }[nextStep];
+            const record = abilityId ? findLyrianAbility(abilityId) : undefined;
+            if (!record) {
+                throw new Error(
+                    `Class '${klass.name}' step ${nextStep} references an unknown ability (${String(abilityId)})`,
+                );
+            }
+            stepKind = nextStep === 7 ? 'ultimate' : 'ability';
+
+            // Refund classification (rulebook "Unlocking more abilities"):
+            // duplicates are derived from the abilities the character already
+            // knows; unusable/partial are caller-declared.
+            const known = this.knownAbilityIds(characterId);
+            const unusable = this.resolveDeclaredAbilities(options.unusableAbilities ?? []);
+            const partial = this.resolveDeclaredAbilities(options.partialAbilities ?? []);
+            let status: UnlockClassAbilityStepAbility['status'] = 'learned';
+            if (unusable.has(record.indexId)) status = 'unusable';
+            else if (partial.has(record.indexId)) status = 'partial';
+            else if (known.has(record.indexId)) status = 'duplicate';
+            ability = { id: record.indexId, slug: record.slug, name: record.name, status };
+        }
+
+        // ── Costs: 100 EXP, refunds netted off; 0 Interlude Points ─────────
+        const expGross = LYRIAN_CLASS_STEP_EXP_COST;
+        const expRefunded = ability
+            ? (ability.status === 'duplicate' || ability.status === 'unusable'
+                ? expGross
+                : ability.status === 'partial' ? halve(expGross) : 0)
+            : 0;
+        const expNet = expGross - expRefunded;
+        const refundKind: UnlockClassAbilityCosts['refundKind'] =
+            expRefunded === expGross ? 'full' : expRefunded > 0 ? 'half' : 'none';
+
+        // Sufficiency is judged on the GROSS cost (the step is paid, then
+        // refunded), mirroring unlockClass.
+        const exp = character.exp ?? 0;
+        if (exp < expGross) {
+            throw new Error(
+                `Not enough EXP to learn step ${nextStep} of '${klass.name}': `
+                + `costs ${expGross} EXP, the character has ${exp}`,
+            );
+        }
+
+        // ── Spirit Core 9999 spend gate (Skybound Trial), on the NET spend ─
+        const spiritCore = character.spiritCore ?? 0;
+        if (!character.skyboundCompleted && spiritCore + expNet > LYRIAN_SPIRIT_CORE_EXP_CAP) {
+            throw new Error(
+                `Spirit Core spend cap: ${spiritCore} + ${expNet} EXP = ${spiritCore + expNet} exceeds `
+                + `the ${LYRIAN_SPIRIT_CORE_EXP_CAP} EXP cap — "Until the trial is completed, EXP cannot be `
+                + `spent past 9999 exp" (complete the Skybound Trial)`,
+            );
+        }
+
+        // ── Persist: ladder step + character row (one writer per table) ────
+        const classProgress = this.classRepo.advanceClassStep(
+            characterId, klass.slug, nextStep, expNet, stepChoice,
+        );
+        const updated = this.characterRepo.update(characterId, {
+            exp: exp - expNet,
+            spiritCore: spiritCore + expNet,
+            ...statUpdates,
+        });
+        if (!updated) {
+            throw new Error(`Failed to persist class ability step for character ${characterId}`);
+        }
+
+        const mastered = classProgress.isMastered;
+        const refundNote = expRefunded > 0
+            ? ` (${refundKind} refund of ${expRefunded} EXP for the ${ability?.status} ability)`
+            : '';
+        const stepLabel = ability
+            ? `${ability.name}${nextStep === 7 ? ' (Ultimate Ability)' : ''}`
+            : `${stepChoice?.kind} pick: ${formatChoiceLabel(stepChoice?.choice)}`;
+        return {
+            success: true,
+            characterId,
+            character: updated,
+            classId: klass.slug,
+            className: klass.name,
+            tier: klass.tier,
+            step: nextStep,
+            stepKind,
+            ability,
+            stepChoice,
+            costs: { expGross, expRefunded, expNet, refundKind },
+            classProgress,
+            mastered,
+            message: `Learned step ${nextStep}/${CLASS_STEPS} of ${klass.name}: ${stepLabel}`
+                + ` — spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`
+                + (mastered ? ` — ${klass.name} MASTERED` : ''),
+        };
+    }
+
+    /**
+     * Abilities the character already knows: the key abilities of every owned
+     * class (learned on unlock) plus the ladder steps already purchased on
+     * each one — the rulebook refunds a duplicate obtained "by spending EXP
+     * in a class", whichever class taught it first.
+     */
+    private knownAbilityIds(characterId: string): Set<string> {
+        const known = new Set<string>();
+        for (const entry of this.classRepo.getClasses(characterId)) {
+            const klass = findLyrianClass(entry.classId);
+            if (!klass) continue;
+            for (const id of klass.keyAbilityIds) known.add(id);
+            const progression = klass.progression;
+            if (entry.unlockedStep >= 1 && progression.step1AbilityId) known.add(progression.step1AbilityId);
+            if (entry.unlockedStep >= 3 && progression.step3AbilityId) known.add(progression.step3AbilityId);
+            if (entry.unlockedStep >= 5 && progression.step5AbilityId) known.add(progression.step5AbilityId);
+            if (entry.unlockedStep >= 7 && progression.step7UltimateAbilityId) known.add(progression.step7UltimateAbilityId);
+        }
+        return known;
+    }
+
+    /** Normalize caller-declared ability ids/slugs/names to catalog indexIds. */
+    private resolveDeclaredAbilities(queries: string[]): Set<string> {
+        const ids = new Set<string>();
+        for (const query of queries) {
+            const record = findLyrianAbility(query);
+            ids.add(record?.indexId ?? normalizeKey(query));
+        }
+        return ids;
+    }
+
+    /** True when the character's token sits in an active encounter. */
+    private isInActiveEncounter(characterId: string): boolean {
+        const row = this.db
+            .prepare(`
+                SELECT e.id FROM encounters e
+                JOIN json_each(e.tokens) t
+                WHERE e.status = 'active' AND json_extract(t.value, '$.id') = ?
+                LIMIT 1
+            `)
+            .get(characterId) as { id: string } | undefined;
+        return row !== undefined;
     }
 
     /**
