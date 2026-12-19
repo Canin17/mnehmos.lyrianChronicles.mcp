@@ -3,7 +3,7 @@ import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } fr
 
 import {
     SizeCategory, GridBounds, lyrianParticipantDefaults,
-    type LyrianEncounterPhase, type LyrianParticipantState
+    type LyrianEncounterPhase, type LyrianParticipantState, type LyrianUpkeep
 } from '../../schema/encounter.js';
 import {
     LYRIAN_ENCOUNTER_START_KEYWORD,
@@ -16,6 +16,15 @@ import {
     type LyrianEncounterStartDeclaration,
     type LyrianEncounterStartResult
 } from './lyrian-initiative.js';
+import {
+    tickStartOfTurnConditions,
+    tickEndOfTurnConditions,
+    type ActiveLyrianCondition,
+    type LyrianConditionRng,
+    type LyrianConditionTickActor,
+    type LyrianConditionTickResourceModifiers,
+    type LyrianConditionTickResult
+} from './lyrian-conditions.js';
 import { findLyrianAbility } from '../../content/lyrian-catalog.js';
 
 /**
@@ -48,6 +57,17 @@ import { findLyrianAbility } from '../../content/lyrian-catalog.js';
  *   Unsheathe / class abilities) in Lyrian mode — auto-detected from
  *   Lyrian participant fields or set explicitly. Legacy 5e encounters keep
  *   1d20 + id tiebreak + LAIR until P6.8b/P12.4.
+ *
+ * Lyrian Chronicles v0.13.3 (P6.3):
+ * - AP/RP turn economy: AP regains at the start of each turn up to the
+ *   tier-correct max ("regain AP up to their max, normally 4 AP"; grunt 2),
+ *   modified by the P6.9 start-of-turn condition tick (Daze regen penalty,
+ *   Stun zeroing). RP is set ONLY at combat start (or restored after
+ *   Surprise) and NEVER regenerates. Each round is 10 seconds
+ *   (LYRIAN_ROUND_DURATION_SECONDS). Start of turn resets the per-round
+ *   ability trackers and the per-turn windows (Defend / Dual Wield /
+ *   Overwatch), processes active Upkeeps (pay from the refreshed pools or
+ *   drop), and ticks the P6.9 conditions at Lyrian turn boundaries.
  */
 export interface CombatParticipant extends LyrianParticipantState {
     id: string;
@@ -58,6 +78,16 @@ export interface CombatParticipant extends LyrianParticipantState {
     hp: number;
     maxHp: number;
     conditions: Condition[];
+    /**
+     * P6.3: Lyrian condition instances (P6.9 engine state) — the
+     * start/end-of-turn ticks (tickStartOfTurnConditions /
+     * tickEndOfTurnConditions) run on these at Lyrian turn boundaries.
+     * Engine-only: persists losslessly through the EncounterRepository
+     * tokens JSON (the saveState/loadState raw-JSON path); the
+     * EncounterSchema create path strips undeclared keys (conditions start
+     * empty at creation, so nothing is lost there).
+     */
+    lyrianConditions?: ActiveLyrianCondition[];
     position?: { x: number; y: number; z?: number };  // CRIT-003: Spatial position
     // Phase 4: Movement economy
     movementSpeed?: number;       // Base speed in feet (default 30)
@@ -247,6 +277,14 @@ export interface LyrianEncounterSetupInput {
     /** "In such a standoff ... that character does automatically get placed at the top of the initiative order." */
     firstShotActorId?: string;
 }
+
+/**
+ * P6.3: "Each round in an encounter is 10 seconds long."
+ * (rulebook-0.13.3.md §What is an encounter) — the Lyrian round clock.
+ * Encounter Start / Encounter Conclusion abilities and duration conversions
+ * ("1 minute (6 rounds)") key off this.
+ */
+export const LYRIAN_ROUND_DURATION_SECONDS = 10;
 
 /**
  * Combat Engine for managing RPG combat encounters
@@ -674,6 +712,50 @@ export class CombatEngine {
         participant.isSurprised = false;
         if (participant.maxRp !== undefined) participant.rp = participant.maxRp;
         return true;
+    }
+
+    /**
+     * P6.3: Voluntarily drop an active Upkeep — "You may end this effect at
+     * any time for 0 RP." (Grapple) and "Dropping upkeep is not considered
+     * an action, but paying upkeep is." (rulebook-0.13.3.md §Escape). No
+     * cost, no action-economy gate; emits upkeep_dropped (reason:
+     * 'voluntary').
+     */
+    dropUpkeep(participantId: string, upkeepId: string): { ok: boolean; error?: string; upkeep?: LyrianUpkeep } {
+        if (!this.state) return { ok: false, error: 'No active combat' };
+        const participant = this.state.participants.find(p => p.id === participantId);
+        if (!participant) return { ok: false, error: `Participant ${participantId} not found` };
+        const upkeeps = participant.activeUpkeeps ?? [];
+        const index = upkeeps.findIndex(u => u.id === upkeepId);
+        if (index === -1) {
+            return { ok: false, error: `Upkeep ${upkeepId} is not active on ${participant.name}` };
+        }
+        const [upkeep] = upkeeps.splice(index, 1);
+        participant.activeUpkeeps = upkeeps;
+        this.emit('combat', {
+            type: 'upkeep_dropped',
+            participantId,
+            upkeepId: upkeep.id,
+            name: upkeep.name,
+            reason: 'voluntary'
+        });
+        return { ok: true, upkeep };
+    }
+
+    /**
+     * P6.3: The Lyrian round clock — "Each round in an encounter is 10
+     * seconds long." (rulebook-0.13.3.md §What is an encounter). Returns the
+     * round duration and the combat time elapsed before the current round
+     * began (Round 1 = 0s, Round 2 = 10s, ...). Derived from the round
+     * counter, so it survives engine reloads (loadState) unchanged.
+     */
+    getLyrianRoundClock(): { round: number; roundDurationSeconds: number; elapsedSeconds: number } {
+        const round = this.state?.round ?? 0;
+        return {
+            round,
+            roundDurationSeconds: LYRIAN_ROUND_DURATION_SECONDS,
+            elapsedSeconds: Math.max(0, round - 1) * LYRIAN_ROUND_DURATION_SECONDS
+        };
     }
 
     /**
@@ -1441,8 +1523,16 @@ export class CombatEngine {
 
     /**
      * HIGH-003: Reset reaction and disengage status at start of turn
+     *
+     * P6.3: `lyrianRegen` carries the start-of-turn condition tick's resource
+     * modifiers (P6.9) — Daze "regen 1 less AP" (apRecoveryDelta), Stun
+     * "Your AP, AP recovery and RP is set to 0" (apZero / apRecoveryZero /
+     * rpZero). The caller owns the pools and applies them here.
      */
-    private resetTurnResources(participant: CombatParticipant): void {
+    private resetTurnResources(
+        participant: CombatParticipant,
+        lyrianRegen?: LyrianConditionTickResourceModifiers
+    ): void {
         participant.reactionUsed = false;
         participant.hasDisengaged = false;
         participant.hasDashed = false;
@@ -1454,7 +1544,16 @@ export class CombatEngine {
         // at the beginning of each Heroic character's turn, they regain AP up
         // to their max." Defend's free Dodge/Block and the Dual Wield off-hand
         // attack both last only until the start of the next turn.
-        if (participant.maxAp !== undefined) participant.ap = participant.maxAp;
+        if (participant.maxAp !== undefined) {
+            if (lyrianRegen?.apZero) {
+                participant.ap = 0; // Stun: "Your AP ... is set to 0"
+            } else if (!lyrianRegen?.apRecoveryZero) {
+                // Stun: "AP recovery ... set to 0" — no AP is regained.
+                const target = Math.max(0, participant.maxAp + (lyrianRegen?.apRecoveryDelta ?? 0));
+                participant.ap = Math.max(participant.ap ?? 0, target);
+            }
+        }
+        if (lyrianRegen?.rpZero) participant.rp = 0; // Stun: "RP is set to 0"
         participant.freeDefenseActive = false;
         participant.dualWieldUsedThisTurn = false;
         // P6.2 Surprise: "0 RP until they take their first turn in the battle
@@ -1510,11 +1609,149 @@ export class CombatEngine {
     }
 
     /**
+     * P6.3: Lyrian start of turn — the per-turn tracker/window resets and
+     * the P6.9 start-of-turn condition tick. The tick runs BEFORE the AP
+     * recovery because its resource modifiers (Daze regen penalty, Stun
+     * zeroing) feed resetTurnResources.
+     *
+     * Resets: the per-round ability trackers (Half Rapid "once on each
+     * creature every round") and the per-turn windows that last "until the
+     * start of your next turn" (Overwatch's 90-degree 90ft cone; Defend's
+     * free Dodge/Block and the Dual Wield off-hand attack are cleared by
+     * resetTurnResources).
+     *
+     * Returns the tick result so the AP recovery can honor its resource
+     * modifiers; the tick's damage/heal events and Stun/Weakened RP refunds
+     * are applied here.
+     */
+    private processLyrianStartOfTurn(participant: CombatParticipant): LyrianConditionTickResult | undefined {
+        participant.usedAbilitiesThisRound = [];
+        participant.usedHalfRapidTargets = {};
+        participant.overwatchCone = null;
+
+        const conditions = participant.lyrianConditions ?? [];
+        if (conditions.length === 0) return undefined;
+        const tick = tickStartOfTurnConditions(
+            conditions,
+            this.lyrianConditionTickActor(participant),
+            this.lyrianConditionRng()
+        );
+        participant.lyrianConditions = tick.conditions;
+        this.applyLyrianConditionTick(participant, tick);
+        return tick;
+    }
+
+    /**
+     * P6.3: Lyrian end of turn — the P6.9 end-of-turn condition tick:
+     * Burning/Hellfire X damage, saveEnds saves (2d10+Toughness vs 11 + the
+     * applier's Focus), duration expirations (Static discharge, Daze
+     * immunity close, Hellfire grace burn-down), and the Stun/Weakened RP
+     * refunds carried on the expiration entries.
+     */
+    private processLyrianEndOfTurn(participant: CombatParticipant): void {
+        const conditions = participant.lyrianConditions ?? [];
+        if (conditions.length === 0) return;
+        const tick = tickEndOfTurnConditions(
+            conditions,
+            this.lyrianConditionTickActor(participant),
+            this.lyrianConditionRng()
+        );
+        participant.lyrianConditions = tick.conditions;
+        this.applyLyrianConditionTick(participant, tick);
+    }
+
+    /** The tick actor: "A save is 2d10+Toughness." (P6.9) */
+    private lyrianConditionTickActor(participant: CombatParticipant): LyrianConditionTickActor {
+        return { toughness: participant.mainStats?.toughness ?? 0 };
+    }
+
+    /** The tick rolls ride the encounter's seeded dice (snapshot/restore safe). */
+    private lyrianConditionRng(): LyrianConditionRng {
+        return { rollDie: (sides: number) => this.rng.roll(`1d${sides}`) };
+    }
+
+    /**
+     * P6.3: Apply a condition tick — damage/heal events (canonical catalog
+     * order) and the Stun/Weakened "you regain any unused RP lost from this
+     * effect" refunds carried on the expiration entries.
+     */
+    private applyLyrianConditionTick(participant: CombatParticipant, tick: LyrianConditionTickResult): void {
+        for (const event of tick.events) {
+            if (event.kind === 'damage') this.applyDamage(participant.id, event.amount);
+            else this.heal(participant.id, event.amount);
+        }
+        for (const expiration of tick.expired) {
+            if (expiration.rpRefund === undefined) continue;
+            participant.rp = (participant.rp ?? 0) + expiration.rpRefund;
+            if (participant.maxRp !== undefined) {
+                participant.rp = Math.min(participant.maxRp, participant.rp);
+            }
+        }
+    }
+
+    /**
+     * P6.3: Upkeep processing at the start of the turn — each active Upkeep
+     * is paid from the refreshed pools ("pay the cost at the beginning of
+     * your turn or it ends"); one the pools cannot pay is dropped (the
+     * effect terminates) with an upkeep_dropped event. Paid from the
+     * REFRESHED pools: the AP regain happens first ("Dropping upkeep is not
+     * considered an action, but paying upkeep is.").
+     */
+    private processStartOfTurnUpkeeps(participant: CombatParticipant): void {
+        const upkeeps = participant.activeUpkeeps ?? [];
+        if (upkeeps.length === 0) return;
+        const kept: LyrianUpkeep[] = [];
+        for (const upkeep of upkeeps) {
+            const apCost = upkeep.apCost ?? 0;
+            const manaCost = upkeep.manaCost ?? 0;
+            const rpCost = upkeep.rpCost ?? 0;
+            const affordable =
+                (participant.ap ?? 0) >= apCost &&
+                (participant.mana ?? 0) >= manaCost &&
+                (participant.rp ?? 0) >= rpCost;
+            if (affordable) {
+                participant.ap = (participant.ap ?? 0) - apCost;
+                participant.mana = (participant.mana ?? 0) - manaCost;
+                participant.rp = (participant.rp ?? 0) - rpCost;
+                kept.push(upkeep);
+                this.emit('combat', {
+                    type: 'upkeep_paid',
+                    participantId: participant.id,
+                    upkeepId: upkeep.id,
+                    name: upkeep.name,
+                    apCost,
+                    manaCost,
+                    rpCost
+                });
+            } else {
+                this.emit('combat', {
+                    type: 'upkeep_dropped',
+                    participantId: participant.id,
+                    upkeepId: upkeep.id,
+                    name: upkeep.name,
+                    reason: 'insufficient-resources'
+                });
+            }
+        }
+        participant.activeUpkeeps = kept;
+    }
+
+    /**
      * Process start-of-turn condition effects
      */
     private processStartOfTurnConditions(participant: CombatParticipant): void {
+        // P6.3: Lyrian start of turn — per-turn tracker/window resets + the
+        // P6.9 start-of-turn condition tick (BEFORE the AP recovery, whose
+        // resource modifiers the tick reports).
+        const lyrian = this.state?.ruleset === 'lyrian';
+        const lyrianTick = lyrian ? this.processLyrianStartOfTurn(participant) : undefined;
+
         // HIGH-003: Reset reaction at start of turn
-        this.resetTurnResources(participant);
+        this.resetTurnResources(participant, lyrianTick?.resources);
+
+        // P6.3: Upkeep is paid at the beginning of the turn — after the AP
+        // regain, from the refreshed pools.
+        if (lyrian) this.processStartOfTurnUpkeeps(participant);
 
         // LEGENDARY: Reset legendary actions at start of legendary creature's turn
         this.resetLegendaryActions(participant);
@@ -1553,6 +1790,10 @@ export class CombatEngine {
      * Process end-of-turn condition effects
      */
     private processEndOfTurnConditions(participant: CombatParticipant): void {
+        // P6.3: Lyrian end of turn — the P6.9 end-of-turn condition tick.
+        if (this.state?.ruleset === 'lyrian') {
+            this.processLyrianEndOfTurn(participant);
+        }
         for (const condition of [...participant.conditions]) {
             // Process ongoing effects
             if (condition.ongoingEffects) {
