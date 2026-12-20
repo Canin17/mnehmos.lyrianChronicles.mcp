@@ -194,7 +194,7 @@ describe('buildCharacterStateSlice — Lyrian Chronicles v0.13.3 sheet', () => {
         expect(slice).toContain('RP: 1');
     });
 
-    it('renders class tracks with ladder steps and the Mastered flag', () => {
+    it('renders class tracks with internal class levels and the Mastered flag', () => {
         deps.characterRepo.create(lyrianChar('c1'));
         deps.classProgressionRepo.unlockClass({ characterId: 'c1', classId: 'adventurer', tier: 1, expSpent: 100 });
         deps.classProgressionRepo.advanceClassStep('c1', 'adventurer', 1, 100);
@@ -205,7 +205,7 @@ describe('buildCharacterStateSlice — Lyrian Chronicles v0.13.3 sheet', () => {
 
         const slice = buildCharacterStateSlice('c1', deps)!;
         expect(slice).toContain(
-            'Classes: Adventurer (Tier 1) — step 1/7; Fighter (Tier 1) — step 7/7 [MASTERED]'
+            'Classes: Adventurer (Tier 1) — internal level 1/7; Fighter (Tier 1) — internal level 7/7 [MASTERED]'
         );
         // Key abilities of both classes + the purchased ladder steps
         // (Adventurer step 1; Fighter steps 1/3/5/7) — the same set the

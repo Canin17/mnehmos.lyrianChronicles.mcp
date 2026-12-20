@@ -8,12 +8,29 @@ import type Database from 'better-sqlite3';
  * purchased in order). Learning all 7 marks the class Mastered. Breakthroughs
  * are EXP purchases with no class tree; repeatable ones stack a rank.
  *
+ * Terminology (audit docs/audit-class-tiers-levels-requirements.md §1):
+ *  - A CHARACTER has no level — power is EXP (current) + Spirit Core (total
+ *    EXP spent). The legacy 5e `level` column is unrelated to classes.
+ *  - A CLASS TIER (1–3) is the unlock gate: tier x 100 EXP + 1 Interlude
+ *    Point, plus requirements. It is never a level.
+ *  - INTERNAL CLASS LEVELS are the ordered ladder steps (0–7) purchased
+ *    within one class — the rulebook's "7 levels of normal abilities"
+ *    (RB L132). `unlockedStep`/`internalLevel` track them; level 7 (the
+ *    "Ultimate Ability", the rulebook's Secret Art) => Mastered.
+ *
  * Ids are catalog slugs (findLyrianClass / findLyrianBreakthrough resolve
  * them); this repo stays database-only, like every other repo here — the
  * handlers validate against the catalog before calling in.
  */
 
-/** A Lyrian class ladder is key abilities plus 7 ordered steps; all 7 => Mastered. */
+/**
+ * A Lyrian class ladder is key abilities plus 7 ordered internal class
+ * levels (steps); all 7 => Mastered. Audit §2.1
+ * (docs/audit-class-tiers-levels-requirements.md) verified ALL 188 v0.13.3
+ * catalog classes carry the uniform 7-step ladder, so this is the canonical
+ * default; a class with a different step count passes its catalog-derived
+ * length via advanceClassStep's maxSteps (lyrianClassLadderLength).
+ */
 export const CLASS_STEPS = 7;
 
 /** Rulebook: unlocking a class costs tier x 100 EXP (plus 1 interlude point, tracked by interludes). */
@@ -27,6 +44,12 @@ export interface LyrianClassProgress {
   tier: number;
   /** Ordered steps learned in the class ladder, 0..7. */
   unlockedStep: number;
+  /** Alias of unlockedStep under the rulebook's term: the INTERNAL CLASS
+   *  LEVEL — how many of the class's 7 ladder levels ("7 levels of normal
+   *  abilities", RB L132) the character has learned (0 = fresh unlock,
+   *  7 = Mastered). Per-class, never a character level: Lyrian characters
+   *  have none (EXP + Spirit Core is character power). */
+  internalLevel: number;
   /** True once all 7 steps are learned. */
   isMastered: boolean;
   expSpent: number;
@@ -99,10 +122,13 @@ export class ClassProgressionRepo {
   }
 
   /**
-   * Spend EXP to learn the next ordered step of a class ladder (100 EXP per
-   * step per the rulebook; expDelta lets callers pass refunds/duplicates).
-   * Steps must be learned in order; the 7th marks the class Mastered.
-   * stepChoice records the option taken when a step offers a pick.
+   * Spend EXP to learn the next ordered INTERNAL CLASS LEVEL (ladder step)
+   * of a class (100 EXP per step per the rulebook; expDelta lets callers
+   * pass refunds/duplicates). Steps must be learned in order; the final
+   * level (7 on the uniform v0.13.3 ladder) marks the class Mastered.
+   * stepChoice records the option taken when a step offers a pick;
+   * maxSteps is the class's catalog-derived ladder length (default
+   * CLASS_STEPS — audit §2.1: all 188 v0.13.3 classes are uniform 7-step).
    */
   advanceClassStep(
     characterId: string,
@@ -110,16 +136,17 @@ export class ClassProgressionRepo {
     nextStep: number,
     expDelta: number,
     stepChoice?: unknown,
+    maxSteps: number = CLASS_STEPS,
   ): LyrianClassProgress {
     const current = this.getClass(characterId, classId);
     if (!current) throw new Error(`Class not unlocked: ${characterId}/${classId}`);
     if (nextStep !== current.unlockedStep + 1) {
       throw new Error(
-        `Class steps must be advanced in order: ${classId} is at step ${current.unlockedStep}, next must be ${current.unlockedStep + 1}`,
+        `Class ladder must be advanced in order: ${classId} is at internal level ${current.unlockedStep}, next must be ${current.unlockedStep + 1}`,
       );
     }
-    if (nextStep > CLASS_STEPS) {
-      throw new Error(`Class ladder has ${CLASS_STEPS} steps: cannot advance ${classId} to step ${nextStep}`);
+    if (nextStep > maxSteps) {
+      throw new Error(`Class ladder has ${maxSteps} internal levels (steps): cannot advance ${classId} to level ${nextStep}`);
     }
     const stepChoices = [...current.stepChoices];
     if (stepChoice !== undefined) stepChoices.push(stepChoice);
@@ -137,7 +164,7 @@ export class ClassProgressionRepo {
       nextStep,
       expDelta,
       stepChoices: JSON.stringify(stepChoices),
-      isMastered: nextStep === CLASS_STEPS ? 1 : 0,
+      isMastered: nextStep === maxSteps ? 1 : 0,
     });
     return this.getClass(characterId, classId)!;
   }
@@ -226,6 +253,9 @@ function rowToClassProgress(row: Record<string, unknown>): LyrianClassProgress {
     classId: row.class_id as string,
     tier: row.tier as number,
     unlockedStep: row.unlocked_step as number,
+    // The internal class level IS the learned-step count (alias for callers
+    // that speak the rulebook's "levels of normal abilities" vocabulary).
+    internalLevel: row.unlocked_step as number,
     isMastered: !!row.is_mastered,
     expSpent: row.exp_spent as number,
     stepChoices,

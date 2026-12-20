@@ -62,12 +62,15 @@ function lyrianIdentityLine(character: Character | NPC): string {
     return `${character.name} — ${origin} — Unit Tier: ${unitTierLabel(character.unitTier ?? 'pc')}`;
 }
 
-/** Class tracks: name, tier, ladder step and the Mastered flag (P4.1/P4.3). */
+/** Class tracks: name, tier, internal class level and the Mastered flag
+ *  (P4.1/P4.3). Tier (1–3) is the class's unlock gate; the internal level
+ *  is the class's own 0–7 ladder ("7 levels of normal abilities", RB L132)
+ *  — the character has no level of their own (EXP + Spirit Core instead). */
 function lyrianClassLines(classRepo: ClassProgressionRepo, characterId: string): string[] {
     return classRepo.getClasses(characterId).map((entry) => {
         const name = findLyrianClass(entry.classId)?.name ?? entry.classId;
         const mastered = entry.isMastered ? ' [MASTERED]' : '';
-        return `${name} (Tier ${entry.tier}) — step ${entry.unlockedStep}/${CLASS_STEPS}${mastered}`;
+        return `${name} (Tier ${entry.tier}) — internal level ${entry.internalLevel}/${CLASS_STEPS}${mastered}`;
     });
 }
 

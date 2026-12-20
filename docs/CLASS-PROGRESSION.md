@@ -20,6 +20,35 @@ Per-character class progression per ADR-006 (clean break from the 5e
   `src/content/lyrian-catalog.ts`). The database stores *character progress*,
   not definitions.
 
+## Terminology — tier vs internal class level vs character power
+
+Three distinct axes; none of them is a character level (audit
+`docs/audit-class-tiers-levels-requirements.md` §1.3):
+
+- **Character**: Lyrian characters have **no overall character level**.
+  Character power is EXP (current) + **Spirit Core** (total EXP spent;
+  9999 spend cap until the Skybound Trial). The legacy 5e `level` column /
+  `level_up` action is for unmigrated 5e rows only.
+- **Class tier (1–3)**: the class's own **unlock gate** — tier x 100 EXP +
+  1 Interlude Point, plus the class requirements. A tier is never a level
+  and never scales with a class's ladder.
+- **Internal class level (0–7)**: the ordered ladder a character purchases
+  *within one class* — the rulebook's "7 levels of normal abilities"
+  (RB L132). Levels 1/3/5 are True Abilities, 2/4/6 passive stat/skill
+  picks, level 7 the class's **Ultimate Ability** (engine/catalog term; the
+  rulebook's term is **Secret Art** — audit N1: 76/188 step-7 abilities are
+  literally named "Secret Art: …", and the catalog `isSecretArt` flag is
+  dead — the keyword carries it). Level 7 = **Mastered**.
+
+The ladder length is **catalog-derived**, not assumed:
+`lyrianClassLadderLength()` (lyrian-progression.service.ts) counts the
+class's populated `progression.step1..step7` fields; audit §2.1 verified
+all 188 v0.13.3 classes are uniform 7-step, and
+`ClassProgressionRepo.advanceClassStep` caps advancement at the derived
+length (default `CLASS_STEPS`). The `character_classes` row exposes the
+learned count as both `unlocked_step` and its rulebook-vocabulary alias
+`internalLevel` (`LyrianClassProgress.internalLevel`).
+
 ## Data model
 
 **`character_classes`** — one row per character/class:

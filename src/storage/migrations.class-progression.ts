@@ -67,6 +67,9 @@ function createCharacterClasses(db: Database.Database): void {
       character_id TEXT NOT NULL,
       class_id TEXT NOT NULL,             -- Lyrian class slug; findLyrianClass() resolves it
       tier INTEGER NOT NULL DEFAULT 1 CHECK (tier IN (1, 2, 3)),
+      -- Canonical backstop: RB L132 "7 levels of normal abilities" (audit §2.1:
+      -- 188/188 uniform). The repo caps at the catalog-derived ladderLength;
+      -- widen + rebuild here only if a class ever exceeds 7 steps.
       unlocked_step INTEGER NOT NULL DEFAULT 0 CHECK (unlocked_step BETWEEN 0 AND 7),
       is_mastered INTEGER NOT NULL DEFAULT 0 CHECK (is_mastered IN (0, 1)),
       exp_spent INTEGER NOT NULL DEFAULT 0,

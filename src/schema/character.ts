@@ -253,7 +253,11 @@ export const CharacterSchema = z.object({
      */
     ac: z.number().int().min(0).optional(),
     /**
-     * @deprecated 5e levels — Lyrian uses power level (total EXP). Remove in Phase 12.4.
+     * @deprecated 5e character level — Lyrian characters have NO character
+     * level: power is EXP (current) + Spirit Core (total EXP spent), and
+     * class progression is per-class (tier 1–3 unlock gate + internal class
+     * levels 0–7 on the character_classes tracks). Legacy 5e XP-table rows
+     * only. Remove in Phase 12.4.
      */
     level: z.number().int().min(1).optional(),
     xp: z.number().int().min(0).default(0).describe('Current experience points'),
@@ -383,13 +387,23 @@ export const CharacterSchema = z.object({
     ancestry: z.string().optional()
         .describe('Ancestry (subrace) name/slug; must belong to primaryRace per the catalog'),
 
-    // Unit tier & progression.
+    // Unit tier & progression — THREE DISTINCT AXES, none of them a
+    // character level:
+    //  - unitTier: the combat unit type (Bosses/Heroics/Grunts/PCs);
+    //  - exp + spiritCore: character POWER — Lyrian characters have no
+    //    level system; EXP spent accumulates into the Spirit Core (9999
+    //    spend cap until the Skybound Trial);
+    //  - class progression (character_classes tracks, P4.1–P4.3): each
+    //    class carries a TIER (1–3 — the unlock gate costing tier x 100 EXP
+    //    + 1 IP) and internal class LEVELS (the ordered 0–7 ladder — "7
+    //    levels of normal abilities", RB L132; level 7 = Mastered).
+    //    Per-class, never character-wide (audit §1.3).
     unitTier: LyrianUnitTierSchema.optional().default('pc')
         .describe('Combat unit tier (rulebook: Bosses/Heroics/Grunts + PCs)'),
     spiritCore: z.number().int().min(0).optional().default(0)
-        .describe('Total EXP spent (rulebook: "Your spirit core value is equal to your total EXP spent. It starts at 0.")'),
+        .describe('Total EXP spent (rulebook: "Your spirit core value is equal to your total EXP spent. It starts at 0.") — the Lyrian character power axis (no character level)'),
     exp: z.number().int().min(0).optional().default(0)
-        .describe('Current EXP — the Lyrian "power level" (no level system)'),
+        .describe('Current EXP — the Lyrian "power level" (no level system; spent EXP accumulates into spiritCore)'),
     storedExp: z.number().int().min(0).max(1000).optional().default(0)
         .describe('EXP stored past the 9999 cap before Skybound ("up to a maximum of 1000 stored exp")'),
     skyboundCompleted: z.boolean().optional().default(false)

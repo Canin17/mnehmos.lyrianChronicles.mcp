@@ -490,9 +490,12 @@ describe('character_manage:unlock_class_ability (handler wiring)', () => {
         expect(data.character.spiritCore).toBe(200);
         expect(data.character.exp).toBe(800);
         expect(data.classProgress.unlockedStep).toBe(1);
+        expect(data.classProgress.internalLevel).toBe(1);
+        expect(data.internalLevel).toBe(1);
+        expect(data.ladderLength).toBe(7);
         expect(data.mastered).toBe(false);
-        // Rich-text rendering: header + ability + message.
-        expect(response.content[0].text).toContain('CLASS ABILITY STEP 1');
+        // Rich-text rendering: header + ability + message (internal level).
+        expect(response.content[0].text).toContain('CLASS INTERNAL LEVEL 1');
         expect(response.content[0].text).toContain('Charge');
     });
 

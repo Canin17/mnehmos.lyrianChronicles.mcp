@@ -117,7 +117,7 @@ const CreateSchema = z.object({
     maxHp: z.number().int().min(1).optional(),
     ac: z.number().int().min(0).optional(),
     level: z.number().int().min(1).max(20).optional().default(1)
-        .describe('Starting character level, from 1 through 20 (legacy path: class progression; Lyrian creation uses unitTier + class tracks instead)'),
+        .describe('Starting character level 1–20 (LEGACY 5e XP-table path only — Lyrian characters have NO character level: EXP/Spirit Core power plus per-class tier 1–3 and internal class levels 0–7)'),
     characterType: CharacterTypeSchema.optional().default('pc'),
     factionId: z.string().optional(),
     behavior: z.string().optional(),
@@ -187,7 +187,7 @@ const UpdateSchema = z.object({
     maxHp: z.number().int().min(1).optional(),
     ac: z.number().int().min(0).optional(),
     level: z.number().int().min(1).max(20).optional()
-        .describe('Character level, from 1 through 20'),
+        .describe('Character level 1–20 (legacy 5e only — Lyrian characters have no character level; class tier 1–3 and internal class levels 0–7 are per-class)'),
     characterType: CharacterTypeSchema.optional(),
     stats: StatsSchema.partial().optional(),
     cantripsKnown: z.array(z.string()).optional(),
@@ -1047,11 +1047,15 @@ async function handleLevelUp(args: z.infer<typeof LevelUpSchema>): Promise<objec
     // P4.5: Lyrian characters have no levels ("Current EXP — the Lyrian
     // 'power level' (no level system)") — progression is EXP + Spirit Core
     // spending plus the Skybound Trial, so leveling is replaced for them.
+    // Class progression is per-class: the tier (1–3) gates the unlock, and
+    // internal class levels (0–7 ladder steps) ladder within one class.
     if (char.mainStats) {
         throw new Error(
-            `Lyrian characters do not level up — progression is EXP and Spirit Core spending `
+            `Lyrian characters do not level up — they have no overall character level. `
+            + `Progression is EXP and Spirit Core spending `
             + `(unlock_class, unlock_class_ability, buy_breakthrough) plus the Skybound Trial `
-            + `(complete_skybound_trial) to break past ${LYRIAN_SPIRIT_CORE_EXP_CAP} Spirit Core`,
+            + `(complete_skybound_trial) to break past ${LYRIAN_SPIRIT_CORE_EXP_CAP} Spirit Core; `
+            + `each class carries its own tier (1–3) and internal class levels (0–7 to Mastered)`,
         );
     }
 
@@ -1163,7 +1167,16 @@ async function handleUnlockClass(args: z.infer<typeof UnlockClassSchema>): Promi
         const response: Record<string, unknown> = {
             success: true,
             character: result.character,
-            classUnlocked: { id: result.classId, name: result.className, tier: result.tier },
+            // The class's own progression axes: tier (unlock gate) + the
+            // internal class level at unlock (0) + the ladder length —
+            // never a character level (Lyrian characters have none).
+            classUnlocked: {
+                id: result.classId,
+                name: result.className,
+                tier: result.tier,
+                internalLevel: result.internalLevel,
+                ladderLength: result.ladderLength,
+            },
             mentored: result.mentored,
             requirements: result.requirements,
             keyAbilities: result.keyAbilities,
@@ -1214,6 +1227,10 @@ async function handleUnlockClassAbility(args: z.infer<typeof UnlockClassAbilityS
             className: result.className,
             tier: result.tier,
             step: result.step,
+            // The internal class level just learned (= step) and the class's
+            // ladder length — per-class levels, not a character level.
+            internalLevel: result.internalLevel,
+            ladderLength: result.ladderLength,
             stepKind: result.stepKind,
             ability: result.ability,
             stepChoice: result.stepChoice,
@@ -1613,13 +1630,13 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: GetProgressionSchema,
         handler: handleGetProgression,
         aliases: ['progression', 'xp_table', 'level_info'],
-        description: 'Get XP requirements for a level'
+        description: 'Get XP requirements for a legacy 5e level (Lyrian characters have no character level — they use EXP/Spirit Core + per-class tier/internal levels)'
     },
     level_up: {
         schema: LevelUpSchema,
         handler: handleLevelUp,
         aliases: ['levelup', 'advance'],
-        description: 'Level up a character'
+        description: 'Level up a character (legacy 5e XP table; Lyrian characters have no level — EXP/Spirit Core + class tracks instead)'
     },
     options: {
         schema: OptionsSchema,
@@ -1631,13 +1648,13 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: UnlockClassSchema,
         handler: handleUnlockClass,
         aliases: ['unlock'],
-        description: 'Unlock a Lyrian class at an interlude (1 IP + tier x 100 EXP; mentored: 1 EP)'
+        description: 'Unlock a Lyrian class at an interlude (1 IP + tier x 100 EXP; mentored: 1 EP). The class track starts at internal level 0; the class ladder has internal levels 1–7 to Mastered'
     },
     unlock_class_ability: {
         schema: UnlockClassAbilitySchema,
         handler: handleUnlockClassAbility,
         aliases: ['unlock_ability', 'class_ability'],
-        description: 'Learn the next ordered step of an owned class ladder (100 EXP, 0 IP, rest/interlude only; step 7 masters the class)'
+        description: 'Learn the next internal class level (ordered ladder step 1–7) of an owned class: 100 EXP, 0 IP, rest/interlude only. Level 7 is the Ultimate Ability (rulebook: Secret Art) and masters the class'
     },
     buy_breakthrough: {
         schema: BuyBreakthroughSchema,
@@ -1697,7 +1714,7 @@ export const CharacterManageTool = {
 1. create - Define character with class/race/stats (legacy path; pass mainStats for Lyrian creation)
 2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types
 3. get/update - View or modify properties
-4. add_xp/level_up - Advance character progression (Lyrian characters: EXP gain with the 9999 Spirit Core cap; legacy 5e characters: XP-table leveling)
+4. add_xp/level_up - Advance character progression (Lyrian characters: EXP gain with the 9999 Spirit Core cap — no character level, class tier/internal levels are per-class; legacy 5e characters: XP-table leveling)
 
 ⚔️ FOR COMBAT:
 - Characters need HP, AP/RP, Evasion/Guard, and stats for combat participation
@@ -1737,15 +1754,25 @@ export const CharacterManageTool = {
 - Lyrian sheets render with pure Lyrian terminology (zero AC / STR-DEX-CON / spell slots / gold)
 
 📜 LYRIAN CLASS UNLOCK (v0.13.3):
+- TERMINOLOGY — Lyrian characters have NO overall character level (character
+  power is EXP + Spirit Core = total EXP spent). Levels are PER CLASS: each
+  class carries a tier (1–3; gates the unlock cost tier x 100 EXP + 1 IP) and
+  internal class levels — the ordered 0–7 ladder, the rulebook's "7 levels of
+  normal abilities" (RB L132). Never mix tier/internal levels with a
+  character level; unlock_class/unlock_class_ability responses carry
+  internalLevel + ladderLength for exactly this reason.
 - unlock_class — Unlock a Lyrian class during an interlude: 1 Interlude Point + tier x 100 EXP
   (T1 100 / T2 200 / T3 300). Key abilities are learned immediately; duplicate/unusable/partial
   key abilities refund EXP (full/half per the rulebook). mentored: true pays 1 Errand Point instead.
-- unlock_class_ability — Learn the next ordered step of an owned class's 7-step ladder: 100 EXP,
-  0 Interlude Points, during an interlude or a rest (never mid-combat). Steps 1/3/5 are True
-  Abilities, step 7 the Ultimate Ability (and the class becomes Mastered); steps 2/4/6 are passive
-  picks (skill points / Heart sub stat / Soul main stat) declared via skillChoice/heartChoice/soulChoice
-  and recorded in the class track. Duplicate abilities refund their EXP (half on partial match), so
-  Spirit Core only grows by the net spend.
+  The class track starts at internal level 0 of the class's ladder (Mastered at 7).
+- unlock_class_ability — Learn the next internal class level (ordered ladder step) of an owned
+  class: 100 EXP, 0 Interlude Points, during an interlude or a rest (never mid-combat). Levels
+  1/3/5 are True Abilities; level 7 is the Ultimate Ability — the engine/catalog term for the
+  rulebook's Secret Art (audit N1: 76/188 step-7 abilities are literally named "Secret Art: …")
+  — and the class becomes Mastered; levels 2/4/6 are passive picks (skill points / Heart sub
+  stat / Soul main stat) declared via skillChoice/heartChoice/soulChoice and recorded in the
+  class track. Duplicate abilities refund their EXP (half on partial match), so Spirit Core
+  only grows by the net spend.
 - Requirements are engine-checked against persisted state (mastered classes, breakthroughs, race/ancestry,
   elemental masteries, skill points); clauses the engine cannot verify are surfaced for GM review;
   overrideRequirements: true waives the check (GM).
@@ -1771,7 +1798,8 @@ export const CharacterManageTool = {
   (helperSpiritCores). Completion releases all stored EXP into EXP, unlocks spending past
   9999, and removes the main-skill cap (Skybound tier).
 - level_up/get_progression remain the legacy 5e XP-table actions (average d8 HP rule since P12.4);
-  Lyrian characters progress through EXP + Spirit Core spending instead.
+  Lyrian characters have NO character level — they progress through EXP + Spirit Core spending,
+  and class progression is per-class (tier 1–3 unlock gate + internal class levels 0–7).
 
 🧬 LYRIAN SKILLS & ELEMENTAL MASTERY (v0.13.3):
 - allocate_skills — Allocate skill points and/or expertise points: "Players start with 10
@@ -1815,7 +1843,7 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         hp: z.number().int().optional(),
         maxHp: z.number().int().optional(),
         ac: z.number().int().optional(),
-        level: z.number().int().min(1).max(20).optional().describe('Character level from 1 through 20'),
+        level: z.number().int().min(1).max(20).optional().describe('Character level 1–20 (legacy 5e only — Lyrian characters have no character level; class tier/internal levels are per-class)'),
         characterType: CharacterTypeSchema.optional(),
         factionId: z.string().optional(),
         behavior: z.string().optional(),
@@ -2095,6 +2123,7 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
             output += RichFormatter.keyValue({
                 'Character': data.character?.name,
                 'Class': `${data.classUnlocked?.name ?? 'Unknown'} (Tier ${data.classUnlocked?.tier ?? '?'})`,
+                'Class track': `internal level ${data.classUnlocked?.internalLevel ?? 0}/${data.classUnlocked?.ladderLength ?? 7} (Mastered at ${data.classUnlocked?.ladderLength ?? 7})`,
                 'Unlock': data.mentored ? 'Mentor Class (1 Errand Point)' : 'Interlude (1 Interlude Point)',
                 'EXP spent': data.costs?.expNet ?? 0,
                 ...((data.costs?.expRefunded ?? 0) > 0 ? { 'EXP refunded': data.costs.expRefunded } : {}),
@@ -2122,11 +2151,11 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
             }
             output += RichFormatter.alert(data.message || 'Class unlocked', 'success');
         } else if (action === 'unlock_class_ability' || action === 'unlock_ability' || action === 'class_ability') {
-            output = RichFormatter.header(`Class Ability Step ${data.step ?? '?'} — ${data.className ?? 'Unknown'}`, '📜');
+            output = RichFormatter.header(`Class Internal Level ${data.internalLevel ?? data.step ?? '?'} — ${data.className ?? 'Unknown'}`, '📜');
             output += RichFormatter.keyValue({
                 'Character': data.character?.name,
                 'Class': `${data.className ?? 'Unknown'} (Tier ${data.tier ?? '?'})`,
-                'Step': `${data.step ?? '?'}/7 (${data.stepKind ?? ''})`,
+                'Internal level': `${data.internalLevel ?? data.step ?? '?'}/${data.ladderLength ?? 7} (${data.stepKind ?? ''})`,
                 ...(data.ability ? {
                     'Ability': `${data.ability.name}${data.ability.status === 'learned' ? '' : ` — ${data.ability.status} (EXP refunded)`}`,
                 } : {}),
@@ -2141,7 +2170,7 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 'EXP remaining': data.character?.exp,
             });
             if (data.mastered) {
-                output += RichFormatter.alert(`${data.className} MASTERED — all 7 ladder steps learned`, 'success');
+                output += RichFormatter.alert(`${data.className} MASTERED — all ${data.ladderLength ?? 7} internal levels learned`, 'success');
             }
             output += RichFormatter.alert(data.message || 'Ability learned', 'success');
         } else if (action === 'buy_breakthrough' || action === 'breakthrough') {

@@ -24,6 +24,16 @@
  * - Spirit Core = total EXP spent; "Until the trial is completed, EXP cannot
  *   be spent past 9999 exp" (Skybound Trial).
  *
+ * Terminology (audit docs/audit-class-tiers-levels-requirements.md §1.3):
+ *  - Characters have NO overall character level — power is EXP (current)
+ *    and Spirit Core (total EXP spent); the legacy 5e `level` field is for
+ *    unmigrated 5e rows only.
+ *  - Each CLASS carries a tier (1–3) — the unlock gate costing tier x 100
+ *    EXP + 1 IP — and internal class levels: the ordered 0–7 ladder steps
+ *    ("7 levels of normal abilities", RB L132). Level 7 is the class's
+ *    Ultimate Ability (the rulebook's Secret Art) and marks it Mastered.
+ *    Tier and internal levels are per-class, never character-wide.
+ *
  * Persistence: the character row (exp / spiritCore / IP / EP) via
  * CharacterRepository, the class track via ClassProgressionRepo (recorded at
  * unlockedStep 0 — the 7-step ladder starts empty; steps cost 100 EXP each).
@@ -82,6 +92,30 @@ export const LYRIAN_SKYBOUND_TRIAL_HELPER_SC_CAP = 10000;
 /** Rulebook: "You may spend 100 EXP in a class that is not yet maxed to learn
  *  the next ability in that class." Every ladder step costs the same 100 EXP. */
 export const LYRIAN_CLASS_STEP_EXP_COST = 100;
+
+/**
+ * The ladder length (number of INTERNAL CLASS LEVELS) a catalog class
+ * carries, derived from its progression record. Audit §2.1
+ * (docs/audit-class-tiers-levels-requirements.md): all 188 v0.13.3 classes
+ * are uniform 7-step, so this returns CLASS_STEPS today — deriving it keeps
+ * the engine honest if a future class has a different step count instead of
+ * silently truncating at the hardcoded constant.
+ */
+export function lyrianClassLadderLength(klass: LyrianClass): number {
+    const steps = [
+        klass.progression.step1AbilityId, klass.progression.step2SkillsText,
+        klass.progression.step3AbilityId, klass.progression.step4HeartText,
+        klass.progression.step5AbilityId, klass.progression.step6SoulText,
+        klass.progression.step7UltimateAbilityId,
+    ];
+    let length = 0;
+    for (const step of steps) {
+        if (step === null || step === undefined) break;
+        length += 1;
+    }
+    // Degenerate record (no steps at all): fall back to the canonical 7.
+    return length > 0 ? length : CLASS_STEPS;
+}
 
 /** Catalog (Primary Stat Training): "Each time you take this breakthrough the
  *  cost increases by 100, up to a maximum of 700." The only escalating cost in
@@ -573,7 +607,14 @@ export interface UnlockClassResult {
     character: Character | NPC;
     classId: string;
     className: string;
+    /** The class TIER (1–3) — the unlock gate (tier x 100 EXP + 1 IP). */
     tier: number;
+    /** The class's INTERNAL CLASS LEVEL at unlock: 0 — the ladder starts
+     *  empty; each later purchase is one of the class's internal levels. */
+    internalLevel: number;
+    /** The class's ladder length (internal levels to Mastered; catalog-derived
+     *  via lyrianClassLadderLength — 7 for every v0.13.3 class, audit §2.1). */
+    ladderLength: number;
     mentored: boolean;
     requirements: LyrianRequirementsCheck;
     keyAbilities: UnlockClassKeyAbility[];
@@ -645,9 +686,17 @@ export interface UnlockClassAbilityResult {
     character: Character | NPC;
     classId: string;
     className: string;
+    /** The class TIER (1–3) — the unlock gate, never a level. */
     tier: number;
     /** The step just learned, 1..7. */
     step: number;
+    /** The INTERNAL CLASS LEVEL after this step (= step): how many of the
+     *  class's ladder levels are learned. Per-class — Lyrian characters have
+     *  no character level (EXP + Spirit Core is character power). */
+    internalLevel: number;
+    /** The class's ladder length (internal levels to Mastered; catalog-derived
+     *  via lyrianClassLadderLength — 7 for every v0.13.3 class, audit §2.1). */
+    ladderLength: number;
     stepKind: LyrianClassStepKind;
     /** Present on ability steps (1/3/5/7). */
     ability?: UnlockClassAbilityStepAbility;
@@ -927,6 +976,11 @@ export class LyrianProgressionService {
             throw new Error(`Class tier must be 1, 2 or 3 (got ${String(klass.tier)})`);
         }
 
+        // The ladder length (internal class levels to Mastered) is
+        // catalog-derived — 7 for every v0.13.3 class (audit §2.1), never
+        // assumed; the repo caps advancement at it.
+        const ladderLength = lyrianClassLadderLength(klass);
+
         // Rulebook: classes unlock "outside of an Interlude phase ... when
         // taking a rest" — never while the character fights. Same gate as
         // unlockClassAbility (Ponytail #11).
@@ -1050,6 +1104,9 @@ export class LyrianProgressionService {
             classId: klass.slug,
             className: klass.name,
             tier: klass.tier,
+            // The class track starts at internal level 0 of ladderLength.
+            internalLevel: classProgress.internalLevel,
+            ladderLength,
             mentored,
             requirements,
             keyAbilities,
@@ -1065,20 +1122,26 @@ export class LyrianProgressionService {
             message: `Unlocked ${klass.name} (Tier ${klass.tier})`
                 + `${mentored ? ' via Mentor Class (1 EP)' : ' (1 IP)'}: `
                 + `spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`
+                + `; class track starts at internal level 0 of ${ladderLength} (Mastered at ${ladderLength})`
                 + skillGrantNote + skillAllocNote,
         };
     }
 
     /**
-     * Learn the next ordered step of an owned class's 7-step ladder
-     * (rulebook § Classes "Unlocking more abilities"):
+     * Learn the next ordered INTERNAL CLASS LEVEL (ladder step) of an owned
+     * class (rulebook § Classes "Unlocking more abilities"):
+     *  - a class ladder is the class's internal levels 1..7 — the rulebook's
+     *    "7 levels of normal abilities" (RB L132) — never the character's
+     *    level (Lyrian characters have none: EXP + Spirit Core instead);
      *  - costs 100 EXP and 0 Interlude Points; bought during an Interlude or
      *    a rest, never while the character is in active combat;
-     *  - steps are learned strictly in order (nextStep = unlockedStep + 1;
+     *  - levels are learned strictly in order (nextLevel = internalLevel + 1;
      *    ClassProgressionRepo re-validates the ordering);
-     *  - steps 1/3/5 are True Abilities and step 7 the Ultimate Ability —
+     *  - levels 1/3/5 are True Abilities and level 7 the Ultimate Ability —
+     *    the engine/catalog term for the rulebook's Secret Art (audit N1:
+     *    76/188 step-7 abilities are literally named "Secret Art: …") —
      *    which also marks the class Mastered;
-     *  - steps 2/4/6 are passive increases (skill/expertise points, a Heart
+     *  - levels 2/4/6 are passive increases (skill/expertise points, a Heart
      *    sub stat, a Soul main stat): the pick is recorded in stepChoices
      *    and, for Heart/Soul, applied to the character's stats;
      *  - a duplicate ability refunds its EXP (full; half on a partial match,
@@ -1110,9 +1173,12 @@ export class LyrianProgressionService {
                 + ' — unlock it first (character_manage:unlock_class)',
             );
         }
-        if (progress.unlockedStep >= CLASS_STEPS) {
+        // The ladder length (internal class levels to Mastered) is
+        // catalog-derived — 7 for every v0.13.3 class (audit §2.1).
+        const ladderLength = lyrianClassLadderLength(klass);
+        if (progress.unlockedStep >= ladderLength) {
             throw new Error(
-                `Class '${klass.name}' is already Mastered (all ${CLASS_STEPS} ladder steps learned)`,
+                `Class '${klass.name}' is already Mastered (all ${ladderLength} internal levels / ladder steps learned)`,
             );
         }
         // Rulebook: steps may be bought "outside of an Interlude phase ...
@@ -1283,7 +1349,7 @@ export class LyrianProgressionService {
 
         // ── Persist: ladder step + character row (one writer per table) ────
         const classProgress = this.classRepo.advanceClassStep(
-            characterId, klass.slug, nextStep, expNet, stepChoice,
+            characterId, klass.slug, nextStep, expNet, stepChoice, ladderLength,
         );
         const updated = this.characterRepo.update(characterId, {
             exp: exp - expNet,
@@ -1309,6 +1375,9 @@ export class LyrianProgressionService {
             className: klass.name,
             tier: klass.tier,
             step: nextStep,
+            // The internal class level IS the learned-step count.
+            internalLevel: nextStep,
+            ladderLength,
             stepKind,
             ability,
             stepChoice,
@@ -1316,7 +1385,7 @@ export class LyrianProgressionService {
             costs: { expGross, expRefunded, expNet, refundKind },
             classProgress,
             mastered,
-            message: `Learned step ${nextStep}/${CLASS_STEPS} of ${klass.name}: ${stepLabel}`
+            message: `Learned internal level ${nextStep}/${ladderLength} of ${klass.name}: ${stepLabel}`
                 + ` — spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`
                 + (mastered ? ` — ${klass.name} MASTERED` : '')
                 + (unallocatedSkillPoints !== undefined
