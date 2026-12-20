@@ -30,6 +30,7 @@
  */
 
 import { getLyrianCatalog, normalizedLookup } from '../../content/lyrian-catalog.js';
+import { LYRIAN_ENEMY_PRESETS } from '../../data/creature-presets.js';
 import {
     LyrianKeyAbilitySchema,
     LyrianTrueAbilitySchema,
@@ -325,6 +326,63 @@ export function unregisterCustomAbility(slugOrId: string): boolean {
 /** Drop all custom registrations (catalog entries are immutable). Test isolation. */
 export function clearCustomAbilities(): void {
     customAbilities = [];
+    presetAbilitiesRegistered = false;
+}
+
+// ---------------------------------------------------------------------------
+// Preset enemy abilities (BUG-09 / H3-10)
+// ---------------------------------------------------------------------------
+
+/**
+ * Parse a preset's printed cost text ("1 AP, 1 Mana", "2 AP", "0 RP", "-")
+ * into discrete numeric costs; unparseable residue stays visible in
+ * `otherCosts` so the GM can still read it.
+ */
+function parsePresetEnemyCost(cost: string | null | undefined): {
+    apCost?: number; rpCost?: number; manaCost?: number; otherCosts?: string;
+} {
+    const text = (cost ?? '').trim();
+    if (!text || text === '-') return {};
+    const out: { apCost?: number; rpCost?: number; manaCost?: number; otherCosts?: string } = {};
+    const ap = /(\d+)\s*AP\b/i.exec(text);
+    const rp = /(\d+)\s*RP\b/i.exec(text);
+    const mana = /(\d+)\s*mana\b/i.exec(text);
+    if (ap) out.apCost = Number.parseInt(ap[1], 10);
+    if (rp) out.rpCost = Number.parseInt(rp[1], 10);
+    if (mana) out.manaCost = Number.parseInt(mana[1], 10);
+    if (!ap && !rp && !mana) out.otherCosts = text;
+    return out;
+}
+
+let presetAbilitiesRegistered = false;
+
+/**
+ * BUG-09 / H3-10: register the Fort Caen bestiary's printed abilities
+ * (LYRIAN_ENEMY_PRESETS) as custom abilities so `use_ability` resolves them
+ * ("Regeneration", "Isolated Strike", "Die for me", ...). Names the runtime
+ * catalog already resolves (e.g. "Stratagem: Lightning") keep the catalog
+ * record; duplicate preset names register once (first roster entry wins).
+ * Idempotent — `clearCustomAbilities` resets the flag. Returns how many
+ * abilities THIS call registered.
+ */
+export function registerPresetEnemyAbilities(): number {
+    if (presetAbilitiesRegistered) return 0;
+    presetAbilitiesRegistered = true;
+    let registered = 0;
+    for (const preset of Object.values(LYRIAN_ENEMY_PRESETS)) {
+        for (const ability of preset.abilities) {
+            const name = ability.name.trim();
+            if (!name || getAbility(name) !== undefined) continue;
+            registerCustomAbility({
+                name,
+                description: ability.description,
+                keywords: ability.keywords,
+                ...parsePresetEnemyCost(ability.cost),
+            });
+            registered += 1;
+        }
+    }
+    return registered;
 }
 
 // ---------------------------------------------------------------------------

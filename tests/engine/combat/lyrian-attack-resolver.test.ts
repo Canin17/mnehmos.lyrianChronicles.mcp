@@ -58,6 +58,10 @@ import {
     type LyrianDefenseReaction,
 } from '../../../src/engine/combat/lyrian-attack-resolver';
 import { findLyrianKeyword } from '../../../src/content/lyrian-catalog';
+import {
+    aggregateConditionModifiers,
+    type ActiveLyrianCondition,
+} from '../../../src/engine/combat/lyrian-conditions';
 
 // ---------------------------------------------------------------------------
 // Fixtures — deterministic, derived-stats-consistent numbers
@@ -888,5 +892,148 @@ describe('runtime catalog keyword texts', () => {
         );
         // Keen is a weapon property (Katana), not a catalog keyword.
         expect(findLyrianKeyword('keen')).toBeUndefined();
+    });
+});
+
+// ---------------------------------------------------------------------------
+// P6.9 condition modifiers on attack resolution (H3-09)
+// ---------------------------------------------------------------------------
+//
+// aggregateConditionModifiers was dead in production (tests only). The
+// resolver now consumes the aggregate via attacker/defender.conditionModifiers
+// (caller-aggregated): Soaked, Stagger, Sunder, Blinded, Expose — plus the
+// adjacent attack-relevant fields (Sickened/Calcification stat mods,
+// Illumination bonus, Offstep) — actually modify combat resolution.
+
+const conditionMods = (conditions: ActiveLyrianCondition[]) => aggregateConditionModifiers(conditions);
+
+describe('P6.9 condition modifiers on attack resolution (H3-09)', () => {
+    it('Blinded attacker: -X accuracy penalty (can flip the hit)', () => {
+        const control = resolveLyrianAttack(resolveInput({}, {}, fixedRolls(10, 3, 2)));
+        expect(control.accuracy.total).toBe(13); // 10 + Focus 3
+        expect(control.accuracy.hit).toBe(true); // 13 >= 12
+
+        const blinded = resolveLyrianAttack(resolveInput(
+            { conditionModifiers: conditionMods([{ id: 'blinded', value: 2 }]) },
+            {},
+            fixedRolls(10, 3, 2),
+        ));
+        expect(blinded.accuracy.accuracyPenalty).toBe(2);
+        expect(blinded.accuracy.total).toBe(11); // 10 + 3 - 2
+        expect(blinded.accuracy.hit).toBe(false); // 11 < 12
+    });
+
+    it('Blinded 5+ attacker: loses Sure Hit (rolls instead)', () => {
+        const sureHit = resolveLyrianAttack(resolveInput({ keywords: { sureHit: true } }, {}, fixedRolls(10, 3, 2)));
+        expect(sureHit.accuracy.rolled).toBe(false);
+        expect(sureHit.accuracy.hit).toBe(true);
+
+        const blinded = resolveLyrianAttack(resolveInput(
+            { keywords: { sureHit: true }, conditionModifiers: conditionMods([{ id: 'blinded', value: 5 }]) },
+            {},
+            fixedRolls(10, 3, 2),
+        ));
+        expect(blinded.accuracy.rolled).toBe(true); // "cannot gain Sure Hit"
+        expect(blinded.accuracy.roll).toBe(10);
+        expect(blinded.accuracy.hit).toBe(false); // 10 + 3 - 5 = 8 < 12
+    });
+
+    it('Sickened attacker: Power/Focus "treated as 1 lower"', () => {
+        const result = resolveLyrianAttack(resolveInput(
+            { conditionModifiers: conditionMods([{ id: 'sickened', value: 0 }]) },
+            {},
+            fixedRolls(12, 3, 2),
+        ));
+        expect(result.accuracy.focusBonus).toBe(2); // Focus 3 - 1
+        expect(result.powerBonus).toBe(3);          // Power 4 - 1
+        expect(result.rolledDamage).toBe(8);        // dice 3+2 + Power 3
+        expect(result.accuracy.total).toBe(14);     // 12 + 2 >= 12 hit
+    });
+
+    it('Stagger defender: evasion reduced by X', () => {
+        const control = resolveLyrianAttack(resolveInput({}, {}, fixedRolls(8, 3, 2)));
+        expect(control.accuracy.hit).toBe(false); // 11 < 12
+
+        const staggered = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'stagger', value: 3 }]) },
+            fixedRolls(8, 3, 2),
+        ));
+        expect(staggered.accuracy.targetEvasion).toBe(9); // 12 - 3
+        expect(staggered.accuracy.hit).toBe(true);       // 11 >= 9
+    });
+
+    it('Sunder defender: guard reduced by X; Petrify: +10 guard', () => {
+        const control = resolveLyrianAttack(resolveInput({}, {}, fixedRolls(12, 3, 2)));
+        expect(control.hpLost).toBe(3); // damage 9 - guard 6
+
+        const sundered = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'sunder', value: 3 }]) },
+            fixedRolls(12, 3, 2),
+        ));
+        expect(sundered.guard.value).toBe(3); // 6 - 3
+        expect(sundered.guard.source).toContain('guard delta -3');
+        expect(sundered.hpLost).toBe(6); // 9 - 3
+
+        const petrified = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'petrify', value: 0 }]) },
+            fixedRolls(12, 3, 2),
+        ));
+        expect(petrified.guard.value).toBe(16); // 6 + 10
+        expect(petrified.hpLost).toBe(1);       // 9 - 16 -> unblocked floor 1
+    });
+
+    it('Expose defender: crit threshold reduced (stacks with the Expose keyword)', () => {
+        const control = resolveLyrianAttack(resolveInput({}, {}, fixedRolls(19, 3, 2)));
+        expect(control.critThreshold).toBe(20);
+        expect(control.critical).toBe(false);
+
+        const exposed = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'expose', value: 2 }]) },
+            fixedRolls(19, 3, 2),
+        ));
+        expect(exposed.critThreshold).toBe(18); // 20 - 2
+        expect(exposed.critical).toBe(true);    // natural 19 >= 18
+    });
+
+    it('Soaked defender: +X damage taken from matching (lightning) type only', () => {
+        const soaked = conditionMods([{ id: 'soaked', value: 2 }]);
+        const lightning = resolveLyrianAttack(resolveInput(
+            { damageType: 'lightning' },
+            { conditionModifiers: soaked },
+            fixedRolls(12, 3, 2),
+        ));
+        const slashing = resolveLyrianAttack(resolveInput(
+            { damageType: 'slashing' },
+            { conditionModifiers: soaked },
+            fixedRolls(12, 3, 2),
+        ));
+        expect(lightning.resistance.incomingBonus).toBe(2);
+        expect(slashing.resistance.incomingBonus).toBe(0);
+        expect(lightning.hpLost).toBe(5); // 9 - guard 6 + soaked 2
+        expect(slashing.hpLost).toBe(3); // unaffected
+    });
+
+    it('Illumination defender: +X accuracy to attacks against it', () => {
+        const result = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'illumination', value: 2 }]) },
+            fixedRolls(8, 3, 2),
+        ));
+        expect(result.accuracy.accuracyBonus).toBe(2);
+        expect(result.accuracy.total).toBe(13); // 8 + Focus 3 + 2
+    });
+
+    it('Offstep defender: attack always matches base evasion', () => {
+        const result = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'offstep', value: 0 }]) },
+            fixedRolls(5, 3, 2),
+        ));
+        expect(result.accuracy.hit).toBe(true); // 8 < 12 would miss
+        expect(result.accuracy.cause).toContain('offstep');
     });
 });

@@ -633,4 +633,82 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
             expect(list.auras.filter((a: any) => (a.effectKind ?? 'aura') === 'aura')).toHaveLength(2);
         });
     });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // FIX-H4 — BUG-06 attack gating & faction targeting, BUG-09 preset enemy
+    // abilities, H3-09 condition modifiers in combat resolution
+    // ═══════════════════════════════════════════════════════════════════════
+
+    describe('FIX-H4 — ability targeting, preset abilities, condition wiring', () => {
+        it('BUG-06: Stratagem: Lightning resolves as a buff — no phantom attack, allies INCLUDING the caster', async () => {
+            const res = await useAbility('Stratagem: Lightning');
+            expect(res.success).toBe(true);
+            expect(res.targeting.attackBased).toBe(false);
+            expect(res.attacks).toHaveLength(0);
+            // Default (undeclared) targeting: allies of the actor — the hero
+            // is the only non-enemy, and "including yourself" covers the cast.
+            expect(res.targetIds).toEqual(['hero']);
+            // H3-05: the phantom "defaulting to Light/physical" warnings are gone.
+            expect(res.warnings.join(' ')).not.toContain('defaulting');
+        });
+
+        it('BUG-06: Arcane Barrier (Range: Self) resolves as a self-buff; costs still deducted', async () => {
+            const rpBefore = participant('hero').rp ?? 0;
+            const manaBefore = participant('hero').mana ?? 0;
+            const res = await useAbility('Arcane Barrier');
+            expect(res.success).toBe(true);
+            expect(res.targeting.attackBased).toBe(false);
+            expect(res.attacks).toHaveLength(0);
+            expect(res.targetIds).toEqual(['hero']);
+            expect(res.rpSpent).toBe(1);
+            expect(res.manaSpent).toBe(1);
+            expect(participant('hero').rp).toBe(rpBefore - 1);
+            expect(participant('hero').mana).toBe(manaBefore - 1);
+        });
+
+        it('BUG-06: default attack targeting hits the enemy side only — no friendly fire', async () => {
+            // The Goblin (enemy side) casts Fireball with NO declared targets:
+            // the pre-fix default was "every other participant" — including
+            // its own ally the Boss.
+            const res = await act('use_ability', { actorId: 'goblin', abilityName: 'Fireball' });
+            expect(res.success).toBe(true);
+            expect(res.attacks.map((attack: any) => attack.targetId)).toEqual(['hero']);
+        });
+
+        it('BUG-09: preset enemy abilities resolve through use_ability (Regeneration, Die for me)', async () => {
+            const apBefore = participant('goblin').ap ?? 0;
+            const manaBefore = participant('goblin').mana ?? 0;
+            const regen = await act('use_ability', { actorId: 'goblin', abilityName: 'Regeneration' });
+            expect(regen.success).toBe(true);
+            expect(regen.ability).toBe('Regeneration');
+            expect(regen.apSpent).toBe(1);
+            expect(regen.manaSpent).toBe(1);
+            expect(participant('goblin').ap).toBe(apBefore - 1);
+            expect(participant('goblin').mana).toBe(manaBefore - 1);
+
+            const die = await act('use_ability', { actorId: 'hero', abilityName: 'Die for me' });
+            expect(die.success).toBe(true);
+            expect(die.rpSpent).toBe(0); // printed cost "0 RP"
+        });
+
+        it('BUG-09: Isolated Strike — preset attack ability resolves Sure Hit through P6.5', async () => {
+            const res = await act('use_ability', {
+                actorId: 'goblin', abilityName: 'Isolated Strike', targetIds: ['hero'],
+            });
+            expect(res.success).toBe(true);
+            expect(res.attacks).toHaveLength(1);
+            expect(res.attacks[0].targetId).toBe('hero');
+            expect(res.attacks[0].hit).toBe(true); // Sure Hit — no accuracy roll
+            expect(res.attacks[0].hpLost).toBeGreaterThan(0);
+        });
+
+        it('H3-09: Stagger + Expose on the target modify the attack (auto-hit, guaranteed crit)', async () => {
+            engine().lyrianApplyCondition('goblin', { id: 'stagger', value: 10 });
+            engine().lyrianApplyCondition('goblin', { id: 'expose', value: 19 });
+            const res = await useAbility('Fireball', { targetIds: ['goblin'] });
+            expect(res.success).toBe(true);
+            expect(res.attacks[0].hit).toBe(true);      // Stagger 10: evasion floored at 0
+            expect(res.attacks[0].critical).toBe(true); // Expose 19: threshold 1 — any roll crits
+        });
+    });
 });

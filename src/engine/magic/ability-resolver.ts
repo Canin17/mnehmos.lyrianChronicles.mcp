@@ -108,6 +108,7 @@ import {
 import { isLyrianDamageType } from '../../schema/damage.js';
 import type { LyrianModifier } from '../lyrian/rules-math.js';
 import type { LyrianAttackType } from '../lyrian/weapons.js';
+import type { LyrianConditionModifiers } from '../combat/lyrian-conditions.js';
 
 // ---------------------------------------------------------------------------
 // Potency & 2d10 saves (P7.3 item 2)
@@ -215,7 +216,8 @@ export interface LyrianAbilityAttackSpec {
 export interface LyrianAbilityTarget {
     id?: string;
     name?: string;
-    /** Attack-resolution facts (evasion/guard/hp/...). */
+    /** Attack-resolution facts (evasion/guard/hp/...). P6.9 condition
+     *  modifiers ride inside `defender.conditionModifiers` (H3-09). */
     defender?: LyrianAttackDefenderInput;
     /** Save facts (Toughness defaults to 0 when omitted). */
     toughness?: number;
@@ -223,8 +225,12 @@ export interface LyrianAbilityTarget {
 }
 
 export interface LyrianAbilityResolverInput extends AbilityUseInput {
-    /** Caster stats: power (attack damage) and focus (potency). */
-    caster: { power: number; focus: number; potencyBonus?: number };
+    /**
+     * Caster stats: power (attack damage) and focus (potency).
+     * `conditionModifiers` — P6.9 (H3-09): aggregateConditionModifiers output
+     * for the caster, forwarded into the attack resolution.
+     */
+    caster: { power: number; focus: number; potencyBonus?: number; conditionModifiers?: LyrianConditionModifiers };
     /** Overcharge: declared additional AP spend. */
     overchargeAp?: number;
     /** Overcharge: declared additional Mana spend. */
@@ -424,6 +430,22 @@ function detectAttackKeywords(ability: LyrianTrueAbility | undefined): LyrianAtt
     return any ? keywords : undefined;
 }
 
+/**
+ * Attack-intent detection from the ability's own text/keywords — the
+ * resolver's text-side `attackBased` rule, minus the explicit-input override.
+ * The combat executor gates the attack spec and picks the default target
+ * faction (attacks hit enemies; buffs hit allies) on this, without resolving
+ * twice. Key abilities (benefits-only) and unknown entries read as
+ * non-attacks.
+ */
+export function detectAttackIntent(entry: LyrianAbilityEntry | undefined): boolean {
+    if (entry === undefined || entry.kind !== 'true') return false;
+    const description = entry.ability.description ?? '';
+    return detectAttackPhrase(description) !== undefined
+        || (detectAttackKeywords(entry.ability) !== undefined
+            && detectStandaloneAttackType(description) !== undefined);
+}
+
 type ExclusiveCategory = 'stance' | 'song' | 'transformation' | 'domain';
 
 function exclusiveCategoriesOf(ability: LyrianTrueAbility): ExclusiveCategory[] {
@@ -485,10 +507,7 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
     const phraseAttackType = detectAttackPhrase(description);
     const standaloneAttackType = detectStandaloneAttackType(description);
     const mappedAttackKeywords = detectAttackKeywords(trueAbility);
-    const attackBased =
-        input.attack !== undefined
-        || phraseAttackType !== undefined
-        || (mappedAttackKeywords !== undefined && standaloneAttackType !== undefined);
+    const attackBased = input.attack !== undefined || detectAttackIntent(entry);
     const saveBased = input.save !== undefined || SAVE_MENTION_RE.test(description);
     const blanketing = trueAbility !== undefined && hasKeyword(trueAbility, 'blanketing');
     const mode: 'blanketing' | 'scatter' = blanketing ? 'blanketing' : 'scatter';
@@ -714,6 +733,10 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
                         damageType,
                         damageModifiers,
                         keywords: attackKeywords,
+                        // P6.9 (H3-09): the executor aggregates the caster's
+                        // active conditions; defender-side conditions ride
+                        // inside target.defender.conditionModifiers.
+                        conditionModifiers: input.caster.conditionModifiers,
                     },
                     defender: target.defender!,
                     reaction: input.reaction,

@@ -109,6 +109,15 @@
  *   - Downed mortally-wounded thresholds and grunt instant-death are caller
  *     state; `downed` reports HP ≤ 0 only.
  *
+ * P6.9 condition modifiers — `aggregateConditionModifiers` output rides on
+ *   `attacker.conditionModifiers` / `defender.conditionModifiers` (caller-
+ *   aggregated; H3-09). The resolver applies the attack-relevant subset:
+ *   Blinded accuracy penalty + Sure-Hit loss (5+), Sickened/Calcification
+ *   stat mods (Power/Focus), Illumination accuracy bonus, Offstep, Stagger
+ *   evasion penalty, Sunder/Petrify guard delta, Expose crit-threshold
+ *   reduction, Soaked incoming damage bonus. Derived-stat conditions
+ *   (Rooted/Slowed/Prone/...) stay caller state.
+ *
  * Defender values (`evasion`, `dodgeEvasion`, `guard`, `blockGuard`) are the
  * derived stats from computeLyrianDerivedStats (P3.2) or the two-value
  * statblock printout ("Dodge: a / b", "Guard: a / b").
@@ -120,6 +129,7 @@ import seedrandom from 'seedrandom';
 import { isTrueDamage, matchesDamageType } from '../../schema/damage.js';
 import { applyModifiers, halve, roundDown, type LyrianModifier } from '../lyrian/rules-math.js';
 import type { LyrianAttackType } from '../lyrian/weapons.js';
+import type { LyrianConditionModifiers } from './lyrian-conditions.js';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -172,6 +182,12 @@ export interface LyrianAttackAttackerInput {
     damageModifiers?: readonly LyrianModifier[];
     keywords?: LyrianAttackKeywords;
     /**
+     * P6.9 (H3-09): aggregated condition modifiers on the ATTACKER
+     * (aggregateConditionModifiers — the caller aggregates). Blinded accuracy
+     * penalty + Sure-Hit loss (5+), Sickened/Calcification stat mods.
+     */
+    conditionModifiers?: LyrianConditionModifiers;
+    /**
      * Weapon-group damage profile (P8.4 resolveWeaponAttackProfile) — preferred
      * over the attack-type base profile when the caller resolved one: the
      * improvised ("2d4" no Power / "2d6 + Power"), unproficient-unarmed (flat
@@ -200,6 +216,13 @@ export interface LyrianAttackDefenderInput {
     immunities?: readonly string[];
     /** Flat damage reductions per type ("damage reduction effects"). */
     damageReductions?: readonly { type: string; amount: number }[];
+    /**
+     * P6.9 (H3-09): aggregated condition modifiers on the DEFENDER
+     * (aggregateConditionModifiers — the caller aggregates). Stagger evasion
+     * penalty, Sunder/Petrify guard delta, Expose crit-threshold reduction,
+     * Soaked incoming damage bonus, Illumination accuracy bonus, Offstep.
+     */
+    conditionModifiers?: LyrianConditionModifiers;
     /** Full cover: sure-hit attacks automatically miss against it. */
     inFullCover?: boolean;
 }
@@ -229,7 +252,9 @@ export interface LyrianAttackAccuracyBreakdown {
     /** Focus contribution (precise: 2 × Focus). */
     focusBonus: number;
     accuracyBonus: number;
-    /** roll + focusBonus + accuracyBonus (null when no roll). */
+    /** Blinded penalty subtracted from the accuracy total (P6.9). */
+    accuracyPenalty: number;
+    /** roll + focusBonus + accuracyBonus - accuracyPenalty (null when no roll). */
     total: number | null;
     /** Evasion actually compared against (dodge evasion on Dodge; Lock On undoes the dodge bonus). */
     targetEvasion: number;
@@ -262,6 +287,8 @@ export interface LyrianAttackResistanceBreakdown {
     vulnerable: boolean;
     /** Sum of matching flat reductions. */
     flatReduction: number;
+    /** Soaked-style incoming damage bonus applied after resistance (P6.9). */
+    incomingBonus: number;
     /** Damage after the resistance step. */
     after: number;
 }
@@ -372,21 +399,44 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
     const { rollD20, rollDie } = createRollers(input);
     const breakdown: string[] = [];
 
+    // --- P6.9 condition modifiers (aggregateConditionModifiers, caller-aggregated)
+    const attackerMods = attacker.conditionModifiers;
+    const defenderMods = defender.conditionModifiers;
+    // "When making a roll that uses Focus, Power, Agility or Toughness, they
+    // are treated as 1 lower" (Sickened/Calcification) — the stats this
+    // resolver consumes are Focus (accuracy) and Power (damage).
+    const attackerPower = attackerMods?.statModifiers.power !== undefined
+        ? applyModifiers(attacker.power, attackerMods.statModifiers.power)
+        : attacker.power;
+    const attackerFocus = attackerMods?.statModifiers.focus !== undefined
+        ? applyModifiers(attacker.focus, attackerMods.statModifiers.focus)
+        : attacker.focus;
+
     breakdown.push(
         `Reaction: ${reaction === 'none' ? 'none — the attack resolves as normal' : reaction} ` +
             `(Dodge/Block cost 1 RP each — paid by the caller)`,
     );
 
     // --- 1. Accuracy check -------------------------------------------------
-    const focusBonus = attacker.attackType === 'precise' ? attacker.focus * 2 : attacker.focus;
-    const accuracyBonus = attacker.accuracyBonus ?? 0;
-    const sureHit = keywords.sureHit === true;
+    const focusBonus = attacker.attackType === 'precise' ? attackerFocus * 2 : attackerFocus;
+    // Blinded: "-X penalty to their accuracy rolls". Illumination (a defender
+    // condition): "the next attack against you gets a X bonus to the accuracy
+    // roll" — both fold into the same situational-bonus slot.
+    const accuracyPenalty = attackerMods?.accuracyPenalty ?? 0;
+    const accuracyBonus = (attacker.accuracyBonus ?? 0)
+        + (defenderMods?.illuminationAccuracyBonus ?? 0)
+        - accuracyPenalty;
+    // "Blinded for 5 or higher ... cannot gain Sure Hit on their attacks."
+    const sureHit = keywords.sureHit === true && attackerMods?.blindedBlocksSureHit !== true;
 
     // The evasion the accuracy total is compared against. Dodge boosts it
     // ("Dodge increases the Evasion of a character by 13"); Lock On ignores
     // that bonus; Lockstep still lets the target dodge like normal.
-    const targetEvasion =
-        reaction === 'dodge' && !keywords.lockOn ? defender.dodgeEvasion : defender.evasion;
+    // Stagger: "evasion reduced by X" (P6.9).
+    const evasionPenalty = defenderMods?.evasionPenalty ?? 0;
+    const targetEvasion = Math.max(0,
+        (reaction === 'dodge' && !keywords.lockOn ? defender.dodgeEvasion : defender.evasion)
+        - evasionPenalty);
 
     let roll: number | null = null;
     let total: number | null = null;
@@ -413,10 +463,11 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
             cause = keywords.lockOn
                 ? `lock on — dodge bonus ignored; ${hit ? 'matches' : 'below'} base Evasion`
                 : `dodge — accuracy total ${hit ? 'meets or surpasses' : 'below'} the boosted Dodge Evasion`;
-        } else if (keywords.lockstep) {
+        } else if (keywords.lockstep || defenderMods?.offstep === true) {
             // "This attack always matches the target's base evasion."
+            // Offstep (P6.9): "attacks against you always match your base evasion".
             hit = true;
-            cause = 'lockstep — always matches the target base evasion';
+            cause = (keywords.lockstep ? 'lockstep' : 'offstep') + ' — always matches the target base evasion';
         } else {
             hit = total >= targetEvasion;
             cause = `accuracy total ${hit ? 'meets or surpasses' : 'below'} Evasion`;
@@ -437,7 +488,10 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
     // threshold and stacks with Keen.
     const critThreshold = Math.max(
         1,
-        20 - (keywords.keen === true ? 1 : 0) - Math.max(0, keywords.expose ?? 0),
+        20 - (keywords.keen === true ? 1 : 0) - Math.max(0, keywords.expose ?? 0)
+            // Expose condition on the target (P6.9): "the target's crit
+            // threshold is reduced by the expose value" — stacks with the keyword.
+            - (defenderMods?.critThresholdReduction ?? 0),
     );
     const critical = roll !== null && hit && reaction !== 'block' && roll >= critThreshold;
     if (critical) {
@@ -469,7 +523,7 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
             diceTotal += die;
         }
     }
-    const powerBonus = profile.powerMultiplier * attacker.power;
+    const powerBonus = profile.powerMultiplier * attackerPower;
     const flatDamage = profile.flatDamage ?? 0;
     const rolledDamage = diceTotal + powerBonus + flatDamage;
     const modifiers = attacker.damageModifiers ?? [];
@@ -506,20 +560,27 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
         guard.applied = true;
         let value: number;
         let source: string;
+        // Sunder: "guard reduced by X"; Petrify: "+10 guard" (P6.9 aggregate
+        // guardDelta; never below 0).
+        const guardDelta = defenderMods?.guardDelta ?? 0;
         if (reaction === 'block') {
             if (keywords.blockCrush === true) {
                 // "Block Crush attacks ignore any additional Guard gained from
                 // the Block action" — the normal Guard applies instead. The
                 // Block action was still used (auto-hit, no crit, min-0 floor).
-                value = defender.guard;
+                value = defender.guard + guardDelta;
                 source = 'block crush — ignores the additional Guard gained from the Block action (normal Guard)';
             } else {
-                value = defender.blockGuard;
+                value = defender.blockGuard + guardDelta;
                 source = 'block — Guard (Block) = 2 x Toughness + Armor Block Value + shield block bonus';
             }
         } else {
-            value = defender.guard;
+            value = defender.guard + guardDelta;
             source = 'normal guard (equipment value + Toughness)';
+        }
+        if (guardDelta !== 0) {
+            value = Math.max(0, value);
+            source += `; P6.9 condition guard delta ${guardDelta > 0 ? '+' : ''}${guardDelta}`;
         }
         if (keywords.fullPierce === true) {
             value = 0;
@@ -537,7 +598,7 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
         // Cannot reduce guard below 0." Precise attacks carry it implicitly.
         const pinpoint = keywords.pinpoint === true || attacker.attackType === 'precise';
         if (pinpoint && value > 0) {
-            const ignored = Math.min(value, attacker.focus);
+            const ignored = Math.min(value, attackerFocus);
             value -= ignored;
             source += `; pinpoint — ignores ${ignored} Guard points equal to Focus (never below 0)`;
         }
@@ -563,6 +624,11 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
     const vulnerabilities = defender.vulnerabilities ?? [];
     const immunities = defender.immunities ?? [];
     const reductions = defender.damageReductions ?? [];
+    // Soaked (P6.9): "takes X additional damage when taking Lightning damage"
+    // — additive after the resistance step (type-hierarchical matching).
+    const incomingBonus = (defenderMods?.incomingDamageBonus ?? [])
+        .filter((bonus) => matchesDamageType(damageType, bonus.type))
+        .reduce((sum, bonus) => sum + bonus.amount, 0);
     const resistance: LyrianAttackResistanceBreakdown = {
         damageType,
         trueDamage,
@@ -572,6 +638,7 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
         flatReduction: reductions
             .filter((reduction) => matchesDamageType(damageType, reduction.type))
             .reduce((sum, reduction) => sum + reduction.amount, 0),
+        incomingBonus,
         after: 0,
     };
     let afterResistance = 0;
@@ -586,6 +653,7 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
             if (resistance.resistant) current = halve(current);
             if (resistance.vulnerable) current *= 2;
             current = Math.max(0, current - resistance.flatReduction);
+            current += resistance.incomingBonus;
         }
         afterResistance = current;
         resistance.after = current;
@@ -593,7 +661,9 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
     breakdown.push(
         `Resistance (${damageType}${trueDamage ? ', true damage' : ''}): ` +
             `immune=${resistance.immune} resistant=${resistance.resistant} vulnerable=${resistance.vulnerable} ` +
-            `flat=${resistance.flatReduction} -> ${resistance.after}`,
+            `flat=${resistance.flatReduction}` +
+            (resistance.incomingBonus > 0 ? ` soaked=+${resistance.incomingBonus}` : '') +
+            ` -> ${resistance.after}`,
     );
 
     // --- 6. Crushing floor --------------------------------------------------
@@ -601,9 +671,9 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
     // Power." Judged on the damage dealt so far (before pool absorption).
     let dealtDamage = afterResistance;
     let crushingMinimum: number | null = null;
-    if (hit && keywords.crushing === true && reaction !== 'block' && dealtDamage < attacker.power) {
-        crushingMinimum = attacker.power;
-        dealtDamage = attacker.power;
+    if (hit && keywords.crushing === true && reaction !== 'block' && dealtDamage < attackerPower) {
+        crushingMinimum = attackerPower;
+        dealtDamage = attackerPower;
         breakdown.push(`Crushing: unblocked hit — minimum damage raised to Power ${crushingMinimum}`);
     }
 
@@ -666,6 +736,7 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
             roll,
             focusBonus,
             accuracyBonus,
+            accuracyPenalty,
             total,
             targetEvasion,
             hit,

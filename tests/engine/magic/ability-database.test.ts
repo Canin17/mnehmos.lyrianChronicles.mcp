@@ -34,6 +34,7 @@ import {
     registerCustomAbility,
     unregisterCustomAbility,
     clearCustomAbilities,
+    registerPresetEnemyAbilities,
     type AbilityFilter,
     type CustomAbilityInput,
 } from '../../../src/engine/magic/ability-database';
@@ -413,5 +414,80 @@ describe('ability-database custom abilities', () => {
         expect(listAbilities({ custom: true } as AbilityFilter)).toHaveLength(1);
         clearCustomAbilities();
         expect(listAbilities({ custom: true } as AbilityFilter)).toHaveLength(0);
+    });
+});
+
+// ---------------------------------------------------------------------------
+// Preset enemy ability registration (BUG-09 / H3-10)
+// ---------------------------------------------------------------------------
+//
+// The Fort Caen bestiary (src/data/creature-presets.ts) prints 33 distinct
+// ability names; only Stratagem: Lightning resolves through the runtime
+// catalog. registerPresetEnemyAbilities() registers the rest so combat
+// use_ability can resolve them like any other ability.
+
+describe('preset enemy ability registration (BUG-09 / H3-10)', () => {
+    afterEach(() => clearCustomAbilities());
+
+    it('registers the Fort Caen bestiary abilities the catalog lacks', () => {
+        // 33 distinct preset ability names; Stratagem: Lightning is the only
+        // one the runtime catalog already resolves (the catalog record wins).
+        expect(registerPresetEnemyAbilities()).toBe(32);
+
+        const regen = getAbility('Regeneration');
+        expect(regen).toBeDefined();
+        expect(regen!.custom).toBe(true);
+        expect(regen!.kind).toBe('true');
+        expect(getTrueAbility('Regeneration')!.ability.description).toContain('heal yourself');
+
+        expect(getAbility('Isolated Strike')).toBeDefined();
+        expect(getAbility('Gobbo Throw Rock')).toBeDefined();
+        expect(getAbility('Stab & Run')).toBeDefined();
+        expect(getAbility('Die for me')).toBeDefined();
+    });
+
+    it('parses the printed cost strings into discrete AP/RP/Mana costs', () => {
+        registerPresetEnemyAbilities();
+        // "1 AP, 1 Mana" (Regeneration)
+        expect(getTrueAbility('Regeneration')!.ability.apCost).toBe(1);
+        expect(getTrueAbility('Regeneration')!.ability.manaCost).toBe(1);
+        // "2 AP, 1 Mana" (Stab & Run)
+        expect(getTrueAbility('Stab & Run')!.ability.apCost).toBe(2);
+        expect(getTrueAbility('Stab & Run')!.ability.manaCost).toBe(1);
+        // "0 RP" (Die for me)
+        expect(getTrueAbility('Die for me')!.ability.rpCost).toBe(0);
+        // "2 AP, 2 Mana" (Astra Nova)
+        expect(getTrueAbility('Astra Nova')!.ability.apCost).toBe(2);
+        expect(getTrueAbility('Astra Nova')!.ability.manaCost).toBe(2);
+        // null cost (Hardened Skin Mutation) stays null
+        expect(getTrueAbility('Hardened Skin Mutation')!.ability.apCost).toBeNull();
+    });
+
+    it('carries the printed keywords (Sure Hit / Full Pierce drive P6.5 detection)', () => {
+        registerPresetEnemyAbilities();
+        expect(getTrueAbility('Isolated Strike')!.ability.keywords).toEqual(
+            expect.arrayContaining(['Full-Pierce', 'Sure Hit']),
+        );
+    });
+
+    it('keeps catalog-resolvable names on the catalog record', () => {
+        registerPresetEnemyAbilities();
+        const stratagem = getTrueAbility('Stratagem: Lightning')!;
+        expect(stratagem.custom).toBe(false);
+        expect(stratagem.ability.keywords).toContain('encounter-start');
+    });
+
+    it('is idempotent; clearCustomAbilities allows re-registration', () => {
+        expect(registerPresetEnemyAbilities()).toBe(32);
+        expect(registerPresetEnemyAbilities()).toBe(0);
+        clearCustomAbilities();
+        expect(getAbility('Regeneration')).toBeUndefined();
+        expect(registerPresetEnemyAbilities()).toBe(32);
+    });
+
+    it('duplicate preset names register once — first roster entry wins', () => {
+        registerPresetEnemyAbilities();
+        // hobgoblin_fighter prints "(17)"; hobgoblin_tactician prints "(20)".
+        expect(getTrueAbility('Regeneration')!.ability.description).toContain('(17)');
     });
 });

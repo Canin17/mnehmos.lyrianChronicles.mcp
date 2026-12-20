@@ -30,14 +30,20 @@
 import {
     resolveLyrianAbility,
     resolveLyrianSave,
+    detectAttackIntent,
     type LyrianAbilityResolution,
 } from '../../../src/engine/magic/ability-resolver';
 import {
     clearCustomAbilities,
     registerCustomAbility,
+    getAbility,
 } from '../../../src/engine/magic/ability-database';
 import { findLyrianKeyword, getLyrianCatalog } from '../../../src/content/lyrian-catalog';
 import type { LyrianAttackDefenderInput } from '../../../src/engine/combat/lyrian-attack-resolver';
+import {
+    aggregateConditionModifiers,
+    type ActiveLyrianCondition,
+} from '../../../src/engine/combat/lyrian-conditions';
 
 // ---------------------------------------------------------------------------
 // Fixtures pinned from config/lyrian-v0.13.3-runtime.json (v0.13.3 corpus)
@@ -850,5 +856,65 @@ describe('resolveLyrianAbility custom abilities', () => {
         expect(result.attacks![0]!.attack.accuracy.roll).toBe(15);
         expect(result.attacks![1]!.attack.accuracy.roll).toBe(15);
         expect(result.attacks![0]!.attack.resistance.damageType).toBe('fire');
+    });
+});
+
+// ---------------------------------------------------------------------------
+// FIX-H4 — attack intent detection (BUG-06 gating) + P6.9 condition
+// modifier forwarding (H3-09)
+// ---------------------------------------------------------------------------
+
+describe('detectAttackIntent (BUG-06 gating)', () => {
+    it('attack text/keywords read as attack intent; buffs and stratagems do not', () => {
+        expect(detectAttackIntent(getAbility('Fireball'))).toBe(true);
+        expect(detectAttackIntent(getAbility('Arcane Blast'))).toBe(true);
+        expect(detectAttackIntent(getAbility('Stratagem: Lightning'))).toBe(false);
+        expect(detectAttackIntent(getAbility('Arcane Barrier'))).toBe(false);
+        expect(detectAttackIntent(getAbility('Definitely Not An Ability'))).toBe(false);
+        expect(detectAttackIntent(undefined)).toBe(false);
+    });
+});
+
+describe('P6.9 condition modifiers forwarded into attack resolution (H3-09)', () => {
+    const conditionMods = (conditions: ActiveLyrianCondition[]) => aggregateConditionModifiers(conditions);
+
+    it('caster condition modifiers reach the attacker (Sickened: Power/Focus -1)', () => {
+        const result = resolveLyrianAbility({
+            ability: 'Arcane Blast',
+            caster: {
+                ...CASTER,
+                conditionModifiers: conditionMods([{ id: 'sickened', value: 0 }]),
+            },
+            ap: 1,
+            mana: 3,
+            targets: [{ id: 't1', defender: defender() }],
+            rollD20: () => 15,
+            rollDie: () => 4,
+        });
+        expect(result.valid).toBe(true);
+        const attack = result.attacks![0]!.attack;
+        expect(attack.accuracy.focusBonus).toBe(2); // Focus 3 - 1
+        expect(attack.powerBonus).toBe(6);          // 2 x (Power 4 - 1)
+        expect(attack.rolledDamage).toBe(22);      // 4x4 dice + 6
+        expect(attack.accuracy.total).toBe(17);    // 15 + 2
+    });
+
+    it('target defender condition modifiers reach the defender (Stagger: evasion -5)', () => {
+        const result = resolveLyrianAbility({
+            ability: 'Arcane Blast',
+            caster: CASTER,
+            ap: 1,
+            mana: 3,
+            targets: [{
+                id: 't1',
+                defender: defender({
+                    conditionModifiers: conditionMods([{ id: 'stagger', value: 5 }]),
+                }),
+            }],
+            rollD20: () => 15,
+            rollDie: () => 4,
+        });
+        expect(result.valid).toBe(true);
+        expect(result.attacks![0]!.attack.accuracy.targetEvasion).toBe(7); // 12 - 5
     });
 });

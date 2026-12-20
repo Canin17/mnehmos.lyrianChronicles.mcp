@@ -50,10 +50,12 @@
 import {
     CombatEngine,
     type CombatActionResult,
+    type CombatParticipant,
     type CombatState
 } from '../../engine/combat/engine.js';
-import { resolveLyrianAbility } from '../../engine/magic/ability-resolver.js';
-import { getAbility } from '../../engine/magic/ability-database.js';
+import { resolveLyrianAbility, detectAttackIntent } from '../../engine/magic/ability-resolver.js';
+import { getAbility, registerPresetEnemyAbilities } from '../../engine/magic/ability-database.js';
+import { aggregateConditionModifiers } from '../../engine/combat/lyrian-conditions.js';
 import { startConcentration } from '../../engine/magic/concentration.js';
 import { createAura, replaceDomainAurasAtLocation } from '../../engine/magic/aura.js';
 import { AuraRepository } from '../../storage/repos/aura.repo.js';
@@ -101,11 +103,38 @@ export function executeLyrianAbilityUse(
         throw new Error('use_ability requires abilityName (or spellName via the cast_spell alias)');
     }
 
-    // --- Targets: declared ids, else every other participant (AoE default) --
+    // --- Ability lookup (P7.1) + preset enemy abilities (BUG-09 / H3-10) ----
+    // The Fort Caen bestiary's printed abilities (Regeneration, Isolated
+    // Strike, Die for me, ...) live in LYRIAN_ENEMY_PRESETS, not the runtime
+    // catalog — register them so getAbility/validate resolve them like any
+    // other ability (idempotent; catalog-resolvable names keep the catalog).
+    registerPresetEnemyAbilities();
+    const abilityEntry = getAbility(abilityQuery);
+
+    // --- Attack intent (BUG-06 / H3-05) -------------------------------------
+    // The attack spec is declared ONLY when the GM declared attack fields or
+    // the ability's own text/keywords read as an attack. The old always-present
+    // (even if all-undefined) attack object forced EVERY ability onto the
+    // attack path — Stratagem: Lightning and Arcane Barrier "attacked" their
+    // own targets and earned phantom defaulting warnings.
+    const attackDeclared = input.attackType !== undefined
+        || input.damageType !== undefined
+        || input.attackCount !== undefined
+        || input.isTwoHanded !== undefined;
+    const attackIntent = attackDeclared || detectAttackIntent(abilityEntry);
+
+    // --- Targets: declared ids win; else faction-aware defaults (H3-06) -----
+    // Attacks default to the ENEMY side (no friendly fire); buffs/support
+    // default to ALLIES — the actor included ("All allied units (including
+    // yourself)" — Stratagem: Lightning; mirrors the aura.ts ally rule).
     const declaredIds = input.targetIds ?? (input.targetId ? [input.targetId] : []);
+    const isAllyOfActor = (participant: CombatParticipant) =>
+        (participant.isEnemy ?? false) === (actor.isEnemy ?? false);
     const targets = declaredIds.length > 0
         ? declaredIds.map(id => findParticipant(state, id))
-        : state.participants.filter(p => p.id !== actor.id);
+        : attackIntent
+            ? state.participants.filter(participant => !isAllyOfActor(participant))
+            : state.participants.filter(isAllyOfActor);
 
     const db = getDb();
     const concentrationRepo = new ConcentrationRepository(db);
@@ -132,7 +161,7 @@ export function executeLyrianAbilityUse(
     // --- Resolve (P7.1-P7.3) -------------------------------------------------
     // The resolver keys the participant's Half Rapid record by ability slug;
     // halfRapidKey also names this ability's upkeep registration.
-    const halfRapidKey = getAbility(abilityQuery)?.ability.slug ?? abilityQuery;
+    const halfRapidKey = abilityEntry?.ability.slug ?? abilityQuery;
     const dice = engine.lyrianDice();
     const resolution = resolveLyrianAbility({
         ability: abilityQuery,
@@ -153,16 +182,19 @@ export function executeLyrianAbilityUse(
         caster: {
             power: actor.mainStats?.power ?? 0,
             focus: actor.mainStats?.focus ?? 0,
-            potencyBonus: input.potencyBonus
+            potencyBonus: input.potencyBonus,
+            // P6.9 (H3-09): the actor's active conditions modify the attack
+            // (Blinded accuracy, Sickened stats, ...) via the aggregate.
+            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? [])
         },
         overchargeAp: input.overchargeAp,
         overchargeMana: input.overchargeMana,
-        attack: {
+        attack: attackDeclared ? {
             attackType: input.attackType,
             damageType: input.damageType,
             attackCount: input.attackCount,
             isTwoHandedMelee: input.isTwoHanded
-        },
+        } : undefined,
         activeConcentration,
         activeExclusiveAbilities,
         targets: targets.map(target => ({
@@ -177,7 +209,10 @@ export function executeLyrianAbilityUse(
                 tempHp: target.tempHp ?? 0,
                 resistances: target.resistances,
                 vulnerabilities: target.vulnerabilities,
-                immunities: target.immunities
+                immunities: target.immunities,
+                // P6.9 (H3-09): the target's active conditions modify this
+                // attack (Stagger evasion, Sunder guard, Expose crit, Soaked).
+                conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? [])
             },
             toughness: target.mainStats?.toughness ?? 0
         })),
@@ -359,6 +394,7 @@ export function executeLyrianAbilityUse(
             hpAfter: entry.attack.hpAfter
         })),
         targeting: resolution.targeting,
+        targetIds: targets.map(target => target.id),
         persistentEffects: persistent,
         registeredEffects: registered,
         warnings: resolution.warnings,
@@ -375,6 +411,7 @@ export function executeLyrianAbilityUse(
     if (resolution.familyKey) {
         output += `Upgrade family: ${resolution.familyKey} (once per round — upgraded abilities count as the same ability)\n`;
     }
+    output += `Targets: ${targets.map(target => `${target.name} (${target.id})`).join(', ') || '(none)'}\n`;
     output += resolution.breakdown.map(line => `  • ${line}`).join('\n') + '\n';
     if (resolution.warnings.length > 0) {
         output += `⚠️ ${resolution.warnings.join('\n⚠️ ')}\n`;
