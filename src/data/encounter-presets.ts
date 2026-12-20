@@ -929,6 +929,68 @@ export const LYRIAN_ENCOUNTER_PRESETS: Record<string, LyrianEncounterPreset> = {
     },
 
     // ─────────────────────────────────────────────────────────────────────────
+    // THE WEB OF LIES MODULE — docs/the-web-of-lies/the-web-of-lies-bootstrap.json
+    // ─────────────────────────────────────────────────────────────────────────
+    //
+    // Beginner-level one-shot: engine anchor party SC 1000 (danger F) — the
+    // Adventure Information grants "1000 EXP, 3 Interlude Points, 3000 Clim,
+    // and 300 EXP for Breakthroughs" to characters without one. The module
+    // prints per-monster danger levels (F/E/C); the encounter presets carry
+    // the party-band convention (Fort Caen F at SC 1000, Skywrecked C at
+    // SC 5000). Difficulty = the roster's party-balance cost for a 4-PC
+    // party at the preset's own SC (the suite pins that invariant).
+    giant_spider_ambush: {
+        id: 'giant_spider_ambush',
+        name: 'Giant Spider Ambush',
+        description: 'The Web of Lies Part 1: during the exploration tasks the party is ambushed by giant spiders descending from the ceiling webs. Printed composition: two Giant Spiders, two Armored Spiders, and one Astral Spider (the dice alternative: 2d4+4 Giant Spiders, minimum of six, up to a maximum of 9 per the GM tip). Roll 1d100 each time the party begins a task; 50 or higher triggers the ambush (once per adventure).',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'easy',
+        sourceSceneId: 'scene-3-giant-spider-ambush',
+        participants: [
+            { template: 'gigas_arachnidia', count: 2 },
+            { template: 'armored_spider', count: 2 },
+            { template: 'astral_spider', count: 1 },
+        ],
+        encounterStart: 'The spiders descend from the ceiling. The party is positioned inside a 15Wx15L box in the middle of the battlemap (The Spider Cave 18Wx18Lx6H); the spiders appear within 20 feet on an ambush (30 feet upon being spotted), positioned in (A), (B), (C), (D), (E), and (F). Haldren Valeryn and Enri Maruege are inside the box; if Enri followed instead of joining, she is positioned 15 feet near any giant spider and screams when they attack, revealing her presence on her initiative. Upon slaying the spiders, Gather Parts yields Armor (Spidersilk) modifications for the entire party.',
+        tags: ['the-web-of-lies', 'spider', 'ambush', 'cave', 'ceiling'],
+        narrativeHook: 'You hear skittering in the distance, sending a chill down your spine. Suddenly, the air grows heavy as large shadows cascade over the party. Looking up, you watch in horror as giant spiders descend from the ceiling.',
+    },
+
+    resting_camp_assassin: {
+        id: 'resting_camp_assassin',
+        name: 'The Resting Camp Ambush',
+        description: 'The Web of Lies Part 1: during the rest camp after the tasks, Rudell Farhant — the assassin from the Assassin\'s Guild in Telsin — ambushes Haldren (Malias Cain) while the party reacts. She is more focused on taking down Haldren than engaging the party: she will fight, chase, and even deceive to achieve her goal, and will surrender upon being reduced to below 20 HP.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'easy',
+        sourceSceneId: 'scene-4-resting-camp-ambush',
+        participants: [
+            { template: 'assassin', count: 1 },
+        ],
+        encounterStart: 'Rudell begins her turn by throwing a Flashbang Flask at the group, followed by a Smoke Flask at her feet, vanishing into the cloud — fighting with her Thermal Vision and Snake-Poison-coated Saboteur Thread Daggers. "Tsk. Get out of my way!" She will surrender upon being reduced to below 20 HP. A group DC 15 Cunning (Stealth) check lets the party hide (slip away or counterattack).',
+        tags: ['the-web-of-lies', 'assassin', 'ambush', 'camp', 'telsin'],
+        narrativeHook: 'Just as you are about to set up camp, you hear the panicked shouts of Haldren in the distance, "Help! I\'m under attack!". Following his screams, you see him being pursued by a blurry figure. What are all of you doing?',
+    },
+
+    chasm_of_malice: {
+        id: 'chasm_of_malice',
+        name: 'The Chasm Of Malice',
+        description: 'The Web of Lies climax: Malias Cain (the summoner) is protected by three Giant Spiders at the Chasm Of Malice (25Wx25Lx6H). He demands the party drop everything, summons more spiders as the confrontation escalates (increasing their numbers from the initial four to five), and transforms into the Arachnera when overly agitated. Seeded roster: the printed opening formation (Animal Summoner + 3 Giant Spiders); the GM swaps in the arachnera template on the transformation.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'easy',
+        sourceSceneId: 'scene-6-chasm-of-malice',
+        participants: [
+            { template: 'animal_summoner', count: 1 },
+            { template: 'gigas_arachnidia', count: 3 },
+        ],
+        encounterStart: '"I am sorry, but I can\'t let you leave. Drop everything you have and you can all walk away." Malias Cain does not attack the characters until they refuse his demands. Caught In The Web: he attempts to summon as many Giant Spiders as he can while avoiding direct confrontation, increasing their numbers from the initial four to five. Curse Of Arachnera (DC 20 Presence Negotiation): regardless of success or failure he becomes overly agitated, chokes on his own blood, and — if further agitated — transforms into the Arachnera (swap in the arachnera template; she opens with Webbing, then Venom Bite / Pincer Attack). If the party flees instead, run the great-escape Skill Encounter.',
+        tags: ['the-web-of-lies', 'summoner', 'arachnera', 'climax', 'chasms', 'webs'],
+        narrativeHook: 'Suddenly, horrifying screeches echo around you, as these giant spiders just emerge out from the shadows. They stop right next to Haldren as if awaiting for his commands.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
     // BANDITS
     // ─────────────────────────────────────────────────────────────────────────
     bandit_roadblock: {

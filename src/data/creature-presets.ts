@@ -1362,6 +1362,17 @@ export interface LyrianEnemyPreset {
  *     (Grunt). Inserted AFTER the bandit staples so the 'bandit' archetype
  *     still resolves to bandit_grunt.
  *
+ * The Web Of Lies module (verbatim from the-web-of-lies-bootstrap.json
+ * `bestiary`; beginner-level one-shot — engine anchor party SC 1000 →
+ * danger F; the module prints per-monster danger levels F/E/C which ride
+ * on the presets as printed):
+ *   - gigas_arachnidia / armored_spider / astral_spider / hunter_spider
+ *     (spiders; the Giant Spider takes the printed species name because
+ *     the 5e-anchored giant_spider staple owns that key), rogue /
+ *     assassin / animal_summoner (humanoid generics), arachnera (Boss).
+ *     Inserted AFTER the beast staples so the 'beast' archetype still
+ *     resolves to dire_wolf.
+ *
  * Staples span tiers and danger ranks; catalog-anchored stats note their
  * Mount item source. Insertion order matters: archetypes resolve to the
  * first roster member of their category, and `listLyrianEnemyPresets`
@@ -2026,6 +2037,453 @@ export const LYRIAN_ENEMY_PRESETS: Record<string, LyrianEnemyPreset> = {
             },
         ],
         tactics: 'Dive onto the softest target from altitude; never stay within reach of two heroes.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // THE WEB OF LIES MODULE — docs/the-web-of-lies/the-web-of-lies-bootstrap.json `bestiary`
+    // ─────────────────────────────────────────────────────────────────────────
+    //
+    // The module's 8 monster stat blocks, verbatim. Beginner-level one-shot:
+    // engine anchor party SC 1000 (danger F) — the Adventure Information
+    // grants "1000 EXP, 3 Interlude Points, 3000 Clim, and 300 EXP for
+    // Breakthroughs" to characters without one. Printed danger levels ride
+    // per-monster (F/E/C exactly as printed). Printed blocks stay verbatim
+    // even where they sit outside the tier bands (Rogue 11 < 13 grunt floor,
+    // Animal Summoner 17 < 18 heroic floor, Arachnera 20 < 22 boss floor —
+    // generateLyrianEnemy redistributes to the bands; the printed block
+    // rides in `printed`). The module prints no equipment lines for the
+    // monsters — natural weapons ride in the abilities.
+    //
+    // Inserted AFTER the beast staples so 'beast' still resolves to
+    // dire_wolf and 'bandit' to bandit_grunt. The Giant Spider takes the
+    // module's printed species name (Gigas Arachnidia) as its id because
+    // the 5e-anchored `giant_spider` staple already owns that key.
+    gigas_arachnidia: {
+        id: 'gigas_arachnidia',
+        name: 'Giant Spider',
+        sourceId: 'gigas-arachnidia',
+        category: 'beast',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'A large spider that preys on regular people. Webs prey from afar, then closes in for the venomous bite. Found underground or in caves where a broodmother has set up her lair. Strong against heavily armored enemies.',
+        mainStats: { power: 3, focus: 4, agility: 3, toughness: 4 },
+        subStats: { fitness: 3, cunning: 2, reason: 1, awareness: 2, presence: 1 },
+        size: 'large',
+        equipment: [],
+        abilities: [
+            {
+                name: 'Spider Climb',
+                cost: null,
+                keywords: [],
+                description: 'You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders.',
+            },
+            {
+                name: 'Poison Bite',
+                cost: '1 AP',
+                keywords: ['Full Pierce'],
+                description: 'You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead.',
+            },
+            {
+                name: 'Web Spray',
+                cost: '1 MP, 1 AP',
+                keywords: ['R00t'],
+                description: 'You make a Light attack against the target that deals no damage, but covers the target in webs. On hit, the target becomes rooted. This effect lasts until the target or an ally spends 4 AP to remove the webbing. If a creature rooted by this ability takes fire damage, the effect also disappears as the webs burn away.',
+            },
+        ],
+        tactics: 'The Giant Spider will attempt to Web Spray the closest target if it is not in melee range. Afterwards, it will move up and attack using poison bite whenever it can.',
+        lyrianKeywordRefs: ['full-pierce', 'root'],
+        printed: {
+            hp: 30, ap: 2, rp: 1, mana: 1, initiative: '+3',
+            dodge: '10 / 21', guard: '2 / 4',
+            lightAttack: '+4, 1d4+3', heavyAttack: '+4, 2d6+6',
+        },
+    },
+
+    armored_spider: {
+        id: 'armored_spider',
+        name: 'Armored Spider',
+        sourceId: 'armored-spider',
+        category: 'beast',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'A type of large spider that has evolved into having a thick armored carapace, giving it more bulk than other spider species. Found underground or in caves where a broodmother has set up her lair. Weak against Guard Crush attacks.',
+        mainStats: { power: 4, focus: 3, agility: 2, toughness: 4 },
+        subStats: { fitness: 3, cunning: 3, reason: 1, awareness: 2, presence: 1 },
+        size: 'large',
+        equipment: [],
+        abilities: [
+            {
+                name: 'Armored Chitin',
+                cost: null,
+                keywords: [],
+                description: 'When using the Block reaction, gain +5 guard (Added into the stats already).',
+            },
+            {
+                name: 'Spider Climb',
+                cost: null,
+                keywords: [],
+                description: 'You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders.',
+            },
+            {
+                name: 'Threatening',
+                cost: null,
+                keywords: [],
+                description: 'When making an opportunity attack, you are treated as having 4 higher Focus and Power.',
+            },
+            {
+                name: 'Defensive Curl',
+                cost: '1 RP',
+                keywords: ['Stance'],
+                description: 'You folds yourself, entering a defensive stance. While in this stance, you can use the Block reaction for 0 RP. You cannot willingly end the stance and cannot make reaction attacks while on it. The stance lasts until the end of the current creature\'s turn.',
+            },
+            {
+                name: 'Poison Bite',
+                cost: '1 AP',
+                keywords: ['Full Pierce'],
+                description: 'You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead.',
+            },
+        ],
+        tactics: 'The armored spider will move up and attacks the nearest enemy target, using Poison Bite whenever it can. If it gets targeted by an attack it will use Defensive Curl, then use Block every time it can while the stance lasts.',
+        lyrianKeywordRefs: ['full-pierce', 'stance'],
+        printed: {
+            hp: 35, ap: 2, rp: 1, mana: 0, initiative: '+2',
+            dodge: '7 / 15', guard: '4 / 13',
+            lightAttack: '+3, 1d4+4', heavyAttack: '+3, 2d6+8',
+        },
+    },
+
+    astral_spider: {
+        id: 'astral_spider',
+        name: 'Astral Spider',
+        sourceId: 'astral-spider',
+        category: 'beast',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'A type of large spiders that has suffered from astral corruption, giving it teleportation abilities. Found underground or in caves where a broodmother has set up her lair. Weak against Detection Abilities.',
+        mainStats: { power: 4, focus: 4, agility: 4, toughness: 2 },
+        subStats: { fitness: 2, cunning: 4, reason: 1, awareness: 2, presence: 1 },
+        size: 'large',
+        skills: { stealth: '+13' },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Shimmer S',
+                cost: null,
+                keywords: [],
+                description: 'You are permanently hidden until you attack or you are spotted with a perception check like normal (DC23).',
+            },
+            {
+                name: 'Spider Climb',
+                cost: null,
+                keywords: [],
+                description: 'You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders.',
+            },
+            {
+                name: 'Blink',
+                cost: '2 AP',
+                keywords: ['Spell', 'Teleport'],
+                description: 'You teleport to an empty space within range. The next basic Heavy attack you make has it AP cost reduced to 0.',
+            },
+            {
+                name: 'Poison Bite',
+                cost: '1 AP',
+                keywords: ['Full Pierce'],
+                description: 'You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead.',
+            },
+        ],
+        tactics: 'The Astral Spider will start hidden and remain hidden until an enemy has moved the range of its blink. When that happens, it will Blink onto that target, choosing the least armored one if multiple targets are available, and attack it. After that, it will use Poison Bite each time it can.',
+        lyrianKeywordRefs: ['spell', 'teleport', 'full-pierce'],
+        printed: {
+            hp: 25, ap: 2, rp: 1, mana: 0, initiative: '+4',
+            dodge: '11 / 23', guard: '1 / 2',
+            lightAttack: '+4, 1d4+4', heavyAttack: '+4, 2d6+8',
+        },
+    },
+
+    hunter_spider: {
+        id: 'hunter_spider',
+        name: 'Hunter Spider',
+        sourceId: 'hunter-spider',
+        category: 'beast',
+        // Module prints "Type: Heroic Insects" (plural as printed).
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'Human-sized arachnids that stalk their prey, ensnaring them in a binding web spray before lunging in for a venomous bite. Their potent toxin gradually weakens the victim, slowing their movements and wearing them down over time. 5x5 token size (medium monster). Strong against heavily armored enemies.',
+        mainStats: { power: 4, focus: 5, agility: 5, toughness: 4 },
+        subStats: { fitness: 5, cunning: 4, reason: 2, awareness: 4, presence: 2 },
+        size: 'medium',
+        skills: { perception: '+4', stealth: '+8' },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Spider Climb',
+                cost: null,
+                keywords: [],
+                description: 'You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders.',
+            },
+            {
+                name: 'Web Hunter',
+                cost: null,
+                keywords: [],
+                description: 'When attacking a target that is Slowed or Rooted by webs, you gain Lock-On on your basic Light and Heavy Attack.',
+            },
+            {
+                name: 'Venom Bite',
+                cost: '1 AP',
+                keywords: ['Full Pierce'],
+                description: 'You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead.',
+            },
+            {
+                name: 'Web Spray',
+                cost: '1 MP, 1 AP',
+                keywords: ['Root'],
+                description: 'You make a Light attack against the target that deals no damage, but covers the target in webs. On hit, the target becomes rooted. This effect lasts until the target or an ally spends 4 AP to remove the webbing. If a creature rooted by this ability takes fire damage, the effect also disappears as the webs burn away.',
+            },
+        ],
+        tactics: 'The Hunter Spider will first attempt to Web Spray the closest target if it\'s not in melee range. Afterwards, it will move up and attack them using its Venom Bite whenever it can.',
+        lyrianKeywordRefs: ['root', 'full-pierce'],
+        printed: {
+            hp: 50, ap: 4, rp: 5, mana: 3, initiative: '+5',
+            dodge: '12 / 25', guard: '2 / 4',
+            lightAttack: '+5, 1d4+4', heavyAttack: '+5, 2d6+8',
+        },
+    },
+
+    rogue: {
+        id: 'rogue',
+        name: 'Rogue',
+        sourceId: 'rogue',
+        category: 'bandit',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Shifty individuals that use trickery and dirty tactics to win battles; they exist in every race and society. The grunt version of the Assassin generic enemy. Strong against parties with low RP; weak against tanky parties.',
+        // Printed total 11 — below the 13 grunt floor; kept as printed.
+        mainStats: { power: 3, focus: 3, agility: 4, toughness: 1 },
+        subStats: { fitness: 3, cunning: 4, reason: 1, awareness: 2, presence: 2 },
+        skills: { stealth: '+9', perception: '+7', roguecraft: '+9' },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Evasive Rogue',
+                cost: null,
+                keywords: [],
+                description: 'You may use Evasive Maneuver for 0 RP instead of its normal cost.',
+            },
+            {
+                name: 'Evasive Maneuver',
+                cost: '1 RP',
+                keywords: [],
+                description: 'You move 5ft in any direction and do not trigger any Attacks of Opportunity from this movement.',
+            },
+            {
+                name: 'Devastating Strike',
+                cost: '1 AP',
+                keywords: ['Sure Hit', 'Full Pierce'],
+                description: 'You make a Light attack against the target. Requirement: Target must have 0 RP remaining.',
+            },
+            {
+                // Printed "o AP" (letter o) — kept verbatim.
+                name: 'Improved Feint',
+                cost: 'o AP',
+                keywords: [],
+                description: 'You do not provoke attacks of opportunity from the target.',
+            },
+        ],
+        tactics: 'Rogues aim for the backline, targeting enemy mages or archers. They can slip past the frontlines using Feint and can avoid enemy attacks by using their 0 RP evasive maneuver. If an enemy is at 0 RP, they can move to that enemy and use their Devastating Strike on them.',
+        lyrianKeywordRefs: ['sure-hit', 'full-pierce'],
+        printed: {
+            hp: 17, ap: 2, rp: 1, mana: 0, initiative: '+4',
+            dodge: '11 / 23', guard: '0 / 1',
+            lightAttack: '+3, 1d4+3', heavyAttack: '+3, 2d6+6',
+        },
+    },
+
+    assassin: {
+        id: 'assassin',
+        name: 'Assassin',
+        sourceId: 'assassin',
+        category: 'bandit',
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'While the original assassins come from the desert city of Telsin, the term has evolved since then: any stealthy individual who seeks to eliminate priority targets quickly and efficiently. They exist in the employ of all major nations, and people with a similar skill set are not hard to find in adventurer\'s guilds. The heroic version of the Rogue generic enemy. Strong against parties with low perception and low defense; weak against tanky parties.',
+        mainStats: { power: 5, focus: 5, agility: 6, toughness: 3 },
+        subStats: { fitness: 3, cunning: 8, reason: 2, awareness: 4, presence: 3 },
+        skills: { stealth: '+13', perception: '+15', acrobatics: '+8' },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Stealthy',
+                cost: null,
+                keywords: [],
+                description: 'You start the battle in stealth (10+Your stealth skill bonus) unless spotted or visible before the battle starts.',
+            },
+            {
+                name: 'Slippery',
+                cost: null,
+                keywords: [],
+                description: 'You may use the Disengage action for 0 AP.',
+            },
+            {
+                name: 'Backstab',
+                cost: '3 AP',
+                keywords: ['Sure Hit', 'Full Pierce'],
+                description: 'You make a Heavy attack against the target. Requirement: Target must be unaware of you.',
+            },
+            {
+                name: 'Devastating Strike',
+                cost: '1 AP',
+                keywords: ['Sure Hit', 'Full Pierce'],
+                description: 'You make a Light attack against the target. Requirement: Target must have 0 RP remaining.',
+            },
+            {
+                name: 'Evasive Maneuver',
+                cost: '1 RP',
+                keywords: [],
+                description: 'You move 5ft in any direction and do not trigger any Attacks of Opportunity from this movement.',
+            },
+        ],
+        tactics: 'Assassins aim for the backline, targeting enemy mages or archers. They aim to creep up while stealthed, then go in for a backstab. Once they\'re on a target, they will keep attacking that target, using Evasive Maneuver aggressively if needed. If they get swarmed, they will use the disengage action and retreat to wait for a better opportunity to strike again.',
+        lyrianKeywordRefs: ['sure-hit', 'full-pierce'],
+        printed: {
+            hp: 43, ap: 4, rp: 8, mana: 0, initiative: '+6',
+            dodge: '13 / 27', guard: '1 / 3',
+            lightAttack: '+5, 1d4+5', heavyAttack: '+5, 2d6+10',
+        },
+    },
+
+    animal_summoner: {
+        id: 'animal_summoner',
+        name: 'Animal Summoner (Spider Only)',
+        sourceId: 'animal-summoner',
+        category: 'bandit',
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'The process of animal summoning is usually done by Fae, but any mage can learn it if they are in tune with nature. The summoner shields itself behind summoned beasts and commands them from range. Weak against AoE attacks. Malias Cain (posing as Haldren Valeryn) is the module\'s Animal Summoner.',
+        // Printed total 17 — below the 18 heroic floor; kept as printed.
+        mainStats: { power: 4, focus: 4, agility: 5, toughness: 4 },
+        subStats: { fitness: 2, cunning: 3, reason: 3, awareness: 3, presence: 6 },
+        skills: { negotiation: '+11' },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Animal Shield',
+                cost: null,
+                keywords: [],
+                description: 'When a creature you summoned is within 5ft of you, you may change the target of any attack targeting you to that creature instead. Only works if the creature isn\'t already targeted as part of the attack.',
+            },
+            {
+                name: 'Summon Beast',
+                cost: '1 AP',
+                keywords: ['Summon'],
+                description: 'You summon a Wolf, Boar, Giant Spider or Cheetah (Chosen randomly). This creature is friendly to you and you may direct its actions in combat. It acts at initiative 0. It lasts until the end of the encounter, or until either your or its HP reaches 0 or lower, after which it immediately disappears.',
+            },
+            {
+                name: 'Empowered Beast',
+                cost: '1 MP, 1 AP',
+                keywords: [],
+                description: 'You empower a chosen animal, granting them +2 maximum AP and AP recovery until the end of the encounter. Requirement: Target must be summoned by you.',
+            },
+            {
+                name: 'Bestial Command',
+                cost: '3 AP',
+                keywords: [],
+                description: 'The target may immediately spend their AP as if they had taken their turn. Requirement: Target must be summoned by you.',
+            },
+        ],
+        tactics: 'The summoner spends the first action of its turn casting Summon Beast. After that, it will use Empower Beast if none of the animals are currently empowered. If there is an empowered one, it will use Bestial Command on that creature, assuming the creature is able to attack. If the summoner is attacked, it will most likely use the animal shield ability to redirect the attack unless the summoner is high on HP/RP and the attack would kill the animal.',
+        lyrianKeywordRefs: ['summon'],
+        printed: {
+            hp: 52, ap: 4, rp: 7, mana: 4, initiative: '+5',
+            dodge: '12 / 25', guard: '2 / 4',
+            lightAttack: '+4, 1d4+4', heavyAttack: '+4, 2d6+8',
+        },
+    },
+
+    arachnera: {
+        id: 'arachnera',
+        name: 'Arachnera',
+        sourceId: 'arachnera',
+        category: 'beast',
+        unitTier: 'boss',
+        dangerLevel: 'C',
+        summary: 'Fearsome monsters with the upper body of a human and the lower half of a massive spider. The original Arachnera was a gifted weaver who challenged the gods with her artistry and was transformed into a monstrous being. Those afflicted by the Curse of Arachnera are doomed to transform into a spider abomination, fueled by intense emotions directed towards others — the only way to resist is to acknowledge your flaws and embrace humility. Strong against heavily armored and dodgy enemies; weak against Fire and far-moving enemies. 2x2 (10x10 ft.) token size.',
+        // Printed total 20 — below the 22 boss floor; kept as printed.
+        mainStats: { power: 5, focus: 6, agility: 5, toughness: 4 },
+        subStats: { fitness: 5, cunning: 4, reason: 4, awareness: 6, presence: 3 },
+        speed: 25,
+        size: 'large',
+        skills: { perception: '+12', stealth: '+8' },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Armored Chitin',
+                cost: null,
+                keywords: [],
+                description: 'When using the Block reaction, gain +5 guard (Added into the stats already).',
+            },
+            {
+                name: 'Spider Climb',
+                cost: null,
+                keywords: [],
+                description: 'You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders.',
+            },
+            {
+                name: 'Web Hunter',
+                cost: null,
+                keywords: [],
+                description: 'When attacking a target that is Slowed or Rooted by webs, you gain Lock-On on your basic Light and Heavy Attack.',
+            },
+            {
+                name: 'Summoner Variant',
+                cost: null,
+                keywords: [],
+                description: 'Replaces the Webbing Action with the Summon Beast Action (Giant Spider Only)',
+            },
+            {
+                name: 'Venom Bite',
+                cost: '1 AP',
+                keywords: ['Full Pierce'],
+                description: 'You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead.',
+            },
+            {
+                name: 'Pincer Attack',
+                cost: '0 RP',
+                keywords: ['Combo'],
+                description: 'When you hit a target with your Venom Bite, you can follow it up with two Light Attacks.',
+            },
+            {
+                // Printed 2 AP (the Giant/Hunter Web Spray print 1 AP) — verbatim.
+                name: 'Web Spray',
+                cost: '1 MP, 2 AP',
+                keywords: ['Root'],
+                description: 'You make a Light attack against the target that deals no damage, but covers the target in webs. On hit, the target becomes rooted. This effect lasts until the target or an ally spends 4 AP to remove the webbing. If a creature rooted by this ability takes fire damage, the effect also disappears as the webs burn away.',
+            },
+            {
+                name: 'Spider Web',
+                cost: '1 AP',
+                keywords: [],
+                description: 'You cover a 30x30ft square surface in webs. All creatures in the webbed area become slowed. The webs last until this ability is used again, or until the webs take fire damage on which they are immediately destroyed. Any creature touching the webbing when it is lit on fire becomes Burning 10. Any creature that ends their turn in the webbed area becomes rooted. This lasts until they or an ally spends 4 AP to free themselves. After a unit is freed from the webs, they cannot become rooted by the same web until the end of their next turn. If the webbing is destroyed, a rooted creature is also immediately freed.',
+            },
+            {
+                name: 'Mana Razor',
+                cost: '1 MP, 0 AP',
+                keywords: [],
+                description: 'Until the end of your turn you gain Mana Razor granting your basic attacks an additional 60 ft range. Augmenting melee attacks with this ability makes them into ranged attacks.',
+            },
+            {
+                name: 'Summon Beast (Giant Spider Only)',
+                cost: '1 AP',
+                keywords: ['Summon'],
+                description: 'You summon a Wolf, Boar, Giant Spider or Cheetah (Chosen randomly). This creature is friendly to you and you may direct its actions in combat. It acts at initiative 0. It lasts until the end of the encounter, or until either your or its HP reaches 0 or lower, after which it immediately disappears.',
+            },
+        ],
+        tactics: 'The Arachnera begins their turn by using Webbing. Afterwards, it will move and attack with a Poison Bite whenever it can. If there are more than one enemy it will use its Web Spray and either: move away or attack with its Poison Bite. It will also try to climb up walls or crawl on ceilings when it can. For its Summoner Varian it will begin by Summoning a Giant Spider and then it will move and attack with a Poison Bite.',
+        lyrianKeywordRefs: ['full-pierce', 'combo', 'root', 'summon'],
+        printed: {
+            hp: 135, ap: 4, rp: 7, mana: 10, initiative: '+5',
+            dodge: '12 / 25', guard: '7 / 15',
+            lightAttack: '+6, 1d4+5', heavyAttack: '+6, 2d6+10',
+        },
     },
 
     // ─────────────────────────────────────────────────────────────────────────

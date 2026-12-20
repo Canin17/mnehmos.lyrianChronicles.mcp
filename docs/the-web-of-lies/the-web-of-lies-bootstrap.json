@@ -1,0 +1,1333 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-19",
+  "ruleset": "Lyrian Chronicles v0.13.3",
+  "source": "Premade Adventure - The Web Of Lies",
+  "worldId": "the-web-of-lies-world",
+  "settlement": {
+    "id": "fairy-dust-tavern",
+    "name": "The Fairy Dust Tavern",
+    "kind": "tavern",
+    "summary": "A two-story wooden structure designed with fae aesthetics. Inside, paneled windows and doors frame a cozy space along the bar counter flanked by beer kegs, wooden square tables with four-legged chairs to the side, and other rustic furnishings typical of a tavern. Paper lanterns cast a warm and soft ethereal glow over the furnishings; the windows are draped in green curtains, adding to the cozy ambiance. A sweet bread-like aroma wafts through the air, mingling with the crackling of the fireplace and various patrons. The party's hire point — Haldren Valeryn's expedition briefings happen here — and the episode's reporting point.",
+    "position": "South-east of Sylvan, near the river in Easter (The Great Forests of Easter region)",
+    "garrison": [
+      "Enri Maruege (cat folk) — server and rookie adventurer (forged adventurer certificate; works at the tavern patiently waiting for the right opportunity)",
+      "The Fairy Dust Tavern staff — innkeepers and kitchen (breakfast, snacks, and drinks per the Food Menu)"
+    ],
+    "trade": "Food and drink: the full Fairy Dust Tavern Food Menu (breakfast 1-11 Clim per dish, snacks 2-8 Clim, drinks 2-5 Clim). The characters gain +5 temporary health per dish consumed for 8 hours, up to a maximum of 20 temporary health. The tavern also has stock of Military Rations — 50 Clim each, 7x stock.",
+    "events": [
+      {
+        "id": "herbalists-request",
+        "name": "The Herbalist's Request",
+        "timing": "The meeting scene — whenever the characters meet Haldren Valeryn (The Spelunking Plan).",
+        "lore": "Haldren offers the party a total payment of 750 Clim each and all the resources they collect in the cave. In reality, he does not have 750 Clim per person ready — only 300. The day's itinerary: spend the entire day exploring the cave; complete Exploration Tasks such as Plant Gathering, Ore Mining, and Map Outlining; find out what kind of fauna lives in the caves (optional); take a one hour break; return to the tavern by night to decide whether they want to continue exploring for the next three days.",
+        "skill_check": {
+          "skill": "Negotiation (Presence)",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15
+        }
+      },
+      {
+        "id": "assassins-watch",
+        "name": "The Assassin's Watch",
+        "timing": "While the characters are in the tavern (and as they leave) — Rudell Farhant watches from the second-floor balcony.",
+        "lore": "On a success the party spots a woman on the second-floor balcony of the tavern, watching them closely — her presence barely noticeable, then she vanishes in the blink of an eye. On a failure they only sense a faint shift in the wind above them. As the group leaves the tavern, the assassin stealthily follows, waiting for the right moment to strike at Haldren. If the characters warn him, the DC for the next check to spot her is reduced by 5. Discerning her intent (DC 25 Awareness Insight): ill intent not directed at the party, but at Haldren.",
+        "skill_check": {
+          "skill": "Perception (Awareness)",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 20
+        }
+      }
+    ]
+  },
+  "locations": [
+    {
+      "id": "great-forests-of-easter",
+      "name": "The Great Forests of Easter",
+      "kind": "forest",
+      "summary": "A vast and majestic enchanted woodland, filled with all sorts of magical life — much of which still remains hidden from the outside world. The Fae Alliance has granted academic researchers permission to enter the uncharted areas of the forest and document or collect samples of the forest's wildlife, provided they can prove their credentials to the guild beforehand. The party's hour-long journey to the cave runs through these Enchanted Forests.",
+      "scenes": ["scene-2-hollowfang-cavern"]
+    },
+    {
+      "id": "sylvan",
+      "name": "Sylvan",
+      "kind": "city",
+      "summary": "The city near the Fairy Dust Tavern (the tavern sits to its south-east, near the river in Easter). Enri Maruege grew up around the local adventurer's post here, watching trainees strive to become adventurers; the real Haldren Valeryn is rumored to be in Sylvan. Home ground for rookie adventurers — and for forged certificates.",
+      "scenes": []
+    },
+    {
+      "id": "hollowfang-cavern",
+      "name": "Hollowfang Cavern",
+      "kind": "cave",
+      "summary": "The newly discovered cave system beneath the woodlands — a yawning tunnel framed by jagged stone and sharp rocks, its entrance leading into long, winding deep chasms. Stalactites and stalagmites adorn its depths, gradually giving way to patches of grass and deep chasms further inside. The cave measures at least 20 feet wide by 30 feet long and 30 feet high, or 30 feet wide by 40 feet long and 45 feet high, with 45-foot drop chasms. Bioluminescent mushrooms cast an eerie blue-green glow along the rugged walls; the air is thick with the scent of earth and decay, carried by the whispering wind. The small formations in the cave are considered difficult terrain.",
+      "scenes": ["scene-2-hollowfang-cavern"]
+    },
+    {
+      "id": "spider-cave",
+      "name": "The Spider Cave",
+      "kind": "cave_chamber",
+      "summary": "Deep within Hollowfang Cavern: patches of grass and deep chasms, large swathes of unseen spider webs stretching above the ceiling, and the battle map The Spider Cave 18Wx18Lx6H. Where the exploration tasks (Plant Gathering, Ore Mining, Map Outlining) happen, where the Giant Spider Ambush descends from the ceiling, and where the resting camp and Rudell Farhant's ambush unfold.",
+      "scenes": ["scene-3-giant-spider-ambush", "scene-4-resting-camp-ambush", "scene-5-the-interrogation"]
+    },
+    {
+      "id": "chasm-of-malice",
+      "name": "The Chasm Of Malice",
+      "kind": "cave_chamber",
+      "summary": "The final confrontation area (battle map The Chasm Of Malice 25Wx25Lx6H): numerous chasms gape across the open area, their dark depths carving ominous hollows into the landscape. Towering cave pillars, stalagmites, and stalactites jut from the cavern's ceilings and floors, offering ample cover (difficult terrain). Large combs of spider webs stretch across the chasms, sticking to the cave's walls, pillars, and mounds. Open holes in the cave's ceiling form a natural skylight, casting beams of residual light, with thick vines and roots draping over the openings. The formation measures at least 30 feet wide by 45 feet long and 30 feet high, with 60-foot drop chasms.",
+      "scenes": ["scene-6-chasm-of-malice"]
+    }
+  ],
+  "factions": [
+    {
+      "id": "fae-alliance",
+      "name": "The Fae Alliance",
+      "summary": "Granted academic researchers permission to enter the uncharted areas of the Great Forests of Easter and document or collect samples of the forest's wildlife — provided that they can prove their credentials to the guild beforehand. The backdrop for Haldren Valeryn's expedition.",
+      "key_npc": null
+    },
+    {
+      "id": "adventurers-guild",
+      "name": "The Adventurer's Guild",
+      "summary": "The guild network behind adventurer certificates and rookie posts (Enri Maruege spent her days at the local adventurer's post in Sylvan). Only Academies issue the large certificate type — real certificates are actually pocketable identification papers (similar to the ones given in the frontier). The endings route the party's report and findings through the local authorities and the guild; the guild later investigates the area around the cave and uncovers the fiendish lodestone.",
+      "key_npc": "enri-maruege"
+    },
+    {
+      "id": "assassins-guild",
+      "name": "The Assassin's Guild (Telsin)",
+      "summary": "The guild in the desert city of Telsin, struck by the ancient curse of Assassin's Greed: all assassins must gather at least five hundred Clim a day to survive for the next twenty-four hours or their bodies will rapidly dehydrate and weaken — for Rudell Farhant, her body will rapidly rust and deteriorate (minus 2 to all stats). Rudell is tasked with finding a way to break the curse, traveling the world once again in search of a cure.",
+      "key_npc": "rudell-farhant"
+    },
+    {
+      "id": "riannon-institute-of-alchemy",
+      "name": "The Riannon Institute of Alchemy",
+      "summary": "The institute of the renowned professor known for his quirky demeanor and sharp wits — his students refer to him as the 'All-Knowing Professor'. Expert in monster lore and plant life; author of The Wilds of Lyrian: A Guide to Beasts, Flora, and Fabled Lands (synonymous only to the Leaflit's Adventurer's Guide for Dummies). Students of the institute and Mothergreen backgrounds gain +5 on the Famous Professor check.",
+      "key_npc": "haldren-valeryn"
+    }
+  ],
+  "npcs": [
+    {
+      "id": "haldren-valeryn",
+      "name": "Haldren Valeryn",
+      "race": "High Fae",
+      "primary_race": "fae",
+      "role": "The Summoner; renowned herbalist researcher (imposter); quest giver",
+      "summary": "Haldren Valeryn, whose true identity is Malias Cain, is a summoner posing as the renowned herbalist researcher of the same name. He appears to be a lanky high fae in his early twenties but is really over seventy-two years old, with green eyes, long white hair, and a light skin tone. He is often seen wearing an intricately woven black tunic, black trousers, and black leather shoes. His equipment consists of a staff and a book.",
+      "appearance": "A lanky high fae in his early twenties (really over seventy-two years old); green eyes, long white hair, light skin tone; an intricately woven black tunic, black trousers, and black leather shoes. Equipment: a staff and a book. Frequently alters his appearance.",
+      "personality": "Murderous Imposter. Malias Cain degraded t0 a wretched and despicable person who doesn't care about anyone but himself, valuing only what they can offer him and how useful they are. He will feign friendship, only to backstab them when it suits him. Due to this he tries to butter up and flatter people who he thinks are successful. The moment he loses the upper hand, he will either flee or surrender. Despite his flaws, deep down he only wanted a friend, somebody who he could believe in, especially since he does not trust himself anymore.",
+      "goals": "To lure adventurers inside the cave under the pretense of finding resources, then kill them using his summoned spiders and sell their belongings on the black market.",
+      "weaknesses": "The Curse of Arachnera (unknowingly afflicted) — fueled by intense emotions directed towards others; he chokes on his own blood when agitated and transforms when further agitated. Flees or surrenders when he loses the upper hand. Deep down he only wanted a friend he could believe in.",
+      "skills_and_abilities": [
+        "Faerie Flash II — You teleport up to twice your speed to an unoccupied space that you can see. Cost: 1 AP, 1 MP.",
+        "Summon Beast (Spider Only) — the Animal Summoner discipline; summons a Wolf, Boar, Giant Spider, or Cheetah",
+        "Renowned professor of The Riannon Institute of Alchemy — monster lore and plant life expertise (Famous Professor check: DC 15 Reason (History); +5 Mothergreen / Riannon Institute background)",
+        "Spirit Core: glows in gray energy with an unstable flow of red energy deep inside — measures for a total of 1600 EXP"
+      ],
+      "voice_cues": [
+        "Charming, professorial warmth — the 'All-Knowing Professor' demeanor",
+        "\"Opportunity awaits for no one, it's up to you to take the first step!\"",
+        "\"I am sorry, but I can't let you leave. Drop everything you have and you can all walk away.\"",
+        "\"Do as I say and we all get what we want! Okay?\"",
+        "\"What? No—listen to me! Drop everything you have, and you may— cough—\"",
+        "Snaps and coughs up blood when agitated; flees or surrenders when the upper hand is lost"
+      ],
+      "background": "Malias was once a well reputed public speaker, engaging in daily debates and discussions across Sorthen. But after being framed and betrayed by his so-called friends, he vowed never to trust anyone again. Turning to deception, he used his oratory skills to become a charlatan, scamming whoever he could and discarding allies for short-term gain. However, after swindling from the wrong person, he was forced to flee to Sylvan, where he began plotting his next move. There, a stranger offered him an opportunity—one he would fully embrace.",
+      "tactics": "Pretends to be the renowned herbalist Haldren Valeryn. Lures adventurers into the cave, then demands they drop everything and walk away; summons Giant Spiders to avoid direct confrontation (increasing their numbers from the initial four to five); transforms into the Arachnera when overly agitated (Curse of Arachnera). Does not attack until the party refuses his demands.",
+      "notable_item": "The Herbalist Catalogue (30 Clim) and Staff (Light) (200 Clim); the Identification Paper — a direct copy of the paper that was stolen from the real Haldren.",
+      "stat_block": null,
+      "stat_block_ref": "animal-summoner",
+      "stat_block_note": "The module prints no numeric stat block for Haldren/Malias — his combat form is the bestiary 'Animal Summoner (Spider Only)' block (HP 52, heroic, DL E), transforming into 'Arachnera' (HP 135, boss, DL C) when agitated. Profile-only NPC; engine HP floor 20 until a GM fills a real block in.",
+      "llm_bindable": true,
+      "quest": {
+        "gives": "quest-herbalists-expedition",
+        "terms": "Escort for an entire day of cave exploration: complete Exploration Tasks (Plant Gathering, Ore Mining, Map Outlining), find out what kind of fauna lives in the caves (optional), take a one hour break, return to the tavern by night. Offer: 750 Clim each plus all the resources collected in the cave — in reality he has only 300 ready; on a DC 15 Presence (Negotiation) success he offers an upfront payment of 300 Clim each.",
+        "urgency": "The cave expedition is booked for the day; the party returns by night to decide whether to continue exploring for the next three days."
+      }
+    },
+    {
+      "id": "enri-maruege",
+      "name": "Enri Maruege",
+      "race": "Catfolk",
+      "primary_race": "chimera",
+      "role": "The Rogue; rookie adventurer (forged certificate); tavern server",
+      "summary": "Enri Maruege is a rookie adventurer who has forged her adventurer certificate. She is an optimistic and kind sixteen years old cat folk, with yellow cat-like eyes, short mixed orange and blue hair, and pale skin marked with black combat paint. Often wearing this dark blue cloak, over a beige tunic, brown trousers, and tall brown boots. Armed with a sword and a crossbow.",
+      "appearance": "Sixteen-year-old cat folk; yellow cat-like eyes, short mixed orange and blue hair, pale skin marked with black combat paint; dark blue cloak over a beige tunic, brown trousers, tall brown boots; armed with a sword and a crossbow.",
+      "personality": "Anxious Rookie. Behind her confident and determined demeanor, she struggles with self-doubt, fearing that she isn't enough and can't truly help anyone. Constantly seeking validation from others instead of believing in herself, leading to mistakes she struggles to bear. Optimistic and kind; eager to prove herself; bows before reintroducing herself when welcomed into the party.",
+      "goals": "To prove she's ready to be an adventurer and earn the group's praise.",
+      "weaknesses": "Self-doubt; seeks validation instead of believing in herself. Freezes during the Giant Spider battle — any nearby Giant Spiders will attempt to kill her. Forged certificate — watermark: 'Produced by the Merchants Guild. Not for resale.'",
+      "skills_and_abilities": [
+        "Night Vision — as long as there is a source of weak light (even a weak moon) you do not suffer penalties to your vision due to darkness up to 120 ft.",
+        "Light sword and crossbow training (trained tirelessly at the Sylvan adventurer's post)",
+        "Spirit Core: glows in orange energy — measures for a total of 800 EXP"
+      ],
+      "voice_cues": [
+        "Eager, rookie enthusiasm; bows when welcomed into the party",
+        "\"Adventure Is Out There! Nya!\"",
+        "\"Are you adventurers here for Haldren's request?\"",
+        "\"These are the adventurers!\"",
+        "\"What?! No, I'm not! I'm not Malias Cain!\""
+      ],
+      "background": "Enri Maruege is an orphaned cat folk who spent her days in the local adventurer's post in Sylvan, watching trainees strive to become adventurers. She longed to follow the same path and turn her dream into a reality. Determined to prove herself, she trained tirelessly with a light sword and crossbow, preparing for the moment she could show her worth. Now, she works at the Fairy Dust Tavern, patiently waiting for the right opportunity.",
+      "tactics": "Serves the party's food, then joins (or secretly follows) the expedition. Aims her crossbow at Malias if believed in. Freezes during the Giant Spider battle.",
+      "notable_item": "Backpack (30 Clim), Sword (Light) (150 Clim), Crossbow (Light) (150 Clim), 3x Military Rations (40 Clim each), Antidote Shot Potion (1,000 Clim), and the forged Adventurer's Certificate (received yesterday).",
+      "quirk": "Works the tavern floor and served the party's food before joining; when left behind she secretly follows the party — and screams when the giant spiders attack, revealing her presence on the battlemap during her initiative.",
+      "stat_block": null,
+      "stat_block_ref": "rogue",
+      "stat_block_note": "The module prints no numeric stat block for Enri — her combat form is the bestiary 'Rogue' generic block (HP 17, grunt, DL F). Profile-only NPC; engine HP floor 20.",
+      "llm_bindable": true
+    },
+    {
+      "id": "rudell-farhant",
+      "name": "Rudell Farhant",
+      "race": "Ancient Marionette",
+      "primary_race": "youkai",
+      "role": "The Assassin; assassin from the Assassin's Guild in Telsin (She/Him/It)",
+      "summary": "Rudell Farhant is an assassin from the Assassin's Guild in Telsin. She appears to be a woman in her late twenties but is over seven hundred years old, with golden eyes, short green hair streaked with white, and a gray complexion. A dark aura flows from her body, swirling with golden light that seems to be drawn toward her eyes. She wears black and green light armor in the form of a combat uniform, complete with a dark hood, fitted dark jeans, and black boots. She is armed with these saboteur thread daggers.",
+      "appearance": "A woman appearing in her late twenties (really over seven hundred years old); golden eyes, short green hair streaked with white, gray complexion; a dark aura swirling with golden light drawn toward her eyes; black and green light armor combat uniform with a dark hood, fitted dark jeans, and black boots; armed with saboteur thread daggers.",
+      "personality": "Focused and terse. More focused on taking down Haldren than engaging the party — she will fight, chase, and even deceive to achieve her goal. Scoffs \"Tsk. Get out of my way!\" while battling the group. Claims (falsely) to be an Adventurer's Guild investigator; the actual truth: a Telsin assassin sent to kill Malias Cain, knowingly afflicted by the Assassin's Greed. Escapes with a Smoke Flask when the mission ends (\"Mission Complete.\").",
+      "goals": "To find a way to break free from the Curse of the Assassins Greed; sent to kill Malias Cain and bring him in for questioning (her claim) / to kill him (the actual truth).",
+      "weaknesses": "Assassin's Greed — the ancient Telsin guild curse: all assassins must gather at least five hundred Clim a day to survive for the next twenty-four hours or their bodies will rapidly dehydrate and weaken; for Rudell's case her body will rapidly rust and deteriorate (minus 2 to all stats).",
+      "skills_and_abilities": [
+        "Thermal Vision — You can perfectly see and detect heat sources. This cannot detect things hidden by magical means. You can no longer discern a difference in heat once something reaches freezing temperatures.",
+        "Saboteur Thread Daggers (Light) + Grappling Hook Artifice + (3/3) Flashbang Flasks + (3/3) Smoke Flasks + (1/1) Snake Poison Vial",
+        "Spirit Core: glows in golden energy, alongside an unstable flow of dark energy within her spirit circuits — measures for a total of 1600 EXP"
+      ],
+      "voice_cues": [
+        "\"Thy will be a blade, sharpening or dulling with time, unless tempered unto mine.\"",
+        "\"Tsk. Get out of my way!\"",
+        "\"Give up, Malias . . . your deception ends here.\"",
+        "\"Mission Complete.\" — then throws a Smoke Flask at her feet before vanishing in the haze",
+        "Anonymous letter after the episode: \"We will meet again . . . adventurers.\" - R.F."
+      ],
+      "background": "Thousands of years after awakening on the shores of Kirara, Rudell Farhant wandered the world in search of purpose until she found her true calling in assassination. She joined the Assassins Guild in Telsin and later offered her services to the Demons during the War of the Four Swords, proving to be a valuable asset. Fifteen years later, the guild was struck by a powerful curse known as the Assassin's Greed. Now, Rudell is tasked with finding a way to break the curse, traveling the world once again in search of a cure.",
+      "tactics": "Strikes at Haldren when the characters aren't looking. Begins her turn by throwing a Flashbang Flask at the group, followed by a Smoke Flask at her feet, vanishing into the cloud — fighting with her Thermal Vision and Snake-Poison-coated Saboteur Thread Daggers. Will surrender upon being reduced to below 20 HP. Escapes the battle using a smoke flask (if available) when believed in / the party spares Malias.",
+      "notable_item": "Grappling Hook Artifice (500 Clim), Saboteur Thread Daggers (Light) (200 Clim), (3/3) Flashbang Flask (250 Clim each), (3/3) Smoke Flask (150 Clim each), (1/1) Snake Poison Vial (500 Clim).",
+      "stat_block": null,
+      "stat_block_ref": "assassin",
+      "stat_block_note": "The module prints no numeric stat block for Rudell — her combat form is the bestiary 'Assassin' generic block (HP 43, heroic, DL E). Profile-only NPC; engine HP floor 20.",
+      "llm_bindable": true
+    }
+  ],
+  "bestiary": [
+    {
+      "id": "gigas-arachnidia",
+      "name": "Giant Spider",
+      "type": "Grunt",
+      "summary": "A large spider that preys on regular people. Webs prey from afar, then closes in for the venomous bite. Found underground or in caves where a broodmother has set up her lair. Strong against heavily armored enemies.",
+      "stats": {
+        "hp": 30,
+        "ap": 2,
+        "rp": 1,
+        "mana": 1,
+        "initiative": "+3",
+        "dodge": "10 / 21",
+        "guard": "2 / 4",
+        "speed_ft": 20,
+        "focus": 4,
+        "power": 3,
+        "agility": 3,
+        "toughness": 4,
+        "light_attack": "+4, 1d4+3",
+        "heavy_attack": "+4, 2d6+6"
+      },
+      "stats_note": "Module prints 'Evasion: 10/21' and 'Guard: 2/4' two-value pairs (base / reaction); the pairs ride verbatim in the dodge/guard fields. Printed main-stat total 14 (grunt band 13-14). Strong against: heavily armored enemies. Weak against: —.",
+      "sub_stats": { "fitness": 3, "cunning": 2, "reason": 1, "awareness": 2, "presence": 1 },
+      "skills": {},
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Spider Climb",
+          "cost": null,
+          "keywords": [],
+          "description": "You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders."
+        },
+        {
+          "name": "Poison Bite",
+          "cost": "1 AP",
+          "keywords": ["Full Pierce"],
+          "description": "You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead."
+        },
+        {
+          "name": "Web Spray",
+          "cost": "1 MP, 1 AP",
+          "keywords": ["R00t"],
+          "description": "You make a Light attack against the target that deals no damage, but covers the target in webs. On hit, the target becomes rooted. This effect lasts until the target or an ally spends 4 AP to remove the webbing. If a creature rooted by this ability takes fire damage, the effect also disappears as the webs burn away."
+        }
+      ],
+      "tactics": "The Giant Spider will attempt to Web Spray the closest target if it is not in melee range. Afterwards, it will move up and attack using poison bite whenever it can.",
+      "lyrian_keyword_refs": ["full-pierce", "root"]
+    },
+    {
+      "id": "armored-spider",
+      "name": "Armored Spider",
+      "type": "Grunt",
+      "summary": "A type of large spider that has evolved into having a thick armored carapace, giving it more bulk than other spider species. Found underground or in caves where a broodmother has set up her lair. Weak against Guard Crush attacks.",
+      "stats": {
+        "hp": 35,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+2",
+        "dodge": "7 / 15",
+        "guard": "4 / 13",
+        "speed_ft": 20,
+        "focus": 3,
+        "power": 4,
+        "agility": 2,
+        "toughness": 4,
+        "light_attack": "+3, 1d4+4",
+        "heavy_attack": "+3, 2d6+8"
+      },
+      "stats_note": "Module prints 'Evasion: 7/15' and 'Guard: 4/13' two-value pairs; the printed base Evasion 7 diverges from 7+Agility (2 = 9) — kept as printed. Printed main-stat total 13 (grunt floor). Strong against: —. Weak against: Guard Crush attacks.",
+      "sub_stats": { "fitness": 3, "cunning": 3, "reason": 1, "awareness": 2, "presence": 1 },
+      "skills": {},
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Armored Chitin",
+          "cost": null,
+          "keywords": [],
+          "description": "When using the Block reaction, gain +5 guard (Added into the stats already)."
+        },
+        {
+          "name": "Spider Climb",
+          "cost": null,
+          "keywords": [],
+          "description": "You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders."
+        },
+        {
+          "name": "Threatening",
+          "cost": null,
+          "keywords": [],
+          "description": "When making an opportunity attack, you are treated as having 4 higher Focus and Power."
+        },
+        {
+          "name": "Defensive Curl",
+          "cost": "1 RP",
+          "keywords": ["Stance"],
+          "description": "You folds yourself, entering a defensive stance. While in this stance, you can use the Block reaction for 0 RP. You cannot willingly end the stance and cannot make reaction attacks while on it. The stance lasts until the end of the current creature's turn."
+        },
+        {
+          "name": "Poison Bite",
+          "cost": "1 AP",
+          "keywords": ["Full Pierce"],
+          "description": "You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead."
+        }
+      ],
+      "tactics": "The armored spider will move up and attacks the nearest enemy target, using Poison Bite whenever it can. If it gets targeted by an attack it will use Defensive Curl, then use Block every time it can while the stance lasts.",
+      "lyrian_keyword_refs": ["full-pierce", "stance"]
+    },
+    {
+      "id": "astral-spider",
+      "name": "Astral Spider",
+      "type": "Grunt",
+      "summary": "A type of large spiders that has suffered from astral corruption, giving it teleportation abilities. Found underground or in caves where a broodmother has set up her lair. Weak against Detection Abilities.",
+      "stats": {
+        "hp": 25,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+4",
+        "dodge": "11 / 23",
+        "guard": "1 / 2",
+        "speed_ft": 20,
+        "focus": 4,
+        "power": 4,
+        "agility": 4,
+        "toughness": 2,
+        "light_attack": "+4, 1d4+4",
+        "heavy_attack": "+4, 2d6+8"
+      },
+      "stats_note": "Module prints 'Evasion: 11/23' and 'Guard: 1/2' two-value pairs; the pairs ride verbatim in the dodge/guard fields. Printed main-stat total 14 (grunt band). Strong against: —. Weak against: Detection Abilities.",
+      "sub_stats": { "fitness": 2, "cunning": 4, "reason": 1, "awareness": 2, "presence": 1 },
+      "skills": { "stealth": "+13" },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Shimmer S",
+          "cost": null,
+          "keywords": [],
+          "description": "You are permanently hidden until you attack or you are spotted with a perception check like normal (DC23)."
+        },
+        {
+          "name": "Spider Climb",
+          "cost": null,
+          "keywords": [],
+          "description": "You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders."
+        },
+        {
+          "name": "Blink",
+          "cost": "2 AP",
+          "keywords": ["Spell", "Teleport"],
+          "description": "You teleport to an empty space within range. The next basic Heavy attack you make has it AP cost reduced to 0."
+        },
+        {
+          "name": "Poison Bite",
+          "cost": "1 AP",
+          "keywords": ["Full Pierce"],
+          "description": "You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead."
+        }
+      ],
+      "tactics": "The Astral Spider will start hidden and remain hidden until an enemy has moved the range of its blink. When that happens, it will Blink onto that target, choosing the least armored one if multiple targets are available, and attack it. After that, it will use Poison Bite each time it can.",
+      "lyrian_keyword_refs": ["spell", "teleport", "full-pierce"]
+    },
+    {
+      "id": "hunter-spider",
+      "name": "Hunter Spider",
+      "type": "Elite",
+      "summary": "Human-sized arachnids that stalk their prey, ensnaring them in a binding web spray before lunging in for a venomous bite. Their potent toxin gradually weakens the victim, slowing their movements and wearing them down over time. 5x5 token size (medium monster). Strong against heavily armored enemies.",
+      "stats": {
+        "hp": 50,
+        "ap": 4,
+        "rp": 5,
+        "mana": 3,
+        "initiative": "+5",
+        "dodge": "12 / 25",
+        "guard": "2 / 4",
+        "speed_ft": 20,
+        "focus": 5,
+        "power": 4,
+        "agility": 5,
+        "toughness": 4,
+        "light_attack": "+5, 1d4+4",
+        "heavy_attack": "+5, 2d6+8"
+      },
+      "stats_note": "Module prints 'Type: Heroic Insects' (plural as printed) → engine tier heroic; 'Evasion: 12/25' and 'Guard: 2/4' two-value pairs ride verbatim. Printed RP 5 diverges from the heroic 2+Agility formula (7) — kept as printed. Printed main-stat total 18 (heroic floor). Strong against: heavily armored enemies. Weak against: —.",
+      "sub_stats": { "fitness": 5, "cunning": 4, "reason": 2, "awareness": 4, "presence": 2 },
+      "skills": { "perception": "+4", "stealth": "+8" },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Spider Climb",
+          "cost": null,
+          "keywords": [],
+          "description": "You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders."
+        },
+        {
+          "name": "Web Hunter",
+          "cost": null,
+          "keywords": [],
+          "description": "When attacking a target that is Slowed or Rooted by webs, you gain Lock-On on your basic Light and Heavy Attack."
+        },
+        {
+          "name": "Venom Bite",
+          "cost": "1 AP",
+          "keywords": ["Full Pierce"],
+          "description": "You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead."
+        },
+        {
+          "name": "Web Spray",
+          "cost": "1 MP, 1 AP",
+          "keywords": ["Root"],
+          "description": "You make a Light attack against the target that deals no damage, but covers the target in webs. On hit, the target becomes rooted. This effect lasts until the target or an ally spends 4 AP to remove the webbing. If a creature rooted by this ability takes fire damage, the effect also disappears as the webs burn away."
+        }
+      ],
+      "tactics": "The Hunter Spider will first attempt to Web Spray the closest target if it's not in melee range. Afterwards, it will move up and attack them using its Venom Bite whenever it can.",
+      "lyrian_keyword_refs": ["root", "full-pierce"]
+    },
+    {
+      "id": "rogue",
+      "name": "Rogue",
+      "type": "Grunt",
+      "summary": "Shifty individuals that use trickery and dirty tactics to win battles; they exist in every race and society. The grunt version of the Assassin generic enemy. Strong against parties with low RP; weak against tanky parties.",
+      "stats": {
+        "hp": 17,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+4",
+        "dodge": "11 / 23",
+        "guard": "0 / 1",
+        "speed_ft": 20,
+        "focus": 3,
+        "power": 3,
+        "agility": 4,
+        "toughness": 1,
+        "light_attack": "+3, 1d4+3",
+        "heavy_attack": "+3, 2d6+6"
+      },
+      "stats_note": "Module prints 'Mana: –' (blank) → 0. Printed main-stat total 11 — below the 13 grunt floor; kept as printed. 'Evasion: 11/23' and 'Guard: 0/1' two-value pairs ride verbatim. Strong against: parties with low RP. Weak against: tanky parties.",
+      "sub_stats": { "fitness": 3, "cunning": 4, "reason": 1, "awareness": 2, "presence": 2 },
+      "skills": { "stealth": "+9", "perception": "+7", "roguecraft": "+9" },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Evasive Rogue",
+          "cost": null,
+          "keywords": [],
+          "description": "You may use Evasive Maneuver for 0 RP instead of its normal cost."
+        },
+        {
+          "name": "Evasive Maneuver",
+          "cost": "1 RP",
+          "keywords": [],
+          "description": "You move 5ft in any direction and do not trigger any Attacks of Opportunity from this movement."
+        },
+        {
+          "name": "Devastating Strike",
+          "cost": "1 AP",
+          "keywords": ["Sure Hit", "Full Pierce"],
+          "description": "You make a Light attack against the target. Requirement: Target must have 0 RP remaining."
+        },
+        {
+          "name": "Improved Feint",
+          "cost": "o AP",
+          "keywords": [],
+          "description": "You do not provoke attacks of opportunity from the target."
+        }
+      ],
+      "tactics": "Rogues aim for the backline, targeting enemy mages or archers. They can slip past the frontlines using Feint and can avoid enemy attacks by using their 0 RP evasive maneuver. If an enemy is at 0 RP, they can move to that enemy and use their Devastating Strike on them.",
+      "lyrian_keyword_refs": ["sure-hit", "full-pierce"]
+    },
+    {
+      "id": "assassin",
+      "name": "Assassin",
+      "type": "Elite",
+      "summary": "While the original assassins come from the desert city of Telsin, the term has evolved since then: any stealthy individual who seeks to eliminate priority targets quickly and efficiently. They exist in the employ of all major nations, and people with a similar skill set are not hard to find in adventurer's guilds. The heroic version of the Rogue generic enemy. Strong against parties with low perception and low defense; weak against tanky parties.",
+      "stats": {
+        "hp": 43,
+        "ap": 4,
+        "rp": 8,
+        "mana": 0,
+        "initiative": "+6",
+        "dodge": "13 / 27",
+        "guard": "1 / 3",
+        "speed_ft": 20,
+        "focus": 5,
+        "power": 5,
+        "agility": 6,
+        "toughness": 3,
+        "light_attack": "+5, 1d4+5",
+        "heavy_attack": "+5, 2d6+10"
+      },
+      "stats_note": "Module prints 'Type: Heroic Humanoid' → engine tier heroic; 'Evasion: 13/27' and 'Guard: 1/3' two-value pairs ride verbatim. Printed RP 8 = 2+Agility (6) ✓. Printed main-stat total 19 (heroic band). Strong against: parties with low perception, low defense parties. Weak against: tanky parties.",
+      "sub_stats": { "fitness": 3, "cunning": 8, "reason": 2, "awareness": 4, "presence": 3 },
+      "skills": { "stealth": "+13", "perception": "+15", "acrobatics": "+8" },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Stealthy",
+          "cost": null,
+          "keywords": [],
+          "description": "You start the battle in stealth (10+Your stealth skill bonus) unless spotted or visible before the battle starts."
+        },
+        {
+          "name": "Slippery",
+          "cost": null,
+          "keywords": [],
+          "description": "You may use the Disengage action for 0 AP."
+        },
+        {
+          "name": "Backstab",
+          "cost": "3 AP",
+          "keywords": ["Sure Hit", "Full Pierce"],
+          "description": "You make a Heavy attack against the target. Requirement: Target must be unaware of you."
+        },
+        {
+          "name": "Devastating Strike",
+          "cost": "1 AP",
+          "keywords": ["Sure Hit", "Full Pierce"],
+          "description": "You make a Light attack against the target. Requirement: Target must have 0 RP remaining."
+        },
+        {
+          "name": "Evasive Maneuver",
+          "cost": "1 RP",
+          "keywords": [],
+          "description": "You move 5ft in any direction and do not trigger any Attacks of Opportunity from this movement."
+        }
+      ],
+      "tactics": "Assassins aim for the backline, targeting enemy mages or archers. They aim to creep up while stealthed, then go in for a backstab. Once they're on a target, they will keep attacking that target, using Evasive Maneuver aggressively if needed. If they get swarmed, they will use the disengage action and retreat to wait for a better opportunity to strike again.",
+      "lyrian_keyword_refs": ["sure-hit", "full-pierce"]
+    },
+    {
+      "id": "animal-summoner",
+      "name": "Animal Summoner (Spider Only)",
+      "type": "Elite",
+      "summary": "The process of animal summoning is usually done by Fae, but any mage can learn it if they are in tune with nature. The summoner shields itself behind summoned beasts and commands them from range. Weak against AoE attacks. Malias Cain (posing as Haldren Valeryn) is the module's Animal Summoner.",
+      "stats": {
+        "hp": 52,
+        "ap": 4,
+        "rp": 7,
+        "mana": 4,
+        "initiative": "+5",
+        "dodge": "12 / 25",
+        "guard": "2 / 4",
+        "speed_ft": 20,
+        "focus": 4,
+        "power": 4,
+        "agility": 5,
+        "toughness": 4,
+        "light_attack": "+4, 1d4+4",
+        "heavy_attack": "+4, 2d6+8"
+      },
+      "stats_note": "Module prints 'Type: Heroic Humanoid' → engine tier heroic; 'Evasion: 12/25' and 'Guard: 2/4' two-value pairs ride verbatim. Printed RP 7 = 2+Agility (5) ✓. Printed main-stat total 17 — below the 18 heroic floor; kept as printed. Strong against: —. Weak against: AoE attacks.",
+      "sub_stats": { "fitness": 2, "cunning": 3, "reason": 3, "awareness": 3, "presence": 6 },
+      "skills": { "negotiation": "+11" },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Animal Shield",
+          "cost": null,
+          "keywords": [],
+          "description": "When a creature you summoned is within 5ft of you, you may change the target of any attack targeting you to that creature instead. Only works if the creature isn't already targeted as part of the attack."
+        },
+        {
+          "name": "Summon Beast",
+          "cost": "1 AP",
+          "keywords": ["Summon"],
+          "description": "You summon a Wolf, Boar, Giant Spider or Cheetah (Chosen randomly). This creature is friendly to you and you may direct its actions in combat. It acts at initiative 0. It lasts until the end of the encounter, or until either your or its HP reaches 0 or lower, after which it immediately disappears."
+        },
+        {
+          "name": "Empowered Beast",
+          "cost": "1 MP, 1 AP",
+          "keywords": [],
+          "description": "You empower a chosen animal, granting them +2 maximum AP and AP recovery until the end of the encounter. Requirement: Target must be summoned by you."
+        },
+        {
+          "name": "Bestial Command",
+          "cost": "3 AP",
+          "keywords": [],
+          "description": "The target may immediately spend their AP as if they had taken their turn. Requirement: Target must be summoned by you."
+        }
+      ],
+      "tactics": "The summoner spends the first action of its turn casting Summon Beast. After that, it will use Empower Beast if none of the animals are currently empowered. If there is an empowered one, it will use Bestial Command on that creature, assuming the creature is able to attack. If the summoner is attacked, it will most likely use the animal shield ability to redirect the attack unless the summoner is high on HP/RP and the attack would kill the animal.",
+      "lyrian_keyword_refs": ["summon"]
+    },
+    {
+      "id": "arachnera",
+      "name": "Arachnera",
+      "type": "Boss",
+      "summary": "Fearsome monsters with the upper body of a human and the lower half of a massive spider. The original Arachnera was a gifted weaver who challenged the gods with her artistry and was transformed into a monstrous being. Those afflicted by the Curse of Arachnera are doomed to transform into a spider abomination, fueled by intense emotions directed towards others — the only way to resist is to acknowledge your flaws and embrace humility. Strong against heavily armored and dodgy enemies; weak against Fire and far-moving enemies. 2x2 (10x10 ft.) token size.",
+      "stats": {
+        "hp": 135,
+        "ap": 4,
+        "rp": 7,
+        "mana": 10,
+        "initiative": "+5",
+        "dodge": "12 / 25",
+        "guard": "7 / 15",
+        "speed_ft": 25,
+        "focus": 6,
+        "power": 5,
+        "agility": 5,
+        "toughness": 4,
+        "light_attack": "+6, 1d4+5",
+        "heavy_attack": "+6, 2d6+10"
+      },
+      "stats_note": "Module prints 'Type: Boss Humanoid' → engine tier boss, category beast (the module groups her with the spiders under Running the Monster; race follows the category map). 'Evasion: 12/25' and 'Guard: 7/15' two-value pairs ride verbatim (Armored Chitin +5 guard on Block is 'Added into the stats already'). Printed RP 7 = 2+Agility (5) ✓. Printed main-stat total 20 — below the 22 boss floor; kept as printed. Strong against: heavily armored enemies, dodgy enemies. Weak against: Fire, far-moving enemies.",
+      "sub_stats": { "fitness": 5, "cunning": 4, "reason": 4, "awareness": 6, "presence": 3 },
+      "skills": { "perception": "+12", "stealth": "+8" },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Armored Chitin",
+          "cost": null,
+          "keywords": [],
+          "description": "When using the Block reaction, gain +5 guard (Added into the stats already)."
+        },
+        {
+          "name": "Spider Climb",
+          "cost": null,
+          "keywords": [],
+          "description": "You can walk on walls as if it were solid ground. You ignore webbing and other difficult terrain created by spiders."
+        },
+        {
+          "name": "Web Hunter",
+          "cost": null,
+          "keywords": [],
+          "description": "When attacking a target that is Slowed or Rooted by webs, you gain Lock-On on your basic Light and Heavy Attack."
+        },
+        {
+          "name": "Summoner Variant",
+          "cost": null,
+          "keywords": [],
+          "description": "Replaces the Webbing Action with the Summon Beast Action (Giant Spider Only)"
+        },
+        {
+          "name": "Venom Bite",
+          "cost": "1 AP",
+          "keywords": ["Full Pierce"],
+          "description": "You make a Light attack against the target. On damage, the target becomes Dazed. If the target is already dazed, it takes 5 full pierce poison damage instead."
+        },
+        {
+          "name": "Pincer Attack",
+          "cost": "0 RP",
+          "keywords": ["Combo"],
+          "description": "When you hit a target with your Venom Bite, you can follow it up with two Light Attacks."
+        },
+        {
+          "name": "Web Spray",
+          "cost": "1 MP, 2 AP",
+          "keywords": ["Root"],
+          "description": "You make a Light attack against the target that deals no damage, but covers the target in webs. On hit, the target becomes rooted. This effect lasts until the target or an ally spends 4 AP to remove the webbing. If a creature rooted by this ability takes fire damage, the effect also disappears as the webs burn away."
+        },
+        {
+          "name": "Spider Web",
+          "cost": "1 AP",
+          "keywords": [],
+          "description": "You cover a 30x30ft square surface in webs. All creatures in the webbed area become slowed. The webs last until this ability is used again, or until the webs take fire damage on which they are immediately destroyed. Any creature touching the webbing when it is lit on fire becomes Burning 10. Any creature that ends their turn in the webbed area becomes rooted. This lasts until they or an ally spends 4 AP to free themselves. After a unit is freed from the webs, they cannot become rooted by the same web until the end of their next turn. If the webbing is destroyed, a rooted creature is also immediately freed."
+        },
+        {
+          "name": "Mana Razor",
+          "cost": "1 MP, 0 AP",
+          "keywords": [],
+          "description": "Until the end of your turn you gain Mana Razor granting your basic attacks an additional 60 ft range. Augmenting melee attacks with this ability makes them into ranged attacks."
+        },
+        {
+          "name": "Summon Beast (Giant Spider Only)",
+          "cost": "1 AP",
+          "keywords": ["Summon"],
+          "description": "You summon a Wolf, Boar, Giant Spider or Cheetah (Chosen randomly). This creature is friendly to you and you may direct its actions in combat. It acts at initiative 0. It lasts until the end of the encounter, or until either your or its HP reaches 0 or lower, after which it immediately disappears."
+        }
+      ],
+      "tactics": "The Arachnera begins their turn by using Webbing. Afterwards, it will move and attack with a Poison Bite whenever it can. If there are more than one enemy it will use its Web Spray and either: move away or attack with its Poison Bite. It will also try to climb up walls or crawl on ceilings when it can. For its Summoner Varian it will begin by Summoning a Giant Spider and then it will move and attack with a Poison Bite.",
+      "lyrian_keyword_refs": ["full-pierce", "combo", "root", "summon"]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene-1-spelunking-plan",
+      "order": 1,
+      "name": "Meeting Scene: The Spelunking Plan",
+      "location": "fairy-dust-tavern",
+      "setting": "The Fairy Dust Tavern (Prologue) — a two-story wooden structure with fae aesthetics: paneled windows and doors, a cozy bar counter flanked by beer kegs, wooden square tables with four-legged chairs, paper lanterns casting a warm and soft ethereal glow (bright light up to 20 feet, low light an additional 10 feet), green-draped windows, and a sweet bread-like aroma mingling with the crackling fireplace. The building is shaped like the letter 'L' and measures over 15 feet wide by 24 feet long and 12 feet high per floor. Golden morning light pours through the paneled doors and windows.",
+      "dm_notes": [
+        "Before running the adventure, ask the players: 'Who do you believe in the most?' — it becomes relevant in Part 2 when the party discovers they were lied to, strengthening their resolve when deciding whom to trust.",
+        "The Haldren the party meets is the imposter Malias Cain (see The Final Confrontation). He introduces himself first, then asks for their names and affiliations, prompting the players to introduce their characters.",
+        "Food Menu handout: +5 temporary health per dish consumed for 8 hours, up to a maximum of 20 temporary health. Military Rations in stock — 50 Clim each, 7x stock.",
+        "Enri approaches first: 'Are you adventurers here for Haldren's request?' If welcomed, she bows and reintroduces; she joins for free (just received her certificate yesterday). If the party persuades her to stay or points out the fake certificate, she reluctantly agrees — only to secretly follow.",
+        "Rudell Farhant watches from the second-floor balcony (DC 20 Perception; -5 if the party warns Haldren). As the group leaves, she stealthily follows, waiting for the right moment to strike at Haldren.",
+        "Development: once ready, the characters embark on a one hour journey to the cave (Part 1). Party strength reference: the Appendix 10 table (3-7 characters vs APL)."
+      ],
+      "beats": [
+        "Read-aloud: Golden morning light pours through the tavern's paneled doors and windows, casting a warm glow over its fae-inspired décor. The rich aroma of freshly baked bread drifts through the air, mingling with the soft murmurs of patrons enjoying the quiet magic of a new day. A scholarly high fae and a hooded catfolk sit at a corner table; their eyes meet yours. The catfolk stands and approaches: 'Are you adventurers here for Haldren's request?'",
+        "Introductions: Haldren Valeryn (the imposter Malias Cain) confirms the request, introduces himself, and asks for their names and affiliations.",
+        "The itinerary: explore the cave the entire day; complete Exploration Tasks (Plant Gathering, Ore Mining, Map Outlining); find out what fauna lives in the caves (optional); take a one hour break; return to the tavern by night to decide whether to continue exploring for the next three days.",
+        "Enri escorts the party to their table, takes their orders, and serves food; she then listens in and prepares to join.",
+        "The offer: 750 Clim each + all resources collected in the cave (he only has 300 ready; DC 15 Negotiation → 300 Clim upfront each).",
+        "The Fake Adventurer: Enri joins for free; the Fake Certificate check exposes the watermark 'Produced by the Merchants Guild. Not for resale.' (only Academies issue that certificate type; real certificates are pocketable identification papers).",
+        "The Assassin: DC 20 Perception spots the woman on the balcony; DC 25 Insight discerns ill intent directed at Haldren, not the party.",
+        "Development: the one hour journey through the Enchanted Forest to the cave entrance (Part 1)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Famous Professor",
+          "lyrian_skill": "History",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Recall who Haldren Valeryn is (+5 from Mothergreen or a Riannon Institute of Alchemy background).",
+          "effect": "Success: the renowned 'All-Knowing Professor' of The Riannon Institute of Alchemy — monster lore and plant life; author of The Wilds of Lyrian: A Guide to Beasts, Flora, and Fabled Lands; rumored to be in Sylvan; frequently alters his appearance. Failure: not familiar with his works."
+        },
+        {
+          "module_skill": "Negotiation Offers",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15,
+          "purpose": "Negotiate a better offer than 750 Clim each (he only has 300 ready).",
+          "effect": "Success: Haldren offers an upfront payment of 300 Clim each. Failure: he argues they might find something more valuable in the caves."
+        },
+        {
+          "module_skill": "Somethings Strange",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 25,
+          "purpose": "Figur… check (+5 if a student of the institute).",
+          "effect": "Success: they suspect something is off — but can't determine whether it's his usual eccentric disguise or whether he truly isn't Haldren (not enough evidence). Failure: convinced he is the real Haldren. If they ask for proof, he produces an Identification Paper — a direct copy of the paper stolen from the real Haldren."
+        },
+        {
+          "module_skill": "Fake Certificate",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Discern whether Enri's adventurer certificate is fake.",
+          "effect": "Success: the watermark 'Produced by the Merchants Guild. Not for resale.'; only Academies issue this certificate type; real certificates are pocketable identification papers. Failure: they believe the certificate is real."
+        },
+        {
+          "module_skill": "The Assassin",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 20,
+          "purpose": "Look around the tavern for the watcher (-5 if the party warns Haldren).",
+          "effect": "Success: a woman on the second-floor balcony watching closely — barely noticeable, then vanishing in the blink of an eye. Failure: only a faint shift in the wind above them."
+        },
+        {
+          "module_skill": "The Assassin (intent)",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 25,
+          "purpose": "Discern the woman's intent.",
+          "effect": "Success: ill intent not directed at the party, but at Haldren. Failure: no idea."
+        }
+      ],
+      "npcs": ["haldren-valeryn", "enri-maruege", "rudell-farhant"]
+    },
+    {
+      "id": "scene-2-hollowfang-cavern",
+      "order": 2,
+      "name": "Part 1: The Hollowfang Cavern",
+      "location": "hollowfang-cavern",
+      "setting": "The cave entrance after an hour's journey through the Enchanted Forest: jagged rocks and uneven stones shape the entrance formations, leading into long, winding deep chasms. Bioluminescent mushrooms cast a blue-green glow along the rugged walls; the air is thick with the scent of earth and decay, carried by the whispering wind that echoes through the depths. The cave measures at least 20x30x30 feet (or 30x40x45 feet, with 45-foot drop chasms); small formations are difficult terrain.",
+      "dm_notes": [
+        "Exploration tasks: each character must focus on only one task at a time, but multiple characters can collaborate on the same task. Write down each task as a text list, marking them incomplete, with side tasks listed beneath.",
+        "Plant Gathering / Ore Mining can run as Skill Encounters or Node Outcrops for Artisan/Crafter classes (Herbal Resources: HP 3, Node Points 40, Lucky Points 15, Total Yield 200 Mana Grass / 100 Glow Shrooms / 50 Stygian Flowers; Lucky Yield 50/50/50. Iron Ore Outcrop: HP 3, Node Points 40, Lucky Points 15, Total Yield 500 Iron; Lucky Yield 250).",
+        "Map Outlining is a real-world puzzle: the Square Maze Map Puzzle 24Wx24L (with a guide version); players have 30 seconds to trace top (entrance) to bottom (exit), starting on the GM's mark.",
+        "Task yields (verbatim): Plant Gathering — (0/24) Mana Grass +8 per success; (0/14) Glow Shrooms +7 per success after the first; (0/6) Stygian Flowers +6 per success after the second. Ore Mining — (0/12) Iron Ore +4 per success.",
+        "On party success: Plant Gathering earns 150u of plants; Ore Mining earns 150u of iron ore. On party failure: the plants/ore are wasted (Haldren shakes his head; the ore breaks apart unusable).",
+        "The Giant Spider Ambush roll happens while the characters are engaged in a task (see scene 3)."
+      ],
+      "beats": [
+        "Read-aloud: After an hour's journey through the Enchanted Forest, all of you arrive outside the mouth of the cave system. Inside, jagged rocks and uneven stones shape the entrances' formations, leading into long, winding deep chasms. Bioluminescent mushrooms cast a blue-green glow along its rugged walls, while the air is thick with the scent of earth and decay, carried by the whispering wind that echoes through its depths.",
+        "Hidden Beneath: DC 10 Perception finds a Pickaxe worth 50 Clim at the corner of the cave; on 15+ nodes of Iron Ore worth 1000 Clim along the cave walls; on 20+ the Spider Webs overhead.",
+        "Web identification: DC 15 Reason (Common Knowledge) — the webs are spun specifically by Giant Spiders (Gigas Arachnidia), known for catching prey off guard by shooting webs from afar. Failure: they think a new species of silkworms lives in the ceiling.",
+        "Curiosity Killed The Cat: if Enri was persuaded to stay behind, she follows the group — DC 15 Perception to spot her trailing; on failure she remains hidden until the Giant Spider Ambush (she screams, revealing her presence on her initiative).",
+        "Exploration tasks: Plant Gathering (DC 10 Perception or Survival, +5 plant background; consecutive-success DC +5 up to a maximum of 20; three successes to complete, three failures to fail), Ore Mining (find the Iron Ores first via Hidden Beneath; DC 15 Athletics or Survival, +5 mining background; three successes), Map Outlining (the maze puzzle).",
+        "Resting camp: after completing the tasks, Haldren asks the group to temporarily set up camp and rest for an hour (scene 4)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Hidden Beneath",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 10,
+          "purpose": "Look around the cave (thresholds: 10 pickaxe, 15+ iron ore nodes, 20+ spider webs).",
+          "effect": "Pickaxe worth 50 Clim; Iron Ore nodes worth 1000 Clim; the Spider Webs overhead."
+        },
+        {
+          "module_skill": "Web identification",
+          "lyrian_skill": "Common Knowledge",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Identify what kind of spider spins these webs.",
+          "effect": "Giant Spiders (Gigas Arachnidia) — they shoot webs from afar to catch prey off guard. Failure: new species of silkworms."
+        },
+        {
+          "module_skill": "Curiosity Killed The Cat",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Spot Enri Maruege trailing the group (if she was left behind).",
+          "effect": "Success: spotted trailing. Failure: she remains hidden until the Giant Spider Ambush."
+        },
+        {
+          "module_skill": "Plant Gathering",
+          "lyrian_skill": "Perception / Survival",
+          "sub_stat": "Awareness",
+          "dc": 10,
+          "purpose": "Search the cave for plants (+5 plant-gathering background). The DC for each consecutive success increases by +5 to a maximum of 20.",
+          "effect": "Three successes complete the task (Mana Grass / Glow Shrooms / Stygian Flowers yields); three failures fail the task."
+        },
+        {
+          "module_skill": "Ore Mining",
+          "lyrian_skill": "Athletics / Survival",
+          "sub_stat": "Fitness (Athletics) / Awareness (Survival)",
+          "dc": 15,
+          "purpose": "Mine the Iron Ores (+5 mining background); find the ore nodes first (Hidden Beneath 15+).",
+          "effect": "Three successes complete the task (Iron Ore +4 per success); three failures fail the task."
+        },
+        {
+          "module_skill": "Map Outlining",
+          "lyrian_skill": "Common Knowledge / Perception",
+          "sub_stat": "Reason / Awareness",
+          "dc": null,
+          "purpose": "Trace the Square Maze Map Puzzle 24Wx24L from top (entrance) to bottom (exit) in 30 seconds (real-world puzzle; no die roll).",
+          "effect": "On party success: Haldren looks at the map with surprise, nodding in satisfaction. On failure: he flips the map around, scratching his head."
+        }
+      ],
+      "npcs": ["haldren-valeryn", "enri-maruege"]
+    },
+    {
+      "id": "scene-3-giant-spider-ambush",
+      "order": 3,
+      "name": "Giant Spider Ambush",
+      "location": "spider-cave",
+      "setting": "The Spider Cave battle map (18Wx18Lx6H): deep within the cave, patches of grass and deep chasms; large swathes of unseen spider webs stretch above the ceiling. The party is positioned inside a 15Wx15L box in the middle of the battlemap; the giant spiders appear within 20 feet on an ambush (or 30 feet away upon being spotted), positioned in (A), (B), (C), (D), (E), and (F). Haldren Valeryn and Enri Maruege are inside the box.",
+      "dm_notes": [
+        "Trigger: while the characters are engaged in a task, roll 1d100 — on 50 or higher they are ambushed. Roll again each time they begin a task, but only if the result is lower than 50. This ambush can only happen once for the entire adventure.",
+        "Printed compositions: 2d4+4 (minimum of six) Giant Spiders, OR two Giant Spiders + two Armored Spiders + one Astral Spider. The seeded encounter preset carries the fixed printed composition (2+2+1); the GM may add more Giant Spiders up to a maximum of 9 to make the combat harder.",
+        "If Enri Maruege is present she freezes during the battle, and any nearby Giant Spiders will attempt to kill her. If she followed instead of joining, she is positioned 15 feet near any of the giant spiders and her scream reveals her presence on her initiative.",
+        "Upon slaying the spiders, when the characters take the Gather Parts as their Encounter Conclusion action, they gather enough Armor (Spidersilk) modifications for the entire party.",
+        "GM Notes (printed twice in the module): Temporary HP does not protect against 'On damage' effects — they still happen even if you only lost temporary HP."
+      ],
+      "beats": [
+        "The 1d100 trigger roll while the characters are engaged in a task (50 or higher = ambush, once per adventure).",
+        "Spot check: DC 15 Perception — on success they spot eight legs just dangling on the ceiling up ahead; on failure nothing amiss.",
+        "Read-aloud: You hear skittering in the distance, sending a chill down your spine. Suddenly, the air grows heavy as large shadows cascade over the party. Looking up, you watch in horror as giant spiders descend from the ceiling.",
+        "Bring the characters to the battlemap (The Spider Cave 18Wx18Lx6H): party in the 15x15 box, spiders at (A)-(F) within 20 feet (30 feet if spotted).",
+        "Combat: the seeded giant_spider_ambush encounter (2x Giant Spider, 2x Armored Spider, 1x Astral Spider).",
+        "Aftermath: Gather Parts → Armor (Spidersilk) modifications for the entire party; then the resting camp (scene 4)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Spot the spiders",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Spot the Giant Spiders during their exploration tasks or after.",
+          "effect": "Success: eight legs just dangling on the ceiling up ahead. Failure: nothing amiss (full ambush)."
+        }
+      ],
+      "combat": {
+        "roster": [
+          "gigas-arachnidia x2",
+          "armored-spider x2",
+          "astral-spider x1"
+        ],
+        "encounter_start": "Giant spiders descend from the ceiling webs; the spiders act first on initiative (+3/+2/+4) and open with Web Spray / Poison Bite per their tactics.",
+        "composition_note": "The module prints two compositions: 2d4+4 (minimum of six) Giant Spiders, or two Giant Spiders + two Armored Spiders + one Astral Spider (seeded). GM tip: add more Giant Spiders up to a maximum of 9."
+      },
+      "rewards": {
+        "gather_parts": "Armor (Spidersilk) modifications for the entire party (Gather Parts as the Encounter Conclusion action after slaying the spiders).",
+        "clim_note": "The spiders' findable value rides the equipment/clim reward tables (Character Rewards)."
+      },
+      "npcs": ["haldren-valeryn", "enri-maruege"]
+    },
+    {
+      "id": "scene-4-resting-camp-ambush",
+      "order": 4,
+      "name": "Resting Camp Ambush",
+      "location": "spider-cave",
+      "setting": "The resting camp after the tasks: Haldren asks the group to temporarily set up camp and rest for an hour. As they prepare, he feigns examining the nearby cave formations to secretly summon more Giant Spiders — but just as he is about to summon them, he is ambushed by the Assassin Rudell Farhant. Desperate, he runs toward the party and calls for their help.",
+      "dm_notes": [
+        "Read-aloud: Just as you are about to set up camp, you hear the panicked shouts of Haldren in the distance, 'Help! I'm under attack!'. Following his screams, you see him being pursued by a blurry figure. What are all of you doing?",
+        "Bring the characters to the battlemap (The Spider Cave 18Wx18Lx6H).",
+        "Playing The Assassin: Rudell is more focused on taking down Haldren than engaging the party — she will fight, chase, and even deceive to achieve her goal. Counter Attack: she begins her turn by throwing a Flashbang Flask at the group, followed by a Smoke Flask at her feet, vanishing into the cloud — fighting with her Thermal Vision and Snake-Poison-coated Saboteur Thread Daggers. She scoffs, 'Tsk. Get out of my way!'",
+        "She will surrender upon being reduced to below 20 HP.",
+        "The narrative flow chart gates this scene on: Exploration Tasks completed + Giant Spider Ambush completed.",
+        "Development: after the characters defeat or negotiate with the Assassin, proceed to Part 2: The Web Of Lies. If Rudell Farhant was somehow killed — proceed to The Final Confrontation."
+      ],
+      "beats": [
+        "The camp + Haldren's feigned examination of the cave formations (secretly summoning more Giant Spiders).",
+        "The panicked shouts read-aloud; Rudell strikes at Haldren when the characters aren't looking.",
+        "Combat: the seeded resting_camp_assassin encounter (Rudell Farhant — the Assassin generic block).",
+        "Hide And Seek (Exploration): the characters want to hide or ambush the assassin — group DC 15 Stealth. Success: they hide, leaving her confused; opportunity to slip away or launch a counterattack. Failure: she notices them, causing her to reveal her intentions.",
+        "What Lies Ahead (Social): converse with the assassin — DC 15 Negotiation. Success: she ceases her aggression and reveals that Haldren may not be who he claims to be: 'That is not the real Haldren . . . but an Imposter posing as him'. Failure: she does not listen to the party and attacks Haldren.",
+        "Development → Part 2: The Web Of Lies (scene 5)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Hide And Seek",
+          "lyrian_skill": "Stealth",
+          "sub_stat": "Cunning",
+          "dc": 15,
+          "purpose": "Group check — hide or ambush the assassin.",
+          "effect": "Success: they hide; she is confused on where they are; opportunity to slip away or counterattack. Failure: she notices them and reveals her intentions."
+        },
+        {
+          "module_skill": "What Lies Ahead",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15,
+          "purpose": "Converse with the assassin.",
+          "effect": "Success: she ceases her aggression — 'That is not the real Haldren . . . but an Imposter posing as him'. Failure: she does not listen and attacks Haldren."
+        }
+      ],
+      "combat": {
+        "roster": [
+          "assassin x1"
+        ],
+        "encounter_start": "Rudell begins her turn by throwing a Flashbang Flask at the group, followed by a Smoke Flask at her feet, vanishing into the cloud — Thermal Vision + Snake-Poison-coated Saboteur Thread Daggers. Will surrender upon being reduced to below 20 HP."
+      },
+      "npcs": ["rudell-farhant", "haldren-valeryn"]
+    },
+    {
+      "id": "scene-5-the-interrogation",
+      "order": 5,
+      "name": "Part 2: The Interrogation (The Web Of Lies)",
+      "location": "spider-cave",
+      "setting": "The confrontation after the assassin fight: the characters confront the would-be assassin, who reveals to them a sinister truth about their short expedition. Then Haldren (Malias) gets accused — and accuses Enri in turn. The party must decide whom to believe before facing their final confrontation.",
+      "dm_notes": [
+        "Rudell Farhant's Claims are all FALSE — a deception crafted by Rudell to manipulate the characters into listening to her and shift their focus on Haldren's own deceit.",
+        "The Actual Truth: the Haldren with the party is indeed an imposter named Malias Cain; Rudell is not an investigator but an assassin from the Assassins Guild in Telsin, sent to kill Malias Cain; her need to kill extends beyond duty — she is knowingly afflicted by the Assassin's Greed, a curse that affects most assassins in Telsin.",
+        "If Rudell Farhant was somehow killed — proceed to The Final Confrontation (scene 6).",
+        "Whom To Believe In: the party must decide before the final confrontation; each choice has printed follow-up behavior (see branching_outcomes).",
+        "The GM's pre-game question ('Who do you believe in the most?') pays off here — the party discovers they were lied to, strengthening their resolve."
+      ],
+      "beats": [
+        "Rudell's claims: the Haldren before them is actually an imposter named Malias Cain; she is an investigator sent by the Adventurer's Guild to arrest Malus Cain and bring him in for questioning; there was no time to explain because Malias Cain was about to summon Giant Spiders, so she chose to attack; she needed to ensure the party was innocent and not aligned with Haldren.",
+        "The lie check: DC 25 Insight — on success they see that she is blinking twice and her story does not feel whole; on failure they think she's telling the truth.",
+        "The Actual Truth: the imposter is Malias Cain; Rudell is a Telsin assassin sent to kill him, knowingly afflicted by the Assassin's Greed.",
+        "The Twisted Truth: when Haldren (Malias) gets accused — 'Well, that's preposterous... I am not Malias Cain - but she is.' (pointing at Enri Maruege). When Enri gets accused — 'What?! No, I'm not! I'm not Malias Cain!' (bewildered, sweat trickling down her brows).",
+        "The accusation checks: DC 20 Insight on Haldren (nervous, scratching his neck — lying) / DC 15 Insight on Enri (sincerity despite her nervousness).",
+        "Whom To Believe In: Enri (A True Adventurer) / Rudell (Dark Shadows) / Haldren (Web Weavers) — see branching_outcomes.",
+        "Development → The Final Confrontation (scene 6): no matter who the party chooses to believe in, Malias Cain ultimately reveals his true nature."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Rudell's claims",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 25,
+          "purpose": "Discern if Rudell Farhant is lying.",
+          "effect": "Success: she is blinking twice and her story does not feel whole. Failure: they think she's telling the truth."
+        },
+        {
+          "module_skill": "Haldren's accusation",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 20,
+          "purpose": "Discern if Haldren is lying (claiming the real Malias Cain is Enri).",
+          "effect": "Success: he is nervous and scratching his neck — a clear sign that he is lying. Failure: he doesn't seem to be lying."
+        },
+        {
+          "module_skill": "Enri's denial",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Discern if Enri is lying (denying she is Malias Cain).",
+          "effect": "Success: they sense Enri's sincerity despite her nervousness. Failure: they only notice her nervousness as sweat trickles down her brow."
+        }
+      ],
+      "branching_outcomes": [
+        {
+          "id": "believe-enri",
+          "name": "A True Adventurer (Enri Maruege)",
+          "summary": "She moves to the party's side and expresses her disdain to Malias: 'I thought you were a good person - maybe I was wrong.' Takes up her crossbow and aims it at Malias. Will do whatever the characters tell her to do."
+        },
+        {
+          "id": "believe-rudell",
+          "name": "Dark Shadows (Rudell Farhant)",
+          "summary": "She pretends to be on the party's side, drawing her daggers toward Malias: 'Give up, Malias . . . your deception ends here.' Kills Malias at the last second if the party chooses to spare him. Will do whatever the characters tell her to do. Escapes the battle using a smoke flask (if available)."
+        },
+        {
+          "id": "believe-haldren",
+          "name": "Web Weavers (Haldren Valeryn)",
+          "summary": "He orders the party to kill or capture Rudell: 'Glad that you're on my side, adventurers!' Cancels the expedition and claims that he will compensate the party (this is a lie). He pretends to lead them back to the cave exit, only to guide them into a trap (The Chasm Of Malice)."
+        }
+      ],
+      "npcs": ["rudell-farhant", "enri-maruege", "haldren-valeryn"]
+    },
+    {
+      "id": "scene-6-chasm-of-malice",
+      "order": 6,
+      "name": "The Final Confrontation: The Chasm Of Malice",
+      "location": "chasm-of-malice",
+      "setting": "The Chasm Of Malice (25Wx25Lx6H): numerous chasms gape across the open area, their dark depths carving ominous hollows into the landscape; towering cave pillars, stalagmites, and stalactites jut from the cavern's ceilings and floors, offering ample cover (difficult terrain). Large combs of spider webs stretch across the chasms (difficult terrain). Open holes in the ceiling form a natural skylight with thick vines and roots draping over the openings. The formation measures at least 30x45x30 feet, with 60-foot drop chasms. The party is positioned inside a 15Wx15L box in the middle of the battlemap; Malias Cain (A) is protected by three Giant Spiders (B), (C), and (D). If either Rudell Farhant or Enri Maruege is there — position them anywhere behind the party.",
+      "dm_notes": [
+        "The Summoner (Malias Cain) wants to take the party's belongings and sell them on the black market. If he becomes too agitated, he transforms into the Arachnera.",
+        "Malias Cain does not attack the characters — until they refuse his demands.",
+        "Read-aloud (the summons): Suddenly, horrifying screeches echo around you, as these giant spiders just emerge out from the shadows. They stop right next to Haldren as if awaiting for his commands. With a weary sigh, he says, 'I am sorry, but I can't let you leave. Drop everything you have and you can all walk away.' He brandishes his staff as he points it at all of you, 'Do as I say and we all get what we want! Okay?'",
+        "Playing The Summoner — Caught In The Web (Combat): Malias Cain will attempt to summon as many Giant Spiders as he can, all the while trying to avoid a direct confrontation with the party. Increasing their numbers from the initial four to five.",
+        "Curse Of Arachnera (Social): DC 20 Negotiation — regardless of success or failure, he becomes overly agitated and demands they surrender their belongings, only to choke on his own blood. If they continue to agitate him he begins to transform into the Arachnera.",
+        "Transformation read-aloud: Malias frowns at your pleas and snaps, 'What? No—listen to me! Drop everything you have, and you may— cough—' ... His eyes widen in shock as he stares at the crimson staining his hand. 'What . . . what did you do to me?' ... He doubles over, hacking uncontrollably ... Suddenly, he collapses to the ground, screaming in agony as he retches up a mouthful of crimson. His cries grow louder as red lightning crackles from his body, arcing wildly through the air. Then, his form begins to twist and contort - limbs stretching and lengthening, hands sprouting claws, and teeth sharpening into fangs. His body expands and reshapes into a more feminine build. Finally, the transformation is complete, revealing an eight-legged abomination with the upper body of a humanoid and the lower body of a massive spider.",
+        "If Malias Cain transforms into the Arachnera, she will use her Webbing to slow down the characters' movements and put herself in a more advantageous position. The Arachnera is a solo monster that will threaten a party of 4-5 adventurers; Poison Antidotes and Fire Damage are recommended.",
+        "The Great Escape (Exploration): if the characters attempt to flee, initiate the great-escape Skill Encounter (see skill_encounter).",
+        "Character Injuries Table: on the skill encounter's fail (and per its rules), roll 1d10 for a random injury; a single injury is removed by taking a Recover Action during the Interlude Phase."
+      ],
+      "beats": [
+        "The summons read-aloud + the demand ('Drop everything you have and you can all walk away. Do as I say and we all get what we want! Okay?').",
+        "Malias Cain does not attack until the party refuses his demands.",
+        "Caught In The Web: he summons as many Giant Spiders as he can (increasing their numbers from the initial four to five) while avoiding direct confrontation.",
+        "Curse Of Arachnera: DC 20 Negotiation — regardless of the result he becomes overly agitated, chokes on his own blood; continued agitation triggers the transformation.",
+        "The transformation read-aloud → the Arachnera fight (the GM swaps in the arachnera template; she opens with Webbing, then Venom Bite / Pincer Attack).",
+        "The Great Escape: if the party flees, run the great-escape Skill Encounter (3 turns: speleothems, giant mushroom spores, the 20 ft chasm gap).",
+        "On party success: the pursuers misjudge the leap and tumble over the edge — 'NOOOOO!' On party failure: the Summoner/Arachnera slams into the group, sending them tumbling down a 20-meter drop (deep cuts, bruises, and wounds + a random injury).",
+        "Episode End (scene 7): the endings."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Curse Of Arachnera",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 20,
+          "purpose": "Negotiate with the summoner Malias Cain.",
+          "effect": "Regardless of success or failure, he becomes overly agitated and demands they surrender their belongings — only to choke on his own blood. If they continue to agitate him he begins to transform into the Arachnera."
+        }
+      ],
+      "combat": {
+        "roster": [
+          "animal-summoner x1",
+          "gigas-arachnidia x3"
+        ],
+        "encounter_start": "Malias Cain (A) is protected by three Giant Spiders (B), (C), and (D). He does not attack until the party refuses his demands; he then summons as many Giant Spiders as he can (increasing their numbers from the initial four to five).",
+        "transformation_note": "Curse Of Arachnera (DC 20 Negotiation): regardless of the result he becomes overly agitated and transforms into the Arachnera when further agitated — the GM swaps in the arachnera template (boss, HP 135; Webbing first, then Venom Bite / Pincer Attack)."
+      },
+      "skill_encounter": {
+        "id": "great-escape",
+        "name": "Skill Encounter: The Great Escape",
+        "type": "skill_encounter",
+        "description": "The characters are fleeing from the Summoner or Arachnera.",
+        "event": {
+          "name": "The Great Escape",
+          "hp": {
+            "two_players": 7,
+            "per_additional_player": 1,
+            "formula": "7 + 1 * (players - 2)"
+          },
+          "hazard_counter": 3,
+          "hazard_counter_special": "If any of the characters made preparations against them beforehand, increase the Hazard Counter by 1, giving more time.",
+          "turns": 3,
+          "on_turn": "Reduce the Hazard Counter by 1.",
+          "on_fail": "The Summoner or Arachnera catches up to the party, initiating a Combat Encounter. In addition, all characters suffer a random injury from the Character Injuries table.",
+          "on_player_crit_fail": "Reduce the Hazard counter by 1.",
+          "player_turn_rules": "Each player takes turns describing how they escape from the Summoner or Arachnera as quickly as possible. Each skill or ability can only be used once per skill challenge.",
+          "dc_guidance": {
+            "great_idea": 10,
+            "average_idea": 15,
+            "difficult_idea": 20,
+            "very_difficult_idea": 25
+          }
+        },
+        "turns": [
+          {
+            "turn": 1,
+            "description": "The rapid resound of footsteps echoes throughout the cave, as your group flees from the relentless pursuit of the Summoner/Arachnera. While sprinting, you spot a rock formation ahead - three sets of waist-high speleothems are blocking your path. The terrain is rough and difficult to traverse, but the obstacles can be clearly vaulted over or easily maneuvered around.",
+            "suggested_actions": [
+              "Fitness (Acrobatics) check to vault over the terrain",
+              "Awareness (Survival) check to maneuver around it"
+            ]
+          },
+          {
+            "turn": 2,
+            "description": "As you continue your retreat, you come across a bed of giant mushrooms. Upon rushing by them, the bisporus begins to rapidly swell, before releasing massive clouds of spores that obscure your vision. Leaving only a few areas around you clear from its proliferation.",
+            "suggested_actions": [
+              "Reason (Common Knowledge) check to know which giant mushrooms to avoid",
+              "Awareness (Insight) check to discern which mushrooms are about to burst"
+            ]
+          },
+          {
+            "turn": 3,
+            "description": "Racing through the cave system, the path begins to narrow and sharply curve. As the Summoner/Arachnera begins to gain on you, a deep chasm comes into view - with no way around it - and a 20 ft. gap that separates you from the other side. The leap is long and daunting, with tensile roots and vines hanging ahead of you.",
+            "suggested_actions": [
+              "Fitness (Athletics) check to leap over to the other side",
+              "Awareness (Perception) check to find the right roots or vines to hang on and use as leverage"
+            ]
+          }
+        ],
+        "outcomes": {
+          "success": "Just as the Summoner/Arachnera is about to strike, the party leaps across. Caught off guard by the chasm ahead, they cry out in surprise as they attempt to jump after you - only to misjudge the leap and tumble over the edge. As they fall, they let out a desperate scream, \"NOOOOO!\" followed by the sickening sounds of impacts against the walls and, moments later, a final dreadful crunch.",
+          "failure": "The Summoner/Arachnera closes the distance and leaps forward, slamming into the group and sending them tumbling down a 20 - meter drop into the depths of the cave. Leaving them with deep cuts, bruises, and wounds."
+        },
+        "character_injuries": [
+          { "roll": "1", "injury": "Main Hand Injury: Your main hand becomes broken. You immediately drop whatever you are holding in your main hand after taking an action with the object you are wielding." },
+          { "roll": "2", "injury": "Muscle Injury: You have 2 less RP." },
+          { "roll": "3", "injury": "Spirit Circuit Injury: You do not regenerate mana from food." },
+          { "roll": "4", "injury": "Off Hand Injury: Your off hand becomes broken. You immediately drop whatever you are holding in your off hand after taking an action with the object you are wielding." },
+          { "roll": "5", "injury": "Leg Injury: Your movement speed is reduced by 10." },
+          { "roll": "6", "injury": "Head Injury: You receive 1 less AP on your turn." },
+          { "roll": "7", "injury": "Wound Injury: Everytime you take damage, you take an additional 1 damage and your Evasion rating is reduced by 2." },
+          { "roll": "8", "injury": "Eye Injury: Reduces any sight-related checks by 10 and reduces your hit rate by 3." },
+          { "roll": "9", "injury": "Laceration Injury: If you use all of your available AP in a turn you immediately receive 1d6 true damage." },
+          { "roll": "10", "injury": "Foot Injury: Your movement speed is reduced by 5." }
+        ]
+      },
+      "npcs": ["haldren-valeryn", "rudell-farhant", "enri-maruege"]
+    },
+    {
+      "id": "scene-7-episode-end",
+      "order": 7,
+      "name": "Episode End",
+      "location": "fairy-dust-tavern",
+      "setting": "The wrap-up (5-10 minutes): the party returns to the Fairy Dust Tavern, reports their situation to the local authorities, and sells their findings to nearby villages. The endings below can be combined to make sense of the unfolding storyline in the episode (GM note).",
+      "dm_notes": [
+        "You can combine the endings to make sense of the unfolding storyline in the episode.",
+        "Story awards: The Web Of Lies (Malias Cain killed/captured + Enri kept safe + Rudell captured), A Fool's Dream (Enri dies), Assassin's Greed (Rudell nearby at the end — she kills Malias and escapes), An Ancient Malice (the Arachnera slain/defeated or the party mentions entering the Great Forests of Easter — the Secret Ending).",
+        "Rewards: 200 Experience Points for participating and finishing; the Clim table (see rewards); the equipment/artifice/custom item lists; the GM Reward (Unofficial West Marches Guide)."
+      ],
+      "beats": [
+        "Ending (A): The Web Of Lies — if Malias Cain is killed: 'The Summoner falls dead, his remaining summons dissipating into thin air. The party returns to the Fairy Dust Tavern, where they report their situation to the local authorities and sell their findings to nearby villages. The day ends with Enri confessing her forgery to the guild, while Rudell is taken as a prisoner for questioning before being transferred to Telsin.' If captured: 'The Summoner surrenders, his remaining summons dissipating into thin air...' (the same ending, Malias in tow).",
+        "Ending (B): A Fool's Dream — if Enri Maruege dies: 'Was I? Was I any good' ... 'Thank You . . .' her eyes begin to slowly dilate, as she whispers her last words before taking her final breath. The characters return to the tavern; an investigation is launched; the guild recommends them to sell their findings.",
+        "Ending (C): Assassin's Greed — if Rudell Farhant is nearby: 'In a flash Malais Cain's head flies through the air... \"Mission Complete.\" Then throws a Smoke Flask at her feet before vanishing in the haze.' That night, an anonymous letter: 'We will meet again . . . adventurers.' - R.F.",
+        "Secret Ending: An Ancient Malice — if the Arachnera is slain or defeated or the characters mention that they have entered the Great Forests of Easter: 'Meanwhile, the guild begins to investigate the area around the cave and uncovers a fiendish lodestone that has been siphoning the forest's magic, somehow temporarily dispelling the enchantments in its vicinity.' (Show Player Handout 6: The Fiendish Lodestone.)",
+        "Rewards: the Character Rewards tables (Advancement 200 EXP; the Clim table; Equipment; Artifice Item(s); Custom Items; Story Award(s)) + the Game Master Rewards."
+      ],
+      "branching_outcomes": [
+        {
+          "id": "ending-a-web-of-lies",
+          "name": "Ending (A): The Web Of Lies",
+          "summary": "Malias Cain killed or captured by the end of the episode: the Summoner falls (or surrenders), his remaining summons dissipating; the party reports to the local authorities and sells their findings; Enri confesses her forgery to the guild; Rudell is taken prisoner for questioning before being transferred to Telsin. Story award: The Web Of Lies."
+        },
+        {
+          "id": "ending-b-fools-dream",
+          "name": "Ending (B): A Fool's Dream",
+          "summary": "Enri Maruege dies by the end of the episode: 'Was I? Was I any good' ... 'Thank You . . .' — an investigation is launched; the guild recommends the party sell their findings. Story award: A Fool's Dream."
+        },
+        {
+          "id": "ending-c-assassins-greed",
+          "name": "Ending (C): Assassin's Greed",
+          "summary": "Rudell Farhant is nearby by the end: she decapitates Malias Cain ('Mission Complete.') and escapes via Smoke Flask; the anonymous letter 'We will meet again . . . adventurers.' - R.F. arrives that night. Story award: Assassin's Greed (track her down back to Telsin)."
+        },
+        {
+          "id": "secret-ancient-malice",
+          "name": "Secret Ending: An Ancient Malice",
+          "summary": "The Arachnera is slain or defeated, or the characters mention entering the Great Forests of Easter: the guild investigates the area around the cave and uncovers a fiendish lodestone siphoning the forest's magic, temporarily dispelling the enchantments in its vicinity. Story award: An Ancient Malice."
+        }
+      ],
+      "rewards": {
+        "advancement": {
+          "experience": 200,
+          "module_text": "Character's that participate and finish this adventure episode earn 200 Experience Points."
+        },
+        "clim_table": [
+          { "source": "Plant Gathering Completed", "clim": 150 },
+          { "source": "Ore Mining Completed", "clim": 150 },
+          { "source": "Map Outlining Completed", "clim": 150 },
+          { "source": "Rookie Alive", "clim": 150 },
+          { "source": "Assassin Captured", "clim": 200 },
+          { "source": "Summoner Captured / Arachnera Slain", "clim": 300 }
+        ],
+        "maximum_clim": { "amount": 1000, "note": "Maximum Clim 1,000 Clim Total Each." },
+        "story_awards": ["The Web Of Lies", "A Fool's Dream", "Assassin's Greed", "An Ancient Malice"],
+        "gm_reward": "For running this adventure, you earn a GM Reward — see The Lyrian Chronicles: Unofficial West Marches Guide."
+      },
+      "npcs": []
+    }
+  ],
+  "quests": [
+    {
+      "id": "quest-herbalists-expedition",
+      "name": "The Herbalist's Expedition",
+      "giver": "haldren-valeryn",
+      "status": "main",
+      "summary": "A renowned herbalist — Haldren Valeryn — hires the party to escort him through the newly discovered Hollowfang Cavern system deep within the Great Forests of Easter for an entire day: complete the Exploration Tasks (Plant Gathering, Ore Mining, Map Outlining), find out what kind of fauna lives in the caves, and return to the tavern by night. But the cave hides a darker truth — an imposter posing as the herbalist, a Telsin-sent assassin, and a summoner's web of lies. Uncovering the truth about the expedition is Story Objective A; defeating or slaying the Summoner or Arachnera is Story Objective B.",
+      "objectives": [
+        "Meet Haldren Valeryn at the Fairy Dust Tavern and agree to guide the expedition (the day's itinerary + the 750 Clim offer; Negotiation DC 15 for the 300 Clim upfront).",
+        "Explore the Hollowfang Cavern and complete the exploration tasks — Plant Gathering, Ore Mining, and Map Outlining (three successes each; three failures fails the task).",
+        "Survive the cave's ambushes — the Giant Spider Ambush (1d100 ≥ 50) and the Resting Camp assassin (Rudell Farhant).",
+        "Story Objective A: uncover the truth about the expedition — the impostor reveal, Rudell's claims, and the whom-to-believe dilemma.",
+        "Story Objective B: defeat or slay the Summoner (Malias Cain) or the Arachnera."
+      ],
+      "scenes": [
+        "scene-1-spelunking-plan",
+        "scene-2-hollowfang-cavern",
+        "scene-3-giant-spider-ambush",
+        "scene-4-resting-camp-ambush",
+        "scene-5-the-interrogation",
+        "scene-6-chasm-of-malice",
+        "scene-7-episode-end"
+      ],
+      "rewards": {
+        "negotiated_fee": {
+          "clim_per_pc": 750,
+          "dc": 15,
+          "skill": "Negotiation (Presence)",
+          "condition": "Offered in the tavern: 750 Clim each + all resources collected in the cave. In reality Haldren has only 300 Clim per person ready — on a DC 15 success he offers an upfront payment of 300 Clim each."
+        },
+        "advancement": {
+          "experience": 200,
+          "note": "Characters that participate and finish this adventure episode earn 200 Experience Points."
+        },
+        "clim_table": [
+          { "source": "Plant Gathering Completed", "clim": 150 },
+          { "source": "Ore Mining Completed", "clim": 150 },
+          { "source": "Map Outlining Completed", "clim": 150 },
+          { "source": "Rookie Alive", "clim": 150 },
+          { "source": "Assassin Captured", "clim": 200 },
+          { "source": "Summoner Captured / Arachnera Slain", "clim": 300 }
+        ],
+        "maximum_clim": {
+          "amount": 1000,
+          "note": "Maximum Clim 1,000 Clim Total Each. Found items convert to Clim and are split among the party; mundane (non-Artifice) items are not duplicated; NHC items included."
+        },
+        "interlude_points": 0
+      }
+    },
+    {
+      "id": "quest-ancient-malice",
+      "name": "An Ancient Malice",
+      "giver": null,
+      "status": "background_thread",
+      "summary": "A bonus-secret thread (the Secret Ending): meanwhile, the guild begins to investigate the area around the cave and uncovers a fiendish lodestone that has been siphoning the forest's magic, somehow temporarily dispelling the enchantments in its vicinity. Not much is known about this cursed item, except that it seems to be of fiendish origins and siphons magic through astra corruption.",
+      "objectives": [
+        "Uncover the fiendish lodestone siphoning the Great Forests of Easter's magic (the guild investigation — the Secret Ending 'An Ancient Malice').",
+        "Document the temporarily dispelled enchantments around the newly discovered Hollowfang Caverns.",
+        "Earn the An Ancient Malice story award (slay/defeat the Arachnera, or mention entering the Great Forests of Easter by the episode's end)."
+      ],
+      "scenes": ["scene-6-chasm-of-malice", "scene-7-episode-end"],
+      "linked_quest": "quest-herbalists-expedition",
+      "rewards": {
+        "story_award": "An Ancient Malice",
+        "interlude_points": 0,
+        "exp": {
+          "note": "The module prints no EXP for the secret thread; the 200 EXP advancement covers participation."
+        }
+      }
+    }
+  ],
+  "rewards": {
+    "advancement": {
+      "experience": 200,
+      "module_text": "Character's that participate and finish this adventure episode earn 200 Experience Points.",
+      "note": "Engine anchor: creation grants 1000 EXP, 3 Interlude Points, 3000 Clim, and 300 EXP for Breakthroughs (party Spirit Core 1000, danger F)."
+    },
+    "clim": {
+      "negotiated_fee": {
+        "amount": 750,
+        "per_pc": true,
+        "dc": 15,
+        "skill": "Negotiation (Presence)",
+        "condition": "Haldren offers 750 Clim each + all resources collected in the cave; he only has 300 ready — DC 15 success → 300 Clim each upfront.",
+        "giver": "haldren-valeryn"
+      },
+      "findings_table": [
+        { "source": "Plant Gathering Completed", "clim": 150 },
+        { "source": "Ore Mining Completed", "clim": 150 },
+        { "source": "Map Outlining Completed", "clim": 150 },
+        { "source": "Rookie Alive", "clim": 150 },
+        { "source": "Assassin Captured", "clim": 200 },
+        { "source": "Summoner Captured / Arachnera Slain", "clim": 300 }
+      ],
+      "maximum": {
+        "amount": 1000,
+        "note": "Maximum Clim 1,000 Clim Total Each. If found during the adventure, the listed items convert to Clim and are added to any money found; split among the party members; mundane (non-Artifice) items are not duplicated nor included; NHC items included."
+      }
+    },
+    "equipment": [
+      { "item": "The Herbalist Catalogue", "clim": 30, "condition": "Summoner Captured / Arachnera Slain" },
+      { "item": "Staff (Light)", "clim": 200, "condition": "Summoner Captured / Arachnera Slain" },
+      { "item": "Backpack", "clim": 30, "condition": "Rookie Alive" },
+      { "item": "Sword (Light)", "clim": 150, "condition": "Rookie Alive" },
+      { "item": "Crossbow (Light)", "clim": 150, "condition": "Rookie Alive" },
+      { "item": "3x Military Rations", "clim": 40, "each": true, "condition": "Rookie Alive" },
+      { "item": "Pickaxe", "clim": 50, "condition": "If Found" },
+      { "item": "Herbal Plants Material Components", "clim": 500, "condition": "Plant Gathering Completed" },
+      { "item": "Iron Ore Material Components", "clim": 1000, "condition": "Ore Mining Completed" },
+      { "item": "Grappling Hook Artifice", "clim": 500, "condition": "Assassin Captured" },
+      { "item": "Saboteur Thread Daggers (Light)", "clim": 200, "condition": "Assassin Captured" },
+      { "item": "(3/3) Flashbang Flask", "clim": 250, "condition": "If not used (Assassin Captured)" },
+      { "item": "(3/3) Smoke Flask", "clim": 150, "condition": "If not used (Assassin Captured)" }
+    ],
+    "artifice_items": [
+      {
+        "item": "Web Flask",
+        "cost_clim": 500,
+        "source": "Summoner Captured / Arachnera Slain",
+        "note": "A flask that when thrown coats a 20x20 feet area in sticky webs. Anyone walking through it becomes Slowed and any creature ending its turn inside of it becomes Rooted for 1 turn."
+      },
+      {
+        "item": "Armor (Spidersilk)",
+        "cost_clim": 1000,
+        "source": "Giant Spiders Gather Parts",
+        "note": "An armor modification in which the armor is made from fine spider silk. Very light and flexible, but burns quickly. Can only be used on Light armors. Reduces the Agility penalty by 1; the wearer takes double damage from Fire."
+      }
+    ],
+    "custom_items": [
+      {
+        "item": "Pickaxe",
+        "cost_clim": 50,
+        "note": "A T-shaped hand tool (pointed end + broad flat axe blade). When 'activated': +5 to all Fitness (Athletics) and Awareness (Survival) checks, and any other related skill checks."
+      },
+      {
+        "item": "Snake Poison Vial",
+        "cost_clim": 500,
+        "note": "Coats one slashing/piercing weapon or up to five pieces of ammunition (1 AP): a target hit must make a DC 15 Toughness save or take 1 Full Pierce Earth (Poison) damage and become dazed at the start of each of their turns for 1 hour. Removed by a DC 15 Awareness (Medicine) check using a Medical Kit or an Antidote Shot Potion. Does not stack per target."
+      }
+    ],
+    "story_awards": [
+      { "award": "The Web Of Lies", "condition": "You have defeated the Summoner Malias Cain and sold your findings to the guild, kept Enri Maruege safe, and captured Rudell Farhant. In the end you've uncovered the web of lies." },
+      { "award": "A Fool's Dream", "condition": "You have failed to keep Enri Maruege safe and let her dreams be buried with her. In the end it was only a fool's dream for her to grow into an adventurer in the future." },
+      { "award": "Assassin's Greed", "condition": "The assassin Rudell Farhant escapes from the party and kills Malias Cain. You may track her down back to Telsin, and face the assassin's greed." },
+      { "award": "An Ancient Malice", "condition": "You have uncovered a fiendish lodestone in the Great Forests of Easter next to the newly discovered Hollowfang Caverns. You have uncovered an ancient malice." }
+    ],
+    "interlude_points": 0,
+    "gm_reward": "For running this adventure, you earn a GM Reward. See The Lyrian Chronicles: Unofficial West Marches Guide for more information."
+  },
+  "player_brief": {
+    "title": "The Web Of Lies — Player Brief",
+    "party": "Beginner Level one-shot (module text: 'A Three to Four Hour One Shot Adventure for Beginner Level Characters'; 'APL 10' in the header vs 'APL of 8th' in the primer — both kept as printed; engine anchor: party Spirit Core 1000, danger F)",
+    "premise": "A newly discovered cave system in the Great Forests of Easter catches the attention of a renowned herbalist, who hires a group of adventurers to help them explore its depths in search of resources. But as their expedition unfolds, an unsettling presence emerges - revealing a far darker truth.",
+    "starting_location": "The Fairy Dust Tavern, south-east of Sylvan near the river in Easter",
+    "rewards_summary": "200 Experience Points for participating and finishing; up to 1,000 Clim total each (the 750/300 negotiated fee, the findings table, and found equipment); the Web Flask and Spidersilk Armor artifice items; the Pickaxe and Snake Poison Vial custom items; and the story awards (The Web Of Lies, A Fool's Dream, Assassin's Greed, An Ancient Malice).",
+    "tone": "Cozy tavern opening turning paranoid cave-crawl: arachnophobia, lying, paranoia, betrayal, identity theft, and possible horrific transformations (content warnings). Whom do you believe in the most?",
+    "handout": "\"Normal is an illusion. What is normal for the spider is chaos for the fly.\" — Charles Adams. A three-to-four-hour one-shot for beginner-level characters: explore the newly discovered Hollowfang Caverns with the renowned herbalist Haldren Valeryn — Plant Gathering, Ore Mining, Map Outlining — and uncover the web of lies beneath the expedition."
+  }
+}
