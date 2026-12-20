@@ -19,20 +19,28 @@ export function calculateConcentrationDC(damageAmount: number): number {
 
 /**
  * Roll a constitution saving throw for concentration
+ * @param random - [0,1) roller; combat callers pass the encounter's seeded
+ *   dice (CombatRNG shape) so the save rewinds with snapshot()/restore().
  */
-export function rollConcentrationSave(constitutionModifier: number): { roll: number; total: number } {
-    const roll = Math.floor(Math.random() * 20) + 1;
+export function rollConcentrationSave(
+    constitutionModifier: number,
+    random: () => number = Math.random
+): { roll: number; total: number } {
+    const roll = Math.floor(random() * 20) + 1;
     const total = roll + constitutionModifier;
     return { roll, total };
 }
 
 /**
  * Check if concentration is maintained after taking damage
+ * @param options - { random }: seeded [0,1) roller for combat callers;
+ *   defaults to Math.random.
  */
 export function checkConcentration(
     character: Character | NPC,
     damageAmount: number,
-    concentrationRepo: ConcentrationRepository
+    concentrationRepo: ConcentrationRepository,
+    options?: { random?: () => number }
 ): ConcentrationCheckResult {
     const concentration = concentrationRepo.findByCharacterId(character.id);
 
@@ -47,7 +55,7 @@ export function checkConcentration(
 
     const dc = calculateConcentrationDC(damageAmount);
     const constitutionModifier = Math.floor(((character.stats?.con ?? 0) - 10) / 2);
-    const { roll, total } = rollConcentrationSave(constitutionModifier);
+    const { roll, total } = rollConcentrationSave(constitutionModifier, options?.random);
 
     const success = total >= dc;
 

@@ -4,6 +4,7 @@ import { CharacterRepository } from '../../../src/storage/repos/character.repo.j
 import { ItemRepository } from '../../../src/storage/repos/item.repo.js';
 import { InventoryRepository } from '../../../src/storage/repos/inventory.repo.js';
 import { migrate } from '../../../src/storage/migrations.js';
+import seedrandom from 'seedrandom';
 import {
     validateScrollUse,
     rollArcanaCheck,
@@ -576,6 +577,50 @@ describe('Spell Scroll System', () => {
 
             expect(result.success).toBe(true);
             expect(result.consumed).toBe(true);
+        });
+    });
+
+    // =========================================================================
+    // Seeded RNG threading — Arcana checks ride an injected [0,1) roller
+    // (CombatRNG shape); the default Math.random path is unchanged.
+    // =========================================================================
+    describe('Seeded RNG threading', () => {
+        it('rollArcanaCheck uses the injected roller and never Math.random', () => {
+            const spy = vi.spyOn(Math, 'random');
+            const a = rollArcanaCheck(wizard, seedrandom('arcana-check'));
+            const b = rollArcanaCheck(wizard, seedrandom('arcana-check'));
+            expect(a).toEqual(b);
+            // Fixed roller: 0.5 -> face 11 + INT 4 = 15.
+            expect(rollArcanaCheck(wizard, () => 0.5)).toEqual({ roll: 11, total: 15, modifier: 4 });
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        });
+
+        it('useSpellScroll threads the roller through the Arcana check', () => {
+            const spy = vi.spyOn(Math, 'random');
+            const run = () => {
+                db.prepare('DELETE FROM inventory_items').run();
+                inventoryRepo.addItem(fighter.id, wishScroll.id, 1);
+                return useSpellScroll(fighter, wishScroll, inventoryRepo, {
+                    random: seedrandom('scroll-use'),
+                });
+            };
+            const first = run();
+            const second = run();
+            expect(first.checkRoll).toBe(second.checkRoll);
+            expect(first.checkTotal).toBe(second.checkTotal);
+            expect(first.checkPassed).toBe(second.checkPassed);
+            // Fixed roller: fighter INT 10 (+0) -> face 11 < DC 19 -> fails,
+            // and the scroll is consumed regardless.
+            db.prepare('DELETE FROM inventory_items').run();
+            inventoryRepo.addItem(fighter.id, wishScroll.id, 1);
+            const fixed = useSpellScroll(fighter, wishScroll, inventoryRepo, { random: () => 0.5 });
+            expect(fixed.checkRoll).toBe(11);
+            expect(fixed.checkTotal).toBe(11);
+            expect(fixed.checkPassed).toBe(false);
+            expect(fixed.consumed).toBe(true);
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
         });
     });
 });

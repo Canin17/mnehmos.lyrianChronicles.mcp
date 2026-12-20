@@ -180,10 +180,15 @@ export function shouldAffectTarget(
 /**
  * Roll a saving throw
  * @param abilityModifier - The ability modifier for the save
+ * @param random - [0,1) roller; combat callers pass the encounter's seeded
+ *   dice (CombatRNG shape) so the roll rewinds with snapshot()/restore().
  * @returns Object with roll and total
  */
-export function rollSave(abilityModifier: number): { roll: number; total: number } {
-    const roll = Math.floor(Math.random() * 20) + 1;
+export function rollSave(
+    abilityModifier: number,
+    random: () => number = Math.random
+): { roll: number; total: number } {
+    const roll = Math.floor(random() * 20) + 1;
     const total = roll + abilityModifier;
     return { roll, total };
 }
@@ -191,9 +196,11 @@ export function rollSave(abilityModifier: number): { roll: number; total: number
 /**
  * Roll damage or healing dice
  * @param dice - Dice notation (e.g., "3d8")
+ * @param random - [0,1) roller; combat callers pass the encounter's seeded
+ *   dice (CombatRNG shape) so the roll rewinds with snapshot()/restore().
  * @returns Total result
  */
-export function rollDice(dice: string): number {
+export function rollDice(dice: string, random: () => number = Math.random): number {
     const match = dice.match(/^(\d+)d(\d+)(?:\+(\d+))?$/);
     if (!match) {
         throw new Error(`Invalid dice notation: ${dice}`);
@@ -207,7 +214,7 @@ export function rollDice(dice: string): number {
 
     let total = bonus;
     for (let i = 0; i < numDice; i++) {
-        total += Math.floor(Math.random() * diceSize) + 1;
+        total += Math.floor(random() * diceSize) + 1;
     }
 
     return total;
@@ -218,13 +225,17 @@ export function rollDice(dice: string): number {
  * @param aura - The aura
  * @param effect - The specific effect to apply
  * @param target - The target token
+ * @param trigger - When the effect triggers
+ * @param options - { random }: seeded [0,1) roller for combat callers;
+ *   defaults to Math.random.
  * @returns Result of the effect application
  */
 export function applyAuraEffect(
     aura: AuraState,
     effect: AuraEffect,
     target: Token,
-    trigger: AuraTrigger
+    trigger: AuraTrigger,
+    options?: { random?: () => number }
 ): AuraEffectResult {
     const result: AuraEffectResult = {
         auraId: aura.id,
@@ -238,7 +249,7 @@ export function applyAuraEffect(
     // Handle effects that require saving throws
     if (effect.saveType && effect.saveDC) {
         const abilityModifier = getAbilityModifier(target, effect.saveType);
-        const saveResult = rollSave(abilityModifier);
+        const saveResult = rollSave(abilityModifier, options?.random);
 
         result.saveRoll = saveResult.roll;
         result.saveDC = effect.saveDC;
@@ -258,14 +269,14 @@ export function applyAuraEffect(
     switch (effect.type) {
         case 'damage':
             if (effect.dice) {
-                result.damageDealt = rollDice(effect.dice);
+                result.damageDealt = rollDice(effect.dice, options?.random);
                 result.damageType = effect.damageType;
             }
             break;
 
         case 'healing':
             if (effect.dice) {
-                result.healingDone = rollDice(effect.dice);
+                result.healingDone = rollDice(effect.dice, options?.random);
             }
             break;
 
@@ -317,13 +328,16 @@ function getAbilityModifier(token: Token, ability: string): number {
  * @param targetId - ID of the target to check
  * @param trigger - The trigger type (enter, exit, start_of_turn, etc.)
  * @param auraRepo - Aura repository
+ * @param options - { random }: seeded [0,1) roller for combat callers;
+ *   defaults to Math.random.
  * @returns Array of effect results
  */
 export function checkAuraEffectsForTarget(
     tokens: Token[],
     targetId: string,
     trigger: AuraTrigger,
-    auraRepo: AuraRepository
+    auraRepo: AuraRepository,
+    options?: { random?: () => number }
 ): AuraEffectResult[] {
     const target = tokens.find(t => t.id === targetId);
     if (!target || !target.position) {
@@ -349,7 +363,7 @@ export function checkAuraEffectsForTarget(
         // Apply each effect that matches the trigger
         for (const effect of aura.effects) {
             if (effect.trigger === trigger) {
-                const result = applyAuraEffect(aura, effect, target, trigger);
+                const result = applyAuraEffect(aura, effect, target, trigger, options);
                 results.push(result);
             }
         }

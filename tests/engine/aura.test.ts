@@ -19,11 +19,14 @@ import {
     checkAuraDuration,
     expireOldAuras,
     applyAuraEffect,
+    rollSave,
+    rollDice,
 } from '../../src/engine/magic/aura.js';
 import { startConcentration } from '../../src/engine/magic/concentration.js';
 import { AuraState, AuraEffect, CreateAuraRequest } from '../../src/schema/aura.js';
 import { Token, Position } from '../../src/schema/encounter.js';
 import { Character } from '../../src/schema/character.js';
+import seedrandom from 'seedrandom';
 
 describe('Aura System', () => {
     let db: any;
@@ -885,6 +888,162 @@ describe('Aura System', () => {
 
             // Should have 2 effects (one from each aura)
             expect(results).toHaveLength(2);
+        });
+    });
+
+    // =========================================================================
+    // Seeded RNG threading — rolls ride an injected [0,1) roller (CombatRNG
+    // shape) so combat aura rolls rewind with snapshot()/restore(); the
+    // default Math.random path is unchanged.
+    // =========================================================================
+    describe('Seeded RNG threading', () => {
+        it('rollSave uses the injected roller and never Math.random', () => {
+            const spy = vi.spyOn(Math, 'random');
+            const a = rollSave(0, seedrandom('aura-save'));
+            const b = rollSave(0, seedrandom('aura-save'));
+            expect(a).toEqual(b);
+            expect(a.roll).toBeGreaterThanOrEqual(1);
+            expect(a.roll).toBeLessThanOrEqual(20);
+            // Fixed roller: 0.5 -> d20 face floor(0.5*20)+1 = 11.
+            expect(rollSave(3, () => 0.5)).toEqual({ roll: 11, total: 14 });
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        });
+
+        it('rollDice uses the injected roller and never Math.random', () => {
+            const spy = vi.spyOn(Math, 'random');
+            const a = rollDice('3d8+2', seedrandom('aura-dice'));
+            const b = rollDice('3d8+2', seedrandom('aura-dice'));
+            expect(a).toBe(b);
+            // Fixed roller: each d8 face = floor(0.5*8)+1 = 5 -> 5*3+2 = 17.
+            expect(rollDice('3d8+2', () => 0.5)).toBe(17);
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        });
+
+        it('applyAuraEffect threads the roller through save and damage', () => {
+            const aura: AuraState = {
+                id: 'aura-rng',
+                ownerId: 'cleric-rng',
+                spellName: 'Spirit Guardians',
+                spellLevel: 3,
+                radius: 15,
+                affectsAllies: false,
+                affectsEnemies: true,
+                affectsSelf: false,
+                effects: [],
+                startedAt: 1,
+                requiresConcentration: true,
+            };
+            const effect: AuraEffect = {
+                trigger: 'start_of_turn',
+                type: 'damage',
+                dice: '3d8',
+                damageType: 'radiant',
+                saveType: 'wisdom',
+                saveDC: 14,
+            };
+            const target: Token = {
+                id: 'goblin-rng',
+                name: 'Goblin',
+                hp: 20,
+                maxHp: 20,
+                ac: 12,
+                initiative: 10,
+                isEnemy: true,
+                abilityScores: {
+                    strength: 8,
+                    dexterity: 14,
+                    constitution: 10,
+                    intelligence: 10,
+                    wisdom: 8, // -1 modifier
+                    charisma: 8,
+                },
+            };
+            const spy = vi.spyOn(Math, 'random');
+            // 0.5 -> save face 11 + WIS (-1) = 10 < DC 14 -> failed save;
+            // each d8 face 5 -> 3d8 = 15 radiant damage.
+            const result = applyAuraEffect(aura, effect, target, 'start_of_turn', { random: () => 0.5 });
+            expect(result.saveRoll).toBe(11);
+            expect(result.saveTotal).toBe(10);
+            expect(result.succeeded).toBe(false);
+            expect(result.damageDealt).toBe(15);
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        });
+
+        it('checkAuraEffectsForTarget threads the roller through effects', () => {
+            // auras.owner_id FK-references characters(id).
+            characterRepo.create({
+                id: 'cleric-rng',
+                name: 'Cleric RNG',
+                stats: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+                hp: 30,
+                maxHp: 30,
+                ac: 16,
+                level: 5,
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+            });
+            createAura({
+                ownerId: 'cleric-rng',
+                spellName: 'Seared Domain',
+                spellLevel: 1,
+                radius: 10,
+                affectsAllies: false,
+                affectsEnemies: true,
+                affectsSelf: false,
+                effects: [
+                    {
+                        trigger: 'start_of_turn',
+                        type: 'damage',
+                        dice: '1d6',
+                        damageType: 'fire',
+                        saveType: 'dexterity',
+                        saveDC: 15,
+                    },
+                ],
+                currentRound: 1,
+                requiresConcentration: false,
+            }, auraRepo);
+
+            const tokens: Token[] = [
+                {
+                    id: 'cleric-rng',
+                    name: 'Cleric',
+                    hp: 30,
+                    maxHp: 30,
+                    ac: 16,
+                    initiative: 12,
+                    isEnemy: false,
+                    position: { x: 0, y: 0 },
+                },
+                {
+                    id: 'goblin-rng',
+                    name: 'Goblin',
+                    hp: 20,
+                    maxHp: 20,
+                    ac: 12,
+                    initiative: 10,
+                    isEnemy: true,
+                    position: { x: 1, y: 0 }, // 5 feet away
+                },
+            ];
+
+            const spy = vi.spyOn(Math, 'random');
+            const run = () =>
+                checkAuraEffectsForTarget(tokens, 'goblin-rng', 'start_of_turn', auraRepo, {
+                    random: seedrandom('aura-effects'),
+                });
+            const first = run();
+            const second = run();
+            expect(first).toHaveLength(1);
+            expect(first[0]!.saveRoll).toBeDefined();
+            expect(second.map(r => [r.saveRoll, r.damageDealt, r.succeeded])).toEqual(
+                first.map(r => [r.saveRoll, r.damageDealt, r.succeeded])
+            );
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
         });
     });
 });

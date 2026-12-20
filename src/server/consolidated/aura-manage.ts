@@ -28,6 +28,7 @@ import {
 import { startConcentration, breakConcentration } from '../../engine/magic/concentration.js';
 import { AuraTriggerSchema } from '../../schema/aura.js';
 import { Token } from '../../schema/encounter.js';
+import { resolveCombatEngine } from '../handlers/combat-handlers.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -289,7 +290,7 @@ async function handleGetAffecting(args: z.infer<typeof GetAffectingSchema>): Pro
     };
 }
 
-async function handleProcess(args: z.infer<typeof ProcessSchema>): Promise<object> {
+async function handleProcess(args: z.infer<typeof ProcessSchema>, ctx?: SessionContext): Promise<object> {
     const { auraRepo, encounterRepo } = ensureDb();
 
     const encounter = encounterRepo.findById(args.encounterId);
@@ -301,11 +302,15 @@ async function handleProcess(args: z.infer<typeof ProcessSchema>): Promise<objec
         ? JSON.parse(encounter.tokens)
         : encounter.tokens;
 
+    // Ride the encounter's seeded dice when a live engine exists, so aura
+    // rolls rewind with snapshot()/restore() (the combat-caller pattern).
+    const engine = ctx ? resolveCombatEngine(args.encounterId, ctx.sessionId) : null;
     const results = checkAuraEffectsForTarget(
         tokens,
         args.targetId,
         args.trigger,
-        auraRepo
+        auraRepo,
+        engine ? { random: () => engine.random() } : undefined
     );
 
     return {
@@ -504,8 +509,8 @@ WORKFLOW:
     })
 };
 
-export async function handleAuraManage(args: unknown, _ctx: SessionContext): Promise<McpResponse> {
-    const result = await router(args as Record<string, unknown>);
+export async function handleAuraManage(args: unknown, ctx: SessionContext): Promise<McpResponse> {
+    const result = await router(args as Record<string, unknown>, ctx);
     const parsed = JSON.parse(result.content[0].text);
 
     let output = '';

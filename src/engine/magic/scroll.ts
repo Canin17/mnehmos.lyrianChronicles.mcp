@@ -100,10 +100,16 @@ export function validateScrollUse(
  * Roll an Arcana check for scroll use
  * Uses Intelligence modifier + proficiency bonus (if proficient in Arcana)
  *
+ * @param random - [0,1) roller; combat callers pass the encounter's seeded
+ *   dice (CombatRNG shape) so the check rewinds with snapshot()/restore().
+ *
  * @deprecated 5e Arcana check — Lyrian Talismans (P7.5) need no check. Remove in Phase 12.4.
  */
-export function rollArcanaCheck(character: Character): { roll: number; total: number; modifier: number } {
-    const roll = Math.floor(Math.random() * 20) + 1;
+export function rollArcanaCheck(
+    character: Character,
+    random: () => number = Math.random
+): { roll: number; total: number; modifier: number } {
+    const roll = Math.floor(random() * 20) + 1;
 
     // Calculate Intelligence modifier
     const intModifier = Math.floor(((character.stats?.int ?? 0) - 10) / 2);
@@ -122,12 +128,16 @@ export function rollArcanaCheck(character: Character): { roll: number; total: nu
  * Use a spell scroll
  * Handles validation, Arcana checks, and scroll consumption
  *
+ * @param options - { random }: seeded [0,1) roller for combat callers;
+ *   defaults to Math.random.
+ *
  * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
  */
 export function useSpellScroll(
     character: Character,
     scroll: Item,
-    inventoryRepo: InventoryRepository
+    inventoryRepo: InventoryRepository,
+    options?: { random?: () => number }
 ): ScrollUsageResult {
     // Validate scroll type
     if (scroll.type !== 'scroll') {
@@ -184,7 +194,7 @@ export function useSpellScroll(
 
     // Requires Arcana check
     const checkDC = validation.checkDC!;
-    const arcanaCheck = rollArcanaCheck(character);
+    const arcanaCheck = rollArcanaCheck(character, options?.random);
     const checkPassed = arcanaCheck.total >= checkDC;
 
     // Scroll is consumed regardless of check success
