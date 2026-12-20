@@ -223,6 +223,9 @@ export interface LyrianAttackDefenderInput {
      * Soaked incoming damage bonus, Illumination accuracy bonus, Offstep.
      */
     conditionModifiers?: LyrianConditionModifiers;
+    /** Wound Injury (RB L941): "you take an additional 1 damage" every time
+     *  you take damage (H2-18) — flat, applied after resistance. */
+    incomingDamageBonus?: number;
     /** Full cover: sure-hit attacks automatically miss against it. */
     inFullCover?: boolean;
 }
@@ -665,6 +668,16 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
             (resistance.incomingBonus > 0 ? ` soaked=+${resistance.incomingBonus}` : '') +
             ` -> ${resistance.after}`,
     );
+
+    // --- 5b. Wound Injury ----------------------------------------------------
+    // "Everytime you take damage, you take an additional 1 damage" (RB L941)
+    // — flat, after resistance, before the crushing floor and pool absorption
+    // (H2-18: the sheet's incomingDamageBonus reaches the damage pipeline).
+    const woundIncoming = hit ? Math.max(0, defender.incomingDamageBonus ?? 0) : 0;
+    if (woundIncoming > 0) {
+        afterResistance += woundIncoming;
+        breakdown.push(`Wound Injury: +${woundIncoming} incoming damage -> ${afterResistance}`);
+    }
 
     // --- 6. Crushing floor --------------------------------------------------
     // "On an unblocked hit, this attack deals a minimum damage equal to your

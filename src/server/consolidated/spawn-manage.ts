@@ -1631,6 +1631,11 @@ async function handleSpawnLyrianEncounter(input: SpawnManageInput, ctx: SessionC
                         movementRemaining: derived.speed,
                         unitTier: fullChar?.unitTier ?? 'pc',
                         mainStats,
+                        // H2-18/H2-20: the token carries the injury ids and
+                        // starvation the seams (attack resolution, initiative)
+                        // consume — same injury-type ids as the injury table.
+                        injuries: (fullChar?.injuries ?? []).map((injury) => injury.type),
+                        starvationLevel: fullChar?.starvationLevel ?? 0,
                         ap: derived.maxAp,
                         maxAp: derived.maxAp,
                         rp: derived.maxRp,

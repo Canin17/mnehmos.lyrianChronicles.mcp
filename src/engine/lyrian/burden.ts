@@ -28,7 +28,7 @@
  */
 
 import { LyrianStorageZoneSchema, type LyrianStorageZone } from '../../schema/inventory.js';
-import { LYRIAN_ARMOR_BURDEN } from './armor.js';
+import { ARMOR_PLATES_BURDEN, LYRIAN_ARMOR_BURDEN } from './armor.js';
 import { LYRIAN_WEAPON_GROUPS, type LyrianWeaponGroupId } from './weapons.js';
 import { LYRIAN_STARVATION_BURDEN_PENALTY } from './sustenance.js';
 
@@ -130,12 +130,30 @@ export function canonicalLyrianBurden(item: LyrianBurdenItem): number | undefine
     // Materials carry no burden; the 1000-unit stack cap governs them (RB L1092-1094).
     if (isLyrianMaterial(item)) return 0;
 
+    // Modifications & attachments are not the item they modify: "Camo Mod
+    // (Light Armor, A-slot)" must not resolve as Light armor burden 1
+    // (H2-15 / observer BUG-19 — combat burden read 7 instead of 6). The
+    // canonical table has no mod row → undefined → the weight fallback.
+    const isModification = subType === 'mod' || subType === 'mods'
+        || subType === 'weaponattachment' || subType === 'attachment'
+        || props?.modSlot !== undefined || props?.modType !== undefined
+        || /\bmods?\b/iu.test(item.name ?? '');
+    if (isModification) return undefined;
+
     // Armor & shields: Light 1 / Medium 2 / Heavy 3 / Shield 1 / Greatshield 2.
     const armorType = normalized(props?.armorType ?? props?.armor ?? (type === 'armor' ? subType : ''));
     if (armorType && armorType in LYRIAN_ARMOR_BURDEN) {
         return LYRIAN_ARMOR_BURDEN[armorType as keyof typeof LYRIAN_ARMOR_BURDEN];
     }
-    if (/greatshield/.test(name)) return 2;
+    // H2-15: the catalog names armor "Armor (Light)" — the qualifier is
+    // parenthesized AFTER "Armor" — while the rulebook prose writes "Light
+    // Armor" BEFORE it. Parse both word orders from the raw name/subType.
+    const qualifierSource = `${item.name ?? ''} ${item.subType ?? ''}`;
+    const armorQualifier = (/\barmor\s*\(\s*(light|medium|heavy)\s*\)/iu.exec(qualifierSource)?.[1]
+        ?? /\b(light|medium|heavy)\s*armor\b/iu.exec(qualifierSource)?.[1])?.toLowerCase();
+    if (armorQualifier) return LYRIAN_ARMOR_BURDEN[armorQualifier as keyof typeof LYRIAN_ARMOR_BURDEN];
+    if (/greatshield|shieldgreat/.test(name)) return 2; // prose + catalog "Shield (Great)" (H2-11)
+    if (/armorplates?/.test(name)) return ARMOR_PLATES_BURDEN; // "+3 Burden each" (H2-15)
     if (/heavy.*(armor|plate)/.test(name)) return 3;
     if (/medium.*armor/.test(name)) return 2;
     if (/light.*armor/.test(name)) return 1;
@@ -146,7 +164,9 @@ export function canonicalLyrianBurden(item: LyrianBurdenItem): number | undefine
     const group = props?.weaponGroup;
     if (typeof group === 'string' && group in LYRIAN_WEAPON_GROUPS) {
         const profile = LYRIAN_WEAPON_GROUPS[group as LyrianWeaponGroupId];
-        if (profile.handedness === 'two_handed') return 2;
+        // H2-16: a stamped Two-Handed grip outranks the group default —
+        // "Axe (Two-Handed)" (one_or_two_handed group) is Two-Handed burden 2.
+        if (profile.handedness === 'two_handed' || props?.isTwoHanded === true) return 2;
         if (isWeapon) return 1; // one-handed / longsword / one-or-two-handed default to 1
     }
     const handedness = normalized(props?.handedness ?? props?.weaponHandedness);

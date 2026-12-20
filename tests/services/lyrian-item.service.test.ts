@@ -9,6 +9,7 @@ import { ItemRepository } from '../../src/storage/repos/item.repo.js';
 import { getLyrianCatalog } from '../../src/content/lyrian-catalog.js';
 import {
     LYRIAN_ITEM_PROVIDER,
+    deriveLyrianWeaponGripProperties,
     getLyrianItem,
     getLyrianItemProvenance,
     lyrianEngineItemType,
@@ -109,13 +110,24 @@ describe('lyrian-item.service (P8.1)', () => {
             expect(map('longsword--one-handed-two-handed-')).toBe('weapon');
             expect(map('polaris-pair')).toBe('weapon'); // Astra Relic, subType Weapon
             expect(map('armor--medium-')).toBe('armor');
-            expect(map('armor-plates')).toBe('armor'); // subType Armor
+            expect(map('armor-plates')).toBe('misc'); // H2-14: plates attach to armor, not the armor slot
             expect(map('shield')).toBe('armor'); // shields carry no subType upstream
             expect(map('shield--great-')).toBe('armor');
             expect(map('shielding-potion')).toBe('consumable'); // name starts with "Shield" but is Alchemy
             expect(map('boar')).toBe('misc');
             expect(map('medical-kit')).toBe('misc');
-            expect(map('ghostblade')).toBe('misc');
+            expect(map('ghostblade')).toBe('weapon'); // H2-12: subType Main
+        });
+
+        it('maps Main-subType signature weapons, Photon Shield, and the prose Greatshield (H2-11/12/13)', () => {
+            const map = (slug: string) => lyrianEngineItemType(getLyrianItem(slug)!);
+            expect(map('ghostblade')).toBe('weapon');      // Divine Arms, subType Main
+            expect(map('timeworn-katana')).toBe('weapon'); // Astra Relic, subType Main
+            expect(map('photon-shield')).toBe('armor');    // "treated as a shield"
+            // Ordering keeps consumables on the consumable side.
+            expect(map('shielding-potion')).toBe('consumable');
+            // The rulebook-prose greatshield name (the catalog uses "Shield (Great)").
+            expect(lyrianEngineItemType({ name: 'Greatshield', type: 'Equipment', subType: '' })).toBe('armor');
         });
     });
 
@@ -163,6 +175,54 @@ describe('lyrian-item.service (P8.1)', () => {
                 provider: LYRIAN_ITEM_PROVIDER,
                 rulesVersion: '0.13.3',
                 packHash: PACK_HASH,
+            });
+        });
+    });
+
+    describe('equip-seam stamps (H2-13/H2-14/H2-16)', () => {
+        it('stamps the Photon Shield as an offhand shield', () => {
+            const shield = toEngineLyrianItem(getLyrianItem('photon-shield')!);
+            expect(shield.type).toBe('armor');
+            expect(shield.properties).toMatchObject({ armorType: 'shield', equipSlots: ['offhand'] });
+        });
+
+        it('maps Armor Plates to misc with the plates attach seam', () => {
+            const plates = toEngineLyrianItem(getLyrianItem('armor-plates')!);
+            expect(plates.type).toBe('misc');
+            // The attach seam: classifyLyrianArmorItem + extractEquippedArmorLoadout
+            // count equipped plates regardless of engine type.
+            expect(plates.properties).toMatchObject({
+                armorType: 'armor_plates',
+                equipSlots: ['accessory'], // attaches alongside the armor, not displacing it
+            });
+        });
+
+        it('stamps weaponGroup + grip on materialized weapons', () => {
+            const axe = toEngineLyrianItem(getLyrianItem('axe--two-handed-')!);
+            expect(axe.properties).toMatchObject({
+                weaponGroup: 'axe',
+                isTwoHanded: true,
+                equipSlots: ['mainhand'], // 2H pins the weapon hand (no offhand-alone)
+            });
+            const katana = toEngineLyrianItem(getLyrianItem('katana--one-handed-')!);
+            expect(katana.properties).toMatchObject({ weaponGroup: 'katana' });
+            expect(katana.properties?.isTwoHanded).toBeUndefined();
+            // Versatile Longsword: the group is stamped; the grip is the caller's choice.
+            const longsword = toEngineLyrianItem(getLyrianItem('longsword--one-handed-two-handed-')!);
+            expect(longsword.properties).toMatchObject({ weaponGroup: 'longsword' });
+            expect(longsword.properties?.isTwoHanded).toBeUndefined();
+            // Signature weapons resolve through their names too.
+            expect(toEngineLyrianItem(getLyrianItem('timeworn-katana')!).properties)
+                .toMatchObject({ weaponGroup: 'katana' });
+        });
+
+        it('resolves groups by longest match and skips unmatched weapons', () => {
+            expect(deriveLyrianWeaponGripProperties('Crossbow (Two-Handed)')).toMatchObject({ weaponGroup: 'crossbow' });
+            expect(deriveLyrianWeaponGripProperties("Shepherd's Sling (One-Handed)")).toMatchObject({ weaponGroup: 'sling' });
+            expect(deriveLyrianWeaponGripProperties('Ghostblade')).toEqual({});
+            // A Two-Handed grip pins the mainhand slot.
+            expect(deriveLyrianWeaponGripProperties('Axe (Two-Handed)')).toMatchObject({
+                weaponGroup: 'axe', isTwoHanded: true, equipSlots: ['mainhand'],
             });
         });
     });
@@ -217,7 +277,7 @@ describe('lyrian-item.service (P8.1)', () => {
             expect(mount.item).toMatchObject({ type: 'misc', value: 1500, weight: 0 });
 
             const relic = materializeLyrianItem(repo, 'Timeworn Katana');
-            expect(relic.item).toMatchObject({ type: 'misc', value: 0, weight: 1 });
+            expect(relic.item).toMatchObject({ type: 'weapon', value: 0, weight: 1 }); // H2-12: subType Main
             expect(relic.item.properties).toMatchObject({ clim: null, costText: '-' });
         });
 

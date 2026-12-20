@@ -366,7 +366,10 @@ export function classifyLyrianArmorItem(item: {
   }
 
   // Only treat armor-typed items (or callers omitting type) by name so
-  // consumables like "Shielding Potion" or artifice "Photon Shield" never match.
+  // consumables like "Shielding Potion" never match. The broad shield
+  // pattern also catches "treated as a shield" items such as the Photon
+  // Shield (H2-13 — engine-typed armor since the fix; pre-fix rows keep
+  // working through the stamped properties.armorType regardless of type).
   if (item.type && item.type !== 'armor') return null;
 
   const name = (item.name ?? '').trim();
@@ -374,7 +377,7 @@ export function classifyLyrianArmorItem(item: {
   if (/^shield\s*\(\s*great\s*\)$|\bgreatshield\b/iu.test(name)) {
     return { kind: 'shield', armorType: 'greatshield' };
   }
-  if (/^shield( \(.+\))?$/iu.test(name)) {
+  if (/\bshield\b/iu.test(name)) {
     return { kind: 'shield', armorType: 'shield' };
   }
   if (/^armor\s*\(\s*light\s*\)$|\blight\s+armor\b/iu.test(name)) {

@@ -133,6 +133,45 @@ describe('Lyrian burden engine (P8.3)', () => {
             expect(canonicalLyrianBurden({ name: 'Heavy Armor', type: 'armor' })).toBe(3);
             expect(canonicalLyrianBurden({ name: 'Light Armor', type: 'armor' })).toBe(1);
         });
+
+        it('resolves catalog "Armor (X)" naming and both word orders (H2-15)', () => {
+            expect(canonicalLyrianBurden({ type: 'Equipment', subType: 'Armor', name: 'Armor (Light)' })).toBe(1);
+            expect(canonicalLyrianBurden({ type: 'Equipment', subType: 'Armor', name: 'Armor (Medium)' })).toBe(2);
+            expect(canonicalLyrianBurden({ type: 'Equipment', subType: 'Armor', name: 'Armor (Heavy)' })).toBe(3);
+            // The rulebook-prose order keeps working.
+            expect(canonicalLyrianBurden({ type: 'armor', name: 'Light Armor' })).toBe(1);
+            expect(canonicalLyrianBurden({ type: 'armor', name: 'Heavy Armor' })).toBe(3);
+        });
+
+        it('resolves Greatshield catalog naming and Armor Plates (H2-11/H2-15)', () => {
+            expect(canonicalLyrianBurden({ type: 'Equipment', subType: '', name: 'Shield (Great)' })).toBe(2);
+            expect(canonicalLyrianBurden({ type: 'Equipment', subType: '', name: 'Greatshield' })).toBe(2);
+            expect(canonicalLyrianBurden({ type: 'Equipment', subType: 'Armor', name: 'Armor Plates' })).toBe(3);
+        });
+
+        it('does not treat mods as the item they modify (H2-15 / BUG-19)', () => {
+            const camo = {
+                name: 'Camo Mod (Light Armor, A-slot)',
+                type: 'misc',
+                weight: 0,
+                properties: { modSlot: 'A', armorOwner: 'armor--light-' },
+            };
+            expect(canonicalLyrianBurden(camo)).toBeUndefined();
+            // Weight fallback — not the Light armor 1 false positive.
+            expect(resolveLyrianBurden(camo)).toBe(0);
+            expect(canonicalLyrianBurden({ type: 'Crafting', subType: 'Mods', name: 'Universal Armor Mods' })).toBeUndefined();
+        });
+
+        it('honors a stamped Two-Handed grip over the group default (H2-16)', () => {
+            expect(canonicalLyrianBurden({
+                type: 'weapon', name: 'Axe (Two-Handed)',
+                properties: { weaponGroup: 'axe', isTwoHanded: true },
+            })).toBe(2);
+            expect(canonicalLyrianBurden({
+                type: 'weapon', name: 'Katana (One-Handed)',
+                properties: { weaponGroup: 'katana' },
+            })).toBe(1);
+        });
     });
 
     describe('resolveLyrianBurden', () => {

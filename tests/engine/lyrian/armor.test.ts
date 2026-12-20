@@ -29,7 +29,9 @@ import {
   MAX_ARMOR_MODS,
   MOD_COST_PER_POINT,
   calculateModdedItemPrice,
+  classifyLyrianArmorItem,
   computeArmorLoadout,
+  extractEquippedArmorLoadout,
   getLyrianArmorProfile,
   validateArmorModStacking,
 } from '../../../src/engine/lyrian/armor.js';
@@ -319,6 +321,41 @@ describe('Armor Plates in the loadout', () => {
     expect(loadout.equipmentGuard).toBe(1);
     expect(loadout.armorBlockValue).toBe(2);
     expect(loadout.burden).toBe(ARMOR_PLATES_BURDEN);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Catalog item classification (H2-13/H2-14)
+// ---------------------------------------------------------------------------
+
+describe('classifyLyrianArmorItem — catalog naming (H2-13/H2-14)', () => {
+  it('classifies the Photon Shield as a shield once engine-typed armor', () => {
+    expect(classifyLyrianArmorItem({ name: 'Photon Shield', type: 'armor' }))
+      .toEqual({ kind: 'shield', armorType: 'shield' });
+    // The type guard keeps consumables out.
+    expect(classifyLyrianArmorItem({ name: 'Shielding Potion', type: 'consumable' })).toBeNull();
+  });
+
+  it('classifies Armor Plates via the stamped seam or the catalog name', () => {
+    expect(classifyLyrianArmorItem({ name: 'Armor Plates', type: 'armor' })).toEqual({ kind: 'plates' });
+    // The misc-typed materialized row (H2-14) — the explicit armorType seam
+    // resolves before the type guard.
+    expect(classifyLyrianArmorItem({
+      name: 'Armor Plates', type: 'misc', properties: { armorType: 'armor_plates' },
+    })).toEqual({ kind: 'plates' });
+  });
+
+  it('counts equipped Armor Plates in the loadout (guard +1 / block +2 once, +3 burden each)', () => {
+    const loadout = extractEquippedArmorLoadout([
+      { equipped: true, item: { name: 'Armor (Medium)', type: 'armor' } },
+      {
+        equipped: true, quantity: 2,
+        item: { name: 'Armor Plates', type: 'misc', properties: { armorType: 'armor_plates' } },
+      },
+    ]);
+    expect(loadout.equipmentGuard).toBe(3);    // Medium 2 + plates 1 (once)
+    expect(loadout.armorBlockValue).toBe(10);  // Medium 8 + plates 2 (once)
+    expect(loadout.burden).toBe(8);            // Medium 2 + 2 plates x 3
   });
 });
 

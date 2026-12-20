@@ -672,12 +672,19 @@ function executeLyrianAttack(
     }
 
     // --- Resolve (P6.5) ------------------------------------------------------
+    // H2-18: the injury-table modifiers reach the attack seam — the
+    // participant state carries injury ids (RB L941): Eye Injury "reduces
+    // your hit rate by 3" against the attacker; Wound Injury "you take an
+    // additional 1 damage" against the defender.
+    const actorInjuries = new Set(actor.injuries ?? []);
+    const targetInjuries = new Set(target.injuries ?? []);
     const resolution = resolveLyrianAttack({
         attacker: {
             power: actor.mainStats?.power ?? 0,
             focus: actor.mainStats?.focus ?? 0,
             attackType,
             isTwoHandedMelee,
+            accuracyBonus: actorInjuries.has('eye') ? -3 : 0,
             damageType: input.damageType ?? 'slashing',
             keywords,
             // Ponytail #1: the P8.4 weapon damage profile (when resolved).
@@ -693,6 +700,7 @@ function executeLyrianAttack(
             resistances: target.resistances,
             vulnerabilities: target.vulnerabilities,
             immunities: target.immunities,
+            incomingDamageBonus: targetInjuries.has('wound') ? 1 : 0,
             inFullCover
         },
         reaction: reactionChoice ?? 'none',

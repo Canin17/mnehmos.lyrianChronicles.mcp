@@ -764,6 +764,27 @@ describe('character_manage:get / update — Lyrian sheet (P3.8)', () => {
         });
     });
 
+    it('starvation reduces initiative and the burden limit on the sheet (H2-20 sheet side)', async () => {
+        const created = await createTestPc();
+        const baseline = await handleCharacterManage({ action: 'get', characterId: created.id }, ctx);
+        const base = extractJson(baseline.content[0].text).derivedStats;
+        // createTestPc: Agility 5 → base initiative 5; not starving.
+        expect(base.initiativeBonus).toBe(5);
+        expect(base.burdenLimit).toBe(10);
+
+        const result = await handleCharacterManage({
+            action: 'update', characterId: created.id, starvationLevel: 1,
+        }, ctx);
+        const data = extractJson(result.content[0].text);
+        // Each starvation level is -1 to every stat: initiative = Agility - 1,
+        // Burden Limit 10 - 5 (RB L1522), effective stats all -1.
+        expect(data.derivedStats.initiativeBonus).toBe(4);
+        expect(data.derivedStats.burdenLimit).toBe(5);
+        for (const stat of Object.keys(data.derivedStats.effectiveStats)) {
+            expect(data.derivedStats.effectiveStats[stat]).toBe(base.effectiveStats[stat] - 1);
+        }
+    });
+
     it('update validates race/ancestry pairing and stores catalog slugs', async () => {
         const created = await createTestPc();
 

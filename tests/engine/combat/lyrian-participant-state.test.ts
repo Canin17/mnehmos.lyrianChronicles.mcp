@@ -256,6 +256,23 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         const twice = lyrianParticipantDefaults(once);
         expect(twice).toEqual(once);
     });
+
+    it('materializes equipment + starvation terms onto the defaults (H2-17/H2-20)', () => {
+        const bare = lyrianParticipantDefaults({ unitTier: 'pc', mainStats: PC_STATS });
+        const withGear = lyrianParticipantDefaults({
+            unitTier: 'pc', mainStats: PC_STATS,
+            equipmentGuard: 2, armorEvasionPenalty: 4,
+        });
+        // Guard = equipmentGuard + Toughness; Evasion carries the armor penalty.
+        expect(withGear.guard).toBe(bare.guard + 2);
+        expect(withGear.evasion).toBe(bare.evasion - 4);
+        // Starvation -1 per level to every stat: Toughness 3 → 2 (guard), Agility 4 → 3 (evasion).
+        const starving = lyrianParticipantDefaults({
+            unitTier: 'pc', mainStats: PC_STATS, starvationLevel: 1,
+        });
+        expect(starving.guard).toBe(bare.guard - 1);
+        expect(starving.evasion).toBe(bare.evasion - 1);
+    });
 });
 
 describe('lyrianParticipantStateFields', () => {
@@ -268,6 +285,19 @@ describe('lyrianParticipantStateFields', () => {
             actionUsed: true // engine-only key — must NOT be copied
         };
         expect(lyrianParticipantStateFields(p)).toEqual({ unitTier: 'pc', ap: 3 });
+    });
+
+    it('copies the H2-17/H2-20 state keys when present (equipment + starvation)', () => {
+        const p = {
+            unitTier: 'pc' as const,
+            equipmentGuard: 2, armorEvasionPenalty: 4,
+            armorProficient: false, starvationLevel: 2,
+        };
+        expect(lyrianParticipantStateFields(p)).toEqual({
+            unitTier: 'pc',
+            equipmentGuard: 2, armorEvasionPenalty: 4,
+            armorProficient: false, starvationLevel: 2,
+        });
     });
 });
 

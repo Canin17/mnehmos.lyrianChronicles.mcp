@@ -8,6 +8,11 @@ import {
 } from '../content/lyrian-catalog.js';
 import type { LyrianItem } from '../content/lyrian-catalog.schema.js';
 import { classifyLyrianArmorItem } from '../engine/lyrian/armor.js';
+import {
+    LYRIAN_WEAPON_GROUPS,
+    type LyrianWeaponGroupId,
+    type LyrianWeaponGroupProfile,
+} from '../engine/lyrian/weapons.js';
 
 /**
  * Lyrian Chronicles v0.13.3 item service (P8.1) — search, lookup, and
@@ -60,15 +65,70 @@ export function lyrianEngineItemType(item: Pick<LyrianItem, 'name' | 'type' | 's
     const type = item.type.toLowerCase();
     const subType = item.subType.toLowerCase();
     if (type === 'talisman') return 'talisman';
-    if (['weapon', 'artisan weapon', 'channeling weapon', 'specialized weapon'].includes(subType)) return 'weapon';
-    if (subType === 'armor' || /^shield( \(.+\))?$/iu.test(item.name)) return 'armor';
+    // H2-12: 'Main' is the catalog subType of the signature main-hand
+    // weapons (Ghostblade, Timeworn Katana) — they are weapons.
+    if (['weapon', 'artisan weapon', 'channeling weapon', 'specialized weapon', 'main'].includes(subType)) return 'weapon';
+    // H2-14: Armor Plates attach to an armor (RB §Armor Modifications), not
+    // the armor slot itself — misc side; the attach seam is stamped in
+    // toEngineLyrianItem.
+    if (subType === 'armor' && !/plates/i.test(item.name)) return 'armor';
+    // H2-11: the rulebook-prose Greatshield name beside the catalog's
+    // "Shield (Great)".
+    if (/^shield( \(.+\))?$/iu.test(item.name) || /^greatshield$/iu.test(item.name)) return 'armor';
     if (['potion', 'elixir', 'flask', 'poison'].includes(subType)) return 'consumable';
+    // H2-13: items "treated as a shield" by name (Photon Shield — "treated
+    // as a shield for things with that requirement"). After the consumable
+    // checks so "Shielding Potion" stays a consumable.
+    if (/shield/i.test(item.name)) return 'armor';
     return 'misc';
 }
 
 /** Deterministic engine item id for a catalog slug. */
 export function lyrianItemId(slug: string): string {
     return `lyrian-${slug}`;
+}
+
+/**
+ * Derive the rulebook weapon group + grip at materialization (H2-16) so the
+ * combat resolver and burden math read them off the item instead of the LLM
+ * re-declaring them per attack. Exact matches beat prefix/substring matches,
+ * so "Crossbow" resolves to the crossbow group, not bow; names with no group
+ * token (Cannon, Ghostblade) stamp nothing — "LLM describes, engine
+ * validates". A Two-Handed grip (explicit name marker or a two_handed group)
+ * also pins the weapon to the mainhand slot: the slot model has no
+ * "both hands" slot, and the resolver consumes isTwoHanded for the 5d6
+ * heavy rule.
+ */
+export function deriveLyrianWeaponGripProperties(name: string): Record<string, unknown> {
+    const gripMarker = /\(([^)]*)\)/u.exec(name)?.[1] ?? '';
+    const base = normalizedLookup(name.replace(/\([^)]*\)/gu, ' '));
+    if (!base) return {};
+    let best: { group: LyrianWeaponGroupId; score: number } | undefined;
+    const groups = Object.entries(LYRIAN_WEAPON_GROUPS) as Array<
+        [LyrianWeaponGroupId, LyrianWeaponGroupProfile]
+    >;
+    for (const [groupId, profile] of groups) {
+        const tokens = [groupId.replace(/_/gu, ' '), profile.name, ...(profile.passive.examples ?? [])];
+        for (const token of tokens) {
+            const norm = normalizedLookup(token);
+            if (norm.length < 3) continue;
+            const exact = base === norm;
+            const partial = base.startsWith(norm) || norm.startsWith(base)
+                || base.includes(norm) || norm.includes(base);
+            if (!exact && !partial) continue;
+            const score = exact ? 1000 + norm.length : norm.length;
+            if (!best || score > best.score) best = { group: groupId, score };
+        }
+    }
+    if (!best) return {};
+    const profile = LYRIAN_WEAPON_GROUPS[best.group];
+    const twoHanded = profile.handedness === 'two_handed'
+        || (/two[\s-]?handed/iu.test(gripMarker) && !/one[\s-]?handed/iu.test(gripMarker));
+    return {
+        weaponGroup: best.group,
+        handedness: twoHanded ? 'two_handed' : profile.handedness,
+        ...(twoHanded ? { isTwoHanded: true, equipSlots: ['mainhand'] } : {}),
+    };
 }
 
 export function toEngineLyrianItem(sourceItem: LyrianItem, timestamp = new Date().toISOString()): Item {
@@ -82,6 +142,20 @@ export function toEngineLyrianItem(sourceItem: LyrianItem, timestamp = new Date(
         : armorClassification?.kind === 'armor'
             ? { armorType: armorClassification.armorType }
             : {};
+    // H2-14: Armor Plates attach to the armor worn (RB §Armor Modifications:
+    // "Can be attached to an armor..."; the engine counts them separately in
+    // extractEquippedArmorLoadout). The armor slot belongs to the armor, so
+    // the attach seam rides the accessory slot — both equip at once.
+    const isArmorPlates = type === 'misc'
+        && sourceItem.subType.toLowerCase() === 'armor'
+        && /plates/i.test(sourceItem.name);
+    const platesProps: Record<string, unknown> = isArmorPlates
+        ? { armorType: 'armor_plates', equipSlots: ['accessory'] }
+        : {};
+    // H2-16: stamp the rulebook weapon group + grip on materialized weapons.
+    const weaponProps: Record<string, unknown> = type === 'weapon'
+        ? deriveLyrianWeaponGripProperties(sourceItem.name)
+        : {};
     return {
         id: lyrianItemId(sourceItem.slug),
         name: sourceItem.name,
@@ -107,6 +181,8 @@ export function toEngineLyrianItem(sourceItem: LyrianItem, timestamp = new Date(
             rulesVersion: provenance.rulesVersion,
             packHash: provenance.packHash,
             ...armorProps,
+            ...platesProps,
+            ...weaponProps,
         },
         createdAt: timestamp,
         updatedAt: timestamp,

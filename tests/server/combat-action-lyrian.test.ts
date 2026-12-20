@@ -151,6 +151,18 @@ describe('combat_action Lyrian actions (P6.7)', () => {
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('attacks', () => {
+        it('threads injury-table modifiers into the attack seam (H2-18)', async () => {
+            // Wound target: +1 incoming damage. Eye attacker: -3 hit rate.
+            participant('goblin').injuries = ['wound'];
+            participant('hero').injuries = ['eye'];
+            participant('goblin').evasion = 0; // guarantee the hit for the wound line
+            const result = await handleCombatAction(
+                { action: 'light_attack', encounterId: eid, actorId: 'hero', targetId: 'goblin' }, ctx);
+            const text = result.content[0].text;
+            expect(text).toContain('bonus -3'); // Eye Injury accuracy penalty
+            expect(text).toContain('Wound Injury: +1 incoming damage');
+        });
+
         it('light_attack spends 1 AP and resolves through the P6.5 resolver', async () => {
             const before = participant('goblin').hp;
             const data = await act('light_attack', { actorId: 'hero', targetId: 'goblin' });

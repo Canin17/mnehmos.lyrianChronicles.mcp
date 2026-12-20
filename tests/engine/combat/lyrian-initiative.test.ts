@@ -135,6 +135,15 @@ describe('Lyrian 1d4 initiative (P6.2)', () => {
         expect(lyrianInitiativeBonus({ initiativeBonus: -3 })).toBe(0);
     });
 
+    it('starvation levels drop the initiative bonus (H2-20)', () => {
+        expect(lyrianInitiativeBonus({
+            mainStats: { power: 5, focus: 4, agility: 6, toughness: 3 }, starvationLevel: 2
+        })).toBe(4); // Agility 6 - 2 starvation levels
+        expect(lyrianInitiativeBonus({
+            mainStats: { power: 5, focus: 4, agility: 1, toughness: 3 }, starvationLevel: 3
+        })).toBe(0); // floored at 0 ("Initiative cannot go below 0")
+    });
+
     it('is deterministic per seed and ranks high -> low', () => {
         const build = () => {
             const engine = new CombatEngine('p6-2-determinism');

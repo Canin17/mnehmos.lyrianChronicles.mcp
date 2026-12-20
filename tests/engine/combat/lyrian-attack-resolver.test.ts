@@ -1037,3 +1037,28 @@ describe('P6.9 condition modifiers on attack resolution (H3-09)', () => {
         expect(result.accuracy.cause).toContain('offstep');
     });
 });
+
+// ---------------------------------------------------------------------------
+// Wound Injury incoming damage (H2-18)
+// ---------------------------------------------------------------------------
+
+describe('Wound Injury incoming damage (RB L941)', () => {
+    it('adds the defender incoming damage bonus after resistance', () => {
+        const res = resolveLyrianAttack(resolveInput({}, { incomingDamageBonus: 1 }, BASE));
+        // Baseline: 2d4(3+2) + Power 4 = 9, guard 6 → 3. Wound: +1 → 4.
+        expect(res.resistance.after).toBe(3);
+        expect(res.hpLost).toBe(4);
+        expect(res.hpAfter).toBe(36);
+        expect(res.breakdown.join('\n')).toContain('Wound Injury: +1 incoming damage');
+    });
+
+    it('no bonus by default; a miss takes no wound damage', () => {
+        const res = resolveLyrianAttack(resolveInput({}, {}, BASE));
+        expect(res.hpLost).toBe(3);
+        expect(res.hpAfter).toBe(37);
+        const miss = resolveLyrianAttack(resolveInput({}, { incomingDamageBonus: 1 }, fixedRolls(8, 3, 2)));
+        expect(miss.accuracy.hit).toBe(false);
+        expect(miss.hpLost).toBe(0);
+        expect(miss.hpAfter).toBe(40);
+    });
+});

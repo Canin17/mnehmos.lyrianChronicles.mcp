@@ -126,15 +126,19 @@ export function compareLyrianParticipants(
 /**
  * The Lyrian initiative bonus. With main stats, P3.2 derived stats own the
  * formula: "Initiative: Your initiative is equal to your Agility" reduced by
- * armor (max(0, Agility - armorInitPenalty)). Module statblocks and legacy
- * callers carry the bonus directly; the floor keeps "Initiative cannot go
- * below 0" honest.
+ * armor (max(0, Agility - armorInitPenalty)). Starvation (H2-20) reduces
+ * every stat — and with it the bonus. Module statblocks and legacy callers
+ * carry the bonus directly; the floor keeps "Initiative cannot go below 0"
+ * honest.
  */
 export function lyrianInitiativeBonus(p: {
     initiativeBonus?: number;
     mainStats?: LyrianMainStats;
     armorInitPenalty?: number;
     unitTier?: LyrianUnitTier;
+    /** H2-20: starvation levels — each level is -1 to every stat, so the
+     *  Agility-based initiative drops with them (RB L1522 stat rules). */
+    starvationLevel?: number;
 }): number {
     if (p.mainStats) {
         return computeLyrianDerivedStats({
@@ -143,7 +147,8 @@ export function lyrianInitiativeBonus(p: {
             agility: p.mainStats.agility,
             toughness: p.mainStats.toughness,
             unitTier: p.unitTier ?? 'pc',
-            armorInitPenalty: p.armorInitPenalty ?? 0
+            armorInitPenalty: p.armorInitPenalty ?? 0,
+            starvationLevel: p.starvationLevel ?? 0
         }).initiativeBonus;
     }
     return Math.max(0, p.initiativeBonus ?? 0);

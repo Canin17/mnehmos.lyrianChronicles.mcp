@@ -250,7 +250,18 @@ export const LyrianParticipantStateShape = {
     spentAllApThisTurn: z.boolean().optional()
         .describe('All available AP spent this turn (Laceration Injury trigger — set when the AP pool reaches 0)'),
     presenceConcealed: z.boolean().optional()
-        .describe('Presence Concealment keyword (RB L818): "An enemy in presence concealment always shows as non-heroic" to Aurasense — spirit core 0 for detection')
+        .describe('Presence Concealment keyword (RB L818): "An enemy in presence concealment always shows as non-heroic" to Aurasense — spirit core 0 for detection'),
+    // H2-17/H2-20 — token-side derived-stat inputs: the equipment terms the
+    // defaults need to mirror the sheet, and starvation (each level -1 to
+    // every stat — initiative and defenses drop with it).
+    equipmentGuard: z.number().optional()
+        .describe('Equipment Guard worn (Light 1 / Medium 2 / Heavy 3 / Greatshield 1) — feeds the defaults Guard'),
+    armorEvasionPenalty: z.number().optional()
+        .describe('Armor Evasion & Dodge penalty (Light 2 / Medium 4 / Heavy 6 / Greatshield 2) — feeds the defaults Evasion'),
+    armorProficient: z.boolean().optional()
+        .describe('Armor/shield proficiency (default true): unproficient loses 1 Guard and takes +1 Evasion penalty'),
+    starvationLevel: z.number().optional()
+        .describe('Starvation level (RB L1522): -1 per level to every stat — the initiative bonus and defenses drop with it (H2-20)')
 };
 
 const LyrianParticipantStateSchema = z.object(LyrianParticipantStateShape);
@@ -273,7 +284,8 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'isHiding', 'declaredDefense', 'hunkeredDown', 'attackedSinceLastTurn',
     'lyrianActionsThisTurn', 'grapplingTargetId', 'grappledBy', 'grappleEscapePower',
     'mountedOnId', 'hasRider', 'hasEscapedMap',
-    'injuries', 'hasLacerationInjury', 'spentAllApThisTurn', 'presenceConcealed'
+    'injuries', 'hasLacerationInjury', 'spentAllApThisTurn', 'presenceConcealed',
+    'equipmentGuard', 'armorEvasionPenalty', 'armorProficient', 'starvationLevel'
 ] as const satisfies ReadonlyArray<keyof LyrianParticipantState>;
 
 /**
@@ -317,7 +329,14 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         unitTier,
         armorBlockValue: p.armorBlockValue ?? 0,
         shieldBlockBonus: p.shieldBlockBonus ?? 0,
-        armorInitPenalty: p.armorInitPenalty ?? 0
+        armorInitPenalty: p.armorInitPenalty ?? 0,
+        // H2-17/H2-20: the equipment + starvation terms so a token carrying
+        // them materializes the same Guard/Evasion/initiative the sheet
+        // would (identical to the prior behavior when they are absent).
+        equipmentGuard: p.equipmentGuard ?? 0,
+        armorEvasionPenalty: p.armorEvasionPenalty ?? 0,
+        armorProficient: p.armorProficient ?? true,
+        starvationLevel: p.starvationLevel ?? 0
     });
 
     return {
