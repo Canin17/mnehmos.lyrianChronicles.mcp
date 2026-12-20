@@ -47,6 +47,8 @@ const REPEATABLE_NAMES = [
 // --- Real v0.13.3 corpus ----------------------------------------------------
 
 corpusDescribe('ingestBreakthroughs — real v0.13.3 corpus', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!corpusAvailable) return;
   const { breakthroughs, warnings } = ingestBreakthroughs(SOURCE_DIR);
   const rawRecords = readCorpusJson('breakthroughs.json') as Array<Record<string, string>>;
   const rawTrueAbilities = readCorpusJson('true-abilities.json') as Array<

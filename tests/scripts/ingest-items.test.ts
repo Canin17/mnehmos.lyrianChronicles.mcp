@@ -37,6 +37,8 @@ function readCorpusJson(name: string): unknown {
 // --- Real v0.13.3 corpus ----------------------------------------------------
 
 corpusDescribe('ingestItems — real v0.13.3 corpus', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!corpusAvailable) return;
   const { items, weaponGroups, armorTypes, warnings } = ingestItems(SOURCE_DIR);
   const rawItems = readCorpusJson('items.json') as Array<RawRecord>;
   const rawDetails = readCorpusJson('item-details.json') as Record<string, RawRecord>;

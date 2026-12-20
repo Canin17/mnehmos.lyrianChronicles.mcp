@@ -248,6 +248,8 @@ describe('ingestLore — synthetic fixtures', () => {
 // --- Real v0.13.3 corpus -----------------------------------------------------
 
 corpusDescribe('ingestLore — real v0.13.3 corpus', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!corpusAvailable) return;
   const { lore, warnings } = ingestLore(SOURCE_DIR, WIKI_DIR);
 
   const counts: Record<string, number> = {};
