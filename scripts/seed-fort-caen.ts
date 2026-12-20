@@ -16,7 +16,8 @@
  *   - Encounters (3 presets)                  → spawn_manage (LYRIAN_ENCOUNTER_PRESETS)
  *   - Goblin Chase skill encounter            → skill_manage + SkillEncounterRepository
  *   - Quests (2, Clim/EXP/Interlude rewards)  → QuestRepository
- *   - Scenes 1–6                              → SceneRepository (chained previous_scene_id)
+ *   - Scenes 1–6                              → SceneRepository (chained previous_scene_id;
+ *     Scene 1 revealed, later scenes sealed — spoiler-free hooks + teaser-only loot/rewards)
  *
  * Idempotency: every surface uses deterministic ids (or tag/prefix scans
  * for handler-generated rows) and an existence check before create —
@@ -456,6 +457,22 @@ function loadAndValidateBootstrap(
     for (const [name, actual, expected] of counts) {
         if (actual !== expected) {
             throw new Error(`Bootstrap ${name}: ${actual} entries — expected ${expected}`);
+        }
+    }
+
+    // P2: every scene carries an authored Turn-0 hook, and every loot/rewards
+    // cache carries a sealed-entry label + teaser (buildSceneEngineState
+    // reads SCENE_DISCLOSURE without fallbacks).
+    for (const scene of boot.scenes) {
+        const disc = SCENE_DISCLOSURE[scene.id];
+        if (!disc?.hook) {
+            throw new Error(`Scene "${scene.id}" has no authored disclosure hook`);
+        }
+        if (scene.loot && !disc.sealed?.loot) {
+            throw new Error(`Scene "${scene.id}" has loot but no sealed loot metadata`);
+        }
+        if (scene.rewards && !disc.sealed?.rewards) {
+            throw new Error(`Scene "${scene.id}" has rewards but no sealed rewards metadata`);
         }
     }
 
@@ -1188,18 +1205,88 @@ function buildSceneNarration(scene: BootstrapScene): string {
     return parts.join('\n\n');
 }
 
+interface SealedMeta {
+    id: string;
+    label: string;
+    teaser: string;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TURN-0 PROGRESSIVE DISCLOSURE (P2)
+//
+// Authored per-scene disclosure: a spoiler-free hook (title + place +
+// high-level prompt — no rosters, twists, stats, or monologues) for the
+// scene_manage outline/list roadmap, and label/teaser metadata for the
+// scene's loot/rewards caches. buildSceneEngineState turns these into
+// engineState.hook + engineState.sealed entries (P1 format); Scene 1 seeds
+// revealed (the starting scene), later scenes stay sealed until the DM
+// calls reveal_scene / reveal_secret.
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const SCENE_DISCLOSURE: Record<string, {
+    hook: string;
+    sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
+}> = {
+    'scene-1-bread-and-beer-briefing': {
+        hook: 'Bread and Beer Tavern: a missing-caravan job, festival season, and a reward on the table.',
+    },
+    'scene-2-the-investigation': {
+        hook: 'Fort Caen markets: buy gear, ask locals, and follow the trail north to the last caravan site.',
+    },
+    'scene-3-ambush-in-the-woods': {
+        hook: 'The broken caravan site: the wreckage tells a story — and the woods are not empty.',
+        sealed: {
+            rewards: {
+                id: 'ambush-spoils',
+                label: 'Ambush spoils',
+                teaser: 'Spoils of the ambush: EXP, a Clim purse, and scavengable goods from the wreck.',
+            },
+        },
+    },
+    'scene-4-the-mystery-unravels': {
+        hook: 'The caravan site: examine the wreckage and the fallen, then chase whatever led onward.',
+    },
+    'scene-5-climax-meeting-hooge': {
+        hook: 'The hobgoblin camp: the party reaches the camp heart and its smug chieftain.',
+    },
+    'scene-6-epilogue': {
+        hook: 'Fort Caen town square: present the outcome to Mickey and the crowd at sunset.',
+        sealed: {
+            loot: {
+                id: 'hooge-spoils',
+                label: "Hooge's spoils",
+                teaser: "The chieftain's stolen arms, a modified war horn, and recovered goods.",
+            },
+            rewards: {
+                id: 'epilogue-rewards',
+                label: 'Epilogue rewards',
+                teaser: "Mickey's promised purse and the party's episode awards.",
+            },
+        },
+    },
+};
+
 function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string, string>): Record<string, unknown> {
     const state: Record<string, unknown> = {
         order: scene.order,
         locationId: scene.location,
         npcs: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
     };
+    // Progressive disclosure (P2): hook = the Turn-0 roadmap line; Scene 1 is
+    // the live starting scene, later scenes stay sealed until reveal_scene.
+    const disc = SCENE_DISCLOSURE[scene.id];
+    state.hook = disc.hook;
+    state.disclosure = { revealed: scene.order === 1, revealedSecrets: [] };
     // Verbatim module data (SPEC step 6): per-check DCs (Lyrian skill +
-    // Sub Stat + DC), combat rosters, rewards, loot, branching outcomes.
+    // Sub Stat + DC), combat rosters, branching outcomes — conventional
+    // sealed keys, masked until revealed by name. Loot + rewards ride P1
+    // sealed entries instead: teaser now, exact payload on reveal_secret.
     if (scene.skill_checks) state.skillChecks = scene.skill_checks;
     if (scene.combat) state.combat = scene.combat;
-    if (scene.rewards) state.rewards = scene.rewards;
-    if (scene.loot) state.loot = scene.loot;
+    const sealed: Array<SealedMeta & { contents: unknown }> = [];
+    if (scene.loot && disc.sealed?.loot) sealed.push({ ...disc.sealed.loot, contents: scene.loot });
+    if (scene.rewards && disc.sealed?.rewards) sealed.push({ ...disc.sealed.rewards, contents: scene.rewards });
+    if (sealed.length > 0) state.sealed = sealed;
     if (scene.branching_outcomes) state.branchingOutcomes = scene.branching_outcomes;
     if (scene.skill_encounter) {
         const se = scene.skill_encounter;

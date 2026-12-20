@@ -12,8 +12,8 @@
  *   set      — commit a new scene (DM "GM screen" voice); marks it revealed
  *   list     — recent scenes for a world (spoiler-safe by default)
  *   get      — fetch one by id (raw)
- *   current  — the latest scene for a participant (disclosed view: sealed
- *              loot/chests/rewards as teaser stubs until reveal_secret)
+ *   current  — the participant's latest REVEALED scene (disclosed view:
+ *              sealed loot/chests/rewards as teaser stubs until reveal_secret)
  *   outline  — 1-line roadmap for every scene in a world (Turn-0 safe)
  *   reveal_scene   — mark a scene revealed/entered; returns its full payload
  *   reveal_secret   — reveal a named sealed entry (chest/loot/reward/trap)
@@ -194,7 +194,13 @@ async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
 
 async function handleCurrent(args: z.infer<typeof CurrentSchema>): Promise<object> {
     const repo = new SceneRepository(ensureDb());
-    const scene = repo.findLatestForParticipant(args.characterId, args.worldId);
+    // Current = the scene the party is IN: the character's latest REVEALED
+    // scene. Unrevealed later scenes a character appears in (seeded premades
+    // put NPCs in future scenes) are roadmap-only until reveal_scene, so
+    // Turn-0 'current' stays spoiler-free. Falls back to the raw latest
+    // scene when nothing is revealed for the character.
+    const candidates = repo.listLatestForParticipant(args.characterId, 100, args.worldId);
+    const scene = candidates.find(s => getDisclosure(s).revealed) ?? candidates[0] ?? null;
     if (!scene) {
         return {
             actionType: 'current',
@@ -305,7 +311,7 @@ const definitions: Record<SceneAction, ActionDefinition> = {
         schema: CurrentSchema,
         handler: handleCurrent,
         aliases: ['now', 'present', 'latest'],
-        description: 'The latest scene a given character is a participant in — disclosed view (sealed loot/chests/rewards as teaser stubs until reveal_secret).'
+        description: 'The latest REVEALED scene a given character is a participant in (falls back to the raw latest) — disclosed view (sealed loot/chests/rewards as teaser stubs until reveal_secret).'
     },
     outline: {
         schema: OutlineSchema,
@@ -349,8 +355,8 @@ export const SceneManageTool = {
   - 'outline' → 1-line roadmap per scene ({ id, order, title, placeLabel,
     hook, revealed }) — NO combat rosters, loot contents, reward tables,
     or DM notes for unvisited scenes. Safe for Turn-0 context.
-  - 'current' → the LIVE scene in full; sealed loot/chests/rewards show
-    spoiler-free teaser stubs until opened.
+  - 'current' → the LIVE (latest revealed) scene in full; sealed
+    loot/chests/rewards show spoiler-free teaser stubs until opened.
 
 🎭 UNLOCKING (call only when players trigger the event):
   - 'reveal_scene' → party entered/reached a scene: marks it revealed and
