@@ -43,9 +43,31 @@ const FORT_CAEN = [
     { presetId: 'hooge_farker', bootstrapId: 'hooge-farker-boss', tier: 'boss', printedType: 'Boss' },
 ] as const;
 
+const AGM_BOOTSTRAP = JSON.parse(
+    readFileSync(join(REPO_ROOT, 'docs', 'a-grave-mistake', 'a-grave-mistake-bootstrap.json'), 'utf-8'),
+);
+
+const AGRAVE_MISTAKE = [
+    { presetId: 'brute', bootstrapId: 'brute', tier: 'grunt', printedType: 'Grunt Humanoid' },
+    { presetId: 'skeleton', bootstrapId: 'skeleton', tier: 'grunt', printedType: 'Grunt Undead' },
+    { presetId: 'zombie', bootstrapId: 'zombie', tier: 'grunt', printedType: 'Grunt Undead' },
+    { presetId: 'ghoul', bootstrapId: 'ghoul', tier: 'grunt', printedType: 'Grunt Undead' },
+    { presetId: 'wight', bootstrapId: 'wight', tier: 'grunt', printedType: 'Grunt Undead' },
+    { presetId: 'gargoyle', bootstrapId: 'gargoyle', tier: 'heroic', printedType: 'Heroic Elemental' },
+    { presetId: 'necromancer', bootstrapId: 'necromancer', tier: 'heroic', printedType: 'Elite Humanoid' },
+    { presetId: 'skeletal_monstrosity', bootstrapId: 'skeletal-monstrosity', tier: 'heroic', printedType: 'Heroic Undead' },
+    { presetId: 'wraith', bootstrapId: 'wraith', tier: 'heroic', printedType: 'Heroic Undead' },
+] as const;
+
 function bootstrapEntry(id: string): any {
     const entry = BOOTSTRAP.bestiary.find((b: any) => b.id === id);
     if (!entry) throw new Error(`bootstrap bestiary entry missing: ${id}`);
+    return entry;
+}
+
+function agmBootstrapEntry(id: string): any {
+    const entry = AGM_BOOTSTRAP.bestiary.find((b: any) => b.id === id);
+    if (!entry) throw new Error(`A Grave Mistake bootstrap bestiary entry missing: ${id}`);
     return entry;
 }
 
@@ -140,9 +162,12 @@ describe('LYRIAN_ENEMY_PRESETS roster', () => {
         'warhorse', 'giant_dragonfly', 'pegasus',
         'lesser_fiend', 'astra_fiend',
         'armata_sentinel', 'armata_colossus',
+        // A Grave Mistake module (docs/a-grave-mistake/a-grave-mistake-bootstrap.json)
+        'brute', 'skeleton', 'zombie', 'ghoul', 'wight',
+        'gargoyle', 'necromancer', 'skeletal_monstrosity', 'wraith',
     ];
 
-    it('contains exactly the canonical roster (30 templates)', () => {
+    it('contains exactly the canonical roster (39 templates)', () => {
         expect(Object.keys(LYRIAN_ENEMY_PRESETS).sort()).toEqual([...EXPECTED_IDS].sort());
     });
 
@@ -151,7 +176,7 @@ describe('LYRIAN_ENEMY_PRESETS roster', () => {
         expect([...new Set(presets.map(p => p.unitTier))].sort()).toEqual(['boss', 'grunt', 'heroic']);
         expect([...new Set(presets.map(p => p.dangerLevel))].sort()).toEqual(['C', 'D', 'E', 'F']);
         expect([...new Set(presets.map(p => p.category))].sort())
-            .toEqual(['armatae', 'bandit', 'beast', 'fiend', 'hobgoblin', 'mount']);
+            .toEqual(['armatae', 'bandit', 'beast', 'elemental', 'fiend', 'hobgoblin', 'humanoid', 'mount', 'undead']);
     });
 
     it('every preset carries a usable stat block', () => {
@@ -244,6 +269,70 @@ describe('Fort Caen module stat blocks (fort-caen-bootstrap.json bestiary)', () 
         expect(getLyrianEnemyPreset('hobgoblin_fighter')!.unitTier).toBe('grunt');
         expect(getLyrianEnemyPreset('hobgoblin_tactician')!.unitTier).toBe('heroic');
         expect(getLyrianEnemyPreset('hooge_farker')!.unitTier).toBe('boss');
+    });
+});
+
+describe('A Grave Mistake module stat blocks (a-grave-mistake-bootstrap.json bestiary)', () => {
+    it.each(AGRAVE_MISTAKE)('$presetId mirrors the bootstrap entry $bootstrapId verbatim', (agm) => {
+        const preset = getLyrianEnemyPreset(agm.presetId);
+        expect(preset).not.toBeNull();
+        const entry = agmBootstrapEntry(agm.bootstrapId);
+        expect(preset!.name).toBe(entry.name);
+        expect(preset!.sourceId).toBe(entry.id);
+        expect(preset!.unitTier).toBe(agm.tier);
+        expect(entry.type).toBe(agm.printedType);
+        expect(preset!.summary).toBe(entry.summary);
+        expect(preset!.tactics).toBe(entry.tactics);
+        expect(preset!.equipment).toEqual(entry.equipment);
+        expect(preset!.lyrianKeywordRefs).toEqual(entry.lyrian_keyword_refs);
+
+        // Exact printed block, verbatim (module-printed Danger F+/D+ map to
+        // the engine F/D bands — LyrianDangerLevel has no "+" suffixes).
+        expect(preset!.printed).toEqual({
+            hp: entry.stats.hp,
+            ap: entry.stats.ap,
+            rp: entry.stats.rp,
+            mana: entry.stats.mana,
+            initiative: entry.stats.initiative,
+            dodge: entry.stats.dodge,
+            guard: entry.stats.guard,
+            lightAttack: entry.stats.light_attack,
+            heavyAttack: entry.stats.heavy_attack,
+        });
+
+        // Main & sub stats verbatim.
+        expect(preset!.mainStats).toEqual({
+            power: entry.stats.power,
+            focus: entry.stats.focus,
+            agility: entry.stats.agility,
+            toughness: entry.stats.toughness,
+        });
+        expect(preset!.subStats).toEqual({
+            fitness: entry.sub_stats.fitness,
+            cunning: entry.sub_stats.cunning,
+            reason: entry.sub_stats.reason,
+            awareness: entry.sub_stats.awareness,
+            presence: entry.sub_stats.presence,
+        });
+        expect(preset!.abilities).toEqual(entry.abilities.map((a: any) => ({
+            name: a.name,
+            cost: a.cost,
+            keywords: a.keywords,
+            description: a.description,
+        })));
+    });
+
+    it('module tiers map from the printed types (Grunt/Elite/Heroic)', () => {
+        expect(getLyrianEnemyPreset('brute')!.unitTier).toBe('grunt');
+        expect(getLyrianEnemyPreset('ghoul')!.unitTier).toBe('grunt');
+        expect(getLyrianEnemyPreset('gargoyle')!.unitTier).toBe('heroic');
+        expect(getLyrianEnemyPreset('necromancer')!.unitTier).toBe('heroic');
+        expect(getLyrianEnemyPreset('wraith')!.unitTier).toBe('heroic');
+    });
+
+    it('the Necromancer keeps the printed Cult of Heira skills', () => {
+        expect(getLyrianEnemyPreset('necromancer')!.skills)
+            .toEqual({ perception: '+5', intimidation: '+8', deception: '+8', necromancy: '+14', cult_of_heira: '+14' });
     });
 });
 
@@ -447,7 +536,7 @@ describe('Lyrian lookup helpers', () => {
 
     describe('listLyrianEnemyPresets', () => {
         it('lists the full roster', () => {
-            expect(listLyrianEnemyPresets()).toHaveLength(30);
+            expect(listLyrianEnemyPresets()).toHaveLength(39);
         });
 
         it('filters by category / unitTier / dangerLevel', () => {
@@ -459,9 +548,11 @@ describe('Lyrian lookup helpers', () => {
             // sections.
             expect(listLyrianEnemyPresets({ unitTier: 'boss' }).map(p => p.id))
                 .toEqual(['hooge_farker', 'captain_slarix', 'wyvern', 'arachnera', 'astra_fiend', 'armata_colossus']);
-            expect(listLyrianEnemyPresets({ dangerLevel: 'F' })).toHaveLength(9);
+            expect(listLyrianEnemyPresets({ dangerLevel: 'F' })).toHaveLength(14);
             expect(listLyrianEnemyPresets({ category: 'beast', dangerLevel: 'F' }).map(p => p.id))
                 .toEqual(['dire_wolf', 'gigas_arachnidia', 'armored_spider', 'astral_spider']);
+            expect(listLyrianEnemyPresets({ category: 'undead' }).map(p => p.id))
+                .toEqual(['skeleton', 'zombie', 'ghoul', 'wight', 'skeletal_monstrosity', 'wraith']);
         });
     });
 
@@ -481,7 +572,7 @@ describe('Lyrian lookup helpers', () => {
 
         it('returns [] for unknown queries and the full roster for empty queries', () => {
             expect(searchLyrianEnemyPresets('zzzz')).toEqual([]);
-            expect(searchLyrianEnemyPresets('')).toHaveLength(30);
+            expect(searchLyrianEnemyPresets('')).toHaveLength(39);
         });
     });
 });

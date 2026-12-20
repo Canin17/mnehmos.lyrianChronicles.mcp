@@ -440,7 +440,7 @@ describe('preset enemy ability registration (BUG-09 / H3-10)', () => {
         // Fireball, Flight, Charge, Slam, Downburst, Flame Weapon, Swallow
         // Acrobatics, plus the Web Of Lies' Spider Climb, Evasive Maneuver,
         // Devastating Strike, Bestial Command, Mana Razor.
-        expect(registerPresetEnemyAbilities()).toBe(64);
+        expect(registerPresetEnemyAbilities()).toBe(94);
 
         const regen = getAbility('Regeneration');
         expect(regen).toBeDefined();
@@ -486,11 +486,11 @@ describe('preset enemy ability registration (BUG-09 / H3-10)', () => {
     });
 
     it('is idempotent; clearCustomAbilities allows re-registration', () => {
-        expect(registerPresetEnemyAbilities()).toBe(64);
+        expect(registerPresetEnemyAbilities()).toBe(94);
         expect(registerPresetEnemyAbilities()).toBe(0);
         clearCustomAbilities();
         expect(getAbility('Regeneration')).toBeUndefined();
-        expect(registerPresetEnemyAbilities()).toBe(64);
+        expect(registerPresetEnemyAbilities()).toBe(94);
     });
 
     it('duplicate preset names register once — first roster entry wins', () => {

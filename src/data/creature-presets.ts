@@ -1280,7 +1280,11 @@ export const LYRIAN_UNIT_TIER_BUDGETS: Record<LyrianUnitTier, LyrianUnitTierBudg
 // Enemy templates
 // ─────────────────────────────────────────────────────────────────────────────
 
-export type LyrianEnemyCategory = 'hobgoblin' | 'bandit' | 'beast' | 'mount' | 'fiend' | 'armatae';
+export type LyrianEnemyCategory =
+    | 'hobgoblin' | 'bandit' | 'beast' | 'mount' | 'fiend' | 'armatae'
+    // A Grave Mistake module: the undead horde, the gargoyle, and the
+    // human-form grunts/elites (Brute, Necromancer).
+    | 'undead' | 'elemental' | 'humanoid';
 
 /** One printed enemy ability (bootstrap-JSON shape, verbatim). */
 export interface LyrianEnemyAbility {
@@ -1372,6 +1376,13 @@ export interface LyrianEnemyPreset {
  *     assassin / animal_summoner (humanoid generics), arachnera (Boss).
  *     Inserted AFTER the beast staples so the 'beast' archetype still
  *     resolves to dire_wolf.
+ *
+ * A Grave Mistake module (verbatim from a-grave-mistake-bootstrap.json
+ * `bestiary`; printed danger levels F/F+/E/D+ map to the engine F/E/D bands —
+ * LyrianDangerLevel has no "+" suffixes):
+ *   - brute (Grunt Humanoid), skeleton/zombie/ghoul/wight (Grunt Undead),
+ *     gargoyle (Heroic Elemental), necromancer (Elite → heroic),
+ *     skeletal_monstrosity/wraith (Heroic Undead).
  *
  * Staples span tiers and danger ranks; catalog-anchored stats note their
  * Mount item source. Insertion order matters: archetypes resolve to the
@@ -1541,6 +1552,529 @@ export const LYRIAN_ENEMY_PRESETS: Record<string, LyrianEnemyPreset> = {
             lightAttack: '+4 to hit, 2d4+5 damage',
             heavyAttack: '+4 to hit, 4d6+10 damage',
             heavyCrossbow: '120 ft range, ignores 2 points of armor if within 30 ft.',
+        },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // A GRAVE MISTAKE MODULE — docs/a-grave-mistake/a-grave-mistake-bootstrap.json `bestiary`
+    // ─────────────────────────────────────────────────────────────────────────
+    brute: {
+        id: 'brute',
+        name: 'Brute',
+        sourceId: 'brute',
+        category: 'humanoid',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Brutes are combatants that specialize in melee combat. They exist in every race and civilization and can use a wide variety of weapons and armor. The stat block assumes light armor and a heavy melee weapon.',
+        mainStats: { power: 4, focus: 3, agility: 2, toughness: 3 },
+        subStats: { fitness: 4, cunning: 1, reason: 1, awareness: 2, presence: 1 },
+        equipment: ['Heavy melee weapon', 'Light armor'],
+        abilities: [
+            {
+                name: 'Charge',
+                cost: '2 AP',
+                keywords: ['Range: self'],
+                description: 'You may spend 2 or 4 AP on this ability and move as though you had spent that AP on movement. After you finish moving, you may spend half of the AP you used on this ability on light or heavy melee attacks.',
+            },
+            {
+                name: 'Slam',
+                cost: '1 AP',
+                keywords: ['Range: Melee Weapon Range'],
+                description: 'You make a Light attack against the target. On damage, the target is moved 5ft away from you if the target is no more than twice your size.',
+            },
+        ],
+        tactics: 'Brutes engage the frontline in combat and hit the most vulnerable target there. If they can\'t make a Heavy attack, they will use Slam if possible. If they have to get in range first, they will use Charge to do so.',
+        skills: { athletics: '+9' },
+        lyrianKeywordRefs: [],
+        printed: {
+            hp: 30,
+            ap: 2,
+            rp: 1,
+            mana: 0,
+            initiative: '+1',
+            dodge: '7 / 20',
+            guard: '4 / 10',
+            lightAttack: '+3 to hit, 2d4+4 damage',
+            heavyAttack: '+3 to hit, 5d6+8 damage',
+        },
+    },
+
+    skeleton: {
+        id: 'skeleton',
+        name: 'Skeleton',
+        sourceId: 'skeleton',
+        category: 'undead',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Skeletons are the bones of people long dead that have been reanimated, usually through necromancy but rarely through astra corruption. They are mindless undead, swinging a weapon - oftentimes a bone of themselves - at the closest living creature they see.',
+        mainStats: { power: 3, focus: 3, agility: 1, toughness: 2 },
+        subStats: { fitness: 1, cunning: 1, reason: 1, awareness: 1, presence: 1 },
+        equipment: ['Weapon (oftentimes a bone of themselves)'],
+        abilities: [
+            {
+                name: 'Bludgeoning Weakness',
+                cost: null,
+                keywords: [],
+                description: 'You take double damage from bludgeoning weapons.',
+            },
+            {
+                name: 'Mindless',
+                cost: null,
+                keywords: [],
+                description: 'You are immune to all mind-affecting effects.',
+            },
+            {
+                name: 'Resurrection',
+                cost: null,
+                keywords: [],
+                description: 'When you reach 0 HP, you are revived with 1 HP at the start of your next turn. Any damage dealt to you while you have 0 HP disables this ability.',
+            },
+        ],
+        tactics: 'The skeleton attacks the nearest target. A very weak monster, especially against bludgeoning attacks; a large group is needed to challenge adventurers.',
+        lyrianKeywordRefs: [],
+        printed: {
+            hp: 25,
+            ap: 2,
+            rp: 1,
+            mana: 0,
+            initiative: '+1',
+            dodge: '8 / 21',
+            guard: '2 / 4',
+            lightAttack: '+3 to hit, 2d4+3 damage',
+            heavyAttack: '+3 to hit, 4d6+6 damage',
+        },
+    },
+
+    zombie: {
+        id: 'zombie',
+        name: 'Zombie',
+        sourceId: 'zombie',
+        category: 'undead',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Mindless corpses resurrected through necromancy or astra corruption. Slow, but relatively tanky for a grunt enemy; weak to holy damage.',
+        mainStats: { power: 5, focus: 3, agility: 2, toughness: 6 },
+        subStats: { fitness: 2, cunning: 1, reason: 1, awareness: 1, presence: 1 },
+        speed: 15,
+        equipment: [],
+        abilities: [
+            {
+                name: 'Holy Weakness',
+                cost: null,
+                keywords: [],
+                description: 'You take double damage from Holy damage.',
+            },
+            {
+                name: 'Mindless',
+                cost: null,
+                keywords: [],
+                description: 'You are immune to all mind-affecting effects.',
+            },
+            {
+                name: 'Grab',
+                cost: '1 AP',
+                keywords: ['Root', 'Range: 5ft.'],
+                description: 'You make a Light attack against the target. On damage, you and the target are both Rooted. The target may spend 1 AP to break free, after which the target and you are both no longer rooted. If the target is grabbed by multiple enemies through this ability, spending the 1 AP will free it from all grabs.',
+            },
+        ],
+        tactics: 'Zombies move towards the near enemy. If the target is not already grabbed (by any zombie) and they can make a Heavy attack, they make a Heavy attack. Otherwise if they are not already grabbing an enemy, they will do so.',
+        lyrianKeywordRefs: ['root'],
+        printed: {
+            hp: 40,
+            ap: 2,
+            rp: 1,
+            mana: 0,
+            initiative: '+2',
+            dodge: '9 / 22',
+            guard: '6 / 12',
+            lightAttack: '+3 to hit, 2d4+5 damage',
+            heavyAttack: '+3 to hit, 4d6+10 damage',
+        },
+    },
+
+    ghoul: {
+        id: 'ghoul',
+        name: 'Ghoul',
+        sourceId: 'ghoul',
+        category: 'undead',
+        unitTier: 'grunt',
+        // Module prints Danger Level F+; the engine enum has no "+" suffixes.
+        dangerLevel: 'F',
+        summary: 'Ghouls are undead that are perpetually hungry. They feed on the corpses of dead creatures, preferably humanoids. A lot more powerful in a place with corpses ready to be devoured (they can even devour other ghouls).',
+        mainStats: { power: 4, focus: 3, agility: 4, toughness: 3 },
+        subStats: { fitness: 4, cunning: 4, reason: 1, awareness: 4, presence: 1 },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Holy Vulnerability',
+                cost: null,
+                keywords: [],
+                description: 'Holy damage dealt to you is treated as Full Pierce damage.',
+            },
+            {
+                name: 'Revel in Death',
+                cost: null,
+                keywords: [],
+                description: 'If there\'s a corpse within 5ft of you at the start of your turn, you heal for half your maximum HP and gain a +4 bonus to accuracy checks.',
+            },
+            {
+                name: 'Ghoul Bite',
+                cost: '2 AP',
+                keywords: ['Range: 5ft.'],
+                description: 'You attempt to bite a target creature making a Heavy attack against them. You heal for the damage this attack deals.',
+            },
+            {
+                name: 'Devour Corpse',
+                cost: '1 MP, 0 AP',
+                keywords: ['Range: 5ft.'],
+                description: 'You eat a nearby corpse, instantly devouring it and removing it from the field. You gain +2 AP and your maximum AP is increased by 2 until the end of the encounter.',
+            },
+        ],
+        tactics: 'If a ghoul can eat a corpse with Devour Corpse, it will always do so (it may even move to the corpse safely). In combat it uses Ghoul Bite when missing HP; otherwise it attacks normally.',
+        skills: { perception: '+9', stealth: '+7' },
+        lyrianKeywordRefs: ['full-pierce'],
+        printed: {
+            hp: 25,
+            ap: 2,
+            rp: 1,
+            mana: 1,
+            initiative: '+4',
+            dodge: '11 / 24',
+            guard: '3 / 6',
+            lightAttack: '+3 to hit, 2d4+4 damage',
+            heavyAttack: '+3 to hit, 4d6+8 damage',
+        },
+    },
+
+    wight: {
+        id: 'wight',
+        name: 'Wight',
+        sourceId: 'wight',
+        category: 'undead',
+        unitTier: 'grunt',
+        // Module prints Danger Level F+; the engine enum has no "+" suffixes.
+        dangerLevel: 'F',
+        summary: 'When a creature is slain by a Wraith, there\'s a high chance a Wight will be born from its corpse. Wights are automatically subservient to the Wraith that killed them and must stay within a mile radius of it or disappear entirely. Very strong against physical attackers.',
+        mainStats: { power: 3, focus: 3, agility: 3, toughness: 2 },
+        subStats: { fitness: 1, cunning: 3, reason: 3, awareness: 3, presence: 2 },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Incorporeal',
+                cost: null,
+                keywords: [],
+                description: 'You do not spend your RP when reacting against a physical attack made with a non-magical weapon. A weapon that is enchanted counts as magical.',
+            },
+            {
+                name: 'Phase through',
+                cost: null,
+                keywords: [],
+                description: 'You may move through solid objects and enemies with no penalty.',
+            },
+            {
+                name: 'Draining Touch',
+                cost: '1 AP',
+                keywords: ['Full Pierce', 'Range: Melee'],
+                description: 'You touch the target and attempt to steal its strength, making a Light attack against the target. On damage, you gain a bonus to your Power for your next attack this turn equal to the target\'s Power. The target\'s Power becomes 0 until after its next attack.',
+            },
+            {
+                name: 'Spectral Touch',
+                cost: '2 AP',
+                keywords: ['Full Pierce', 'Rapid', 'Range: Melee'],
+                description: 'You attempt to attack the soul of the target with a touch, making a Heavy attack against the target.',
+            },
+        ],
+        tactics: 'The wight attacks the closest target; Spectral Touch or Draining Touch + a light attack are both valid. It may spend its RP immediately (opening it to physical attackers) or save it to always react against them.',
+        lyrianKeywordRefs: ['full-pierce', 'rapid'],
+        printed: {
+            hp: 20,
+            ap: 2,
+            rp: 1,
+            mana: 0,
+            initiative: '+3',
+            dodge: '10 / 23',
+            guard: '2 / 4',
+            lightAttack: '+3 to hit, 2d4+3 damage',
+            heavyAttack: '+3 to hit, 4d6+6 damage',
+        },
+    },
+
+    gargoyle: {
+        id: 'gargoyle',
+        name: 'Gargoyle',
+        sourceId: 'gargoyle',
+        category: 'elemental',
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'Gargoyles are usually tied to an abandoned place made out of stone where they will lie dormant in their stone form until people approach. When living creatures get close enough, they will reveal themselves and attack them. Medium-sized stone-skinned creatures with a pair of small wings.',
+        mainStats: { power: 5, focus: 5, agility: 2, toughness: 5 },
+        subStats: { fitness: 3, cunning: 5, reason: 1, awareness: 4, presence: 2 },
+        size: 'medium',
+        equipment: [],
+        abilities: [
+            {
+                name: 'Stone Skin',
+                cost: null,
+                keywords: [],
+                description: 'You gain +2 guard, but lose 2 agility. (Already added to stats)',
+            },
+            {
+                name: 'Limited Flight',
+                cost: null,
+                keywords: [],
+                description: 'You may fly during your movement at your normal speed, but if you are still airborne at the end of your turn, you fall to the ground taking fall damage as normal.',
+            },
+            {
+                name: 'Stone Form',
+                cost: '1 RP',
+                keywords: ['Range: Self'],
+                description: 'You turn yourself to hardened stone, gaining a +10 guard bonus but becoming unable to take any actions. All attacks made against you automatically hit, but cannot crit. You may cancel this effect at the start of your turn. If used while flying, you drop down to the ground without taking falling damage. Any creature within 5ft of where you land may spend 1 RP or else they take Heavy damage.',
+            },
+        ],
+        tactics: 'Start the fight by flying over the largest group of enemies and using Stone Form; then fight normally with light and heavy attacks unless Stone Form can be reused without provoking. Half Pierce attacks completely counter Stone Form (the gargoyle can\'t react at all while in it).',
+        skills: { stealth: '+10', perception: '+9' },
+        lyrianKeywordRefs: [],
+        printed: {
+            hp: 69,
+            ap: 4,
+            rp: 4,
+            mana: 0,
+            initiative: '+2',
+            dodge: '9 / 22',
+            guard: '7 / 18',
+            lightAttack: '+5 to hit, 2d4+5 damage',
+            heavyAttack: '+5 to hit, 4d6+10 damage',
+        },
+    },
+
+    necromancer: {
+        id: 'necromancer',
+        name: 'Necromancer',
+        sourceId: 'necromancer',
+        category: 'humanoid',
+        // Module prints "Elite Humanoid"; the engine tier is heroic (RB L498).
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'A dark and enigmatic spellcaster wielding the power of death and decay — summoning, controlling, and communing with the dead. Necromancers in the Cult of Heira are Necromasters that serve the great darkness of Heira. A group controller: the real threats come from their undead, but the players must focus on the necromancer to stop them.',
+        mainStats: { power: 5, focus: 7, agility: 4, toughness: 4 },
+        subStats: { fitness: 2, cunning: 4, reason: 7, awareness: 5, presence: 4 },
+        equipment: ['Assortment of weapons (conduits for dark magic)'],
+        abilities: [
+            {
+                name: 'Death Defy',
+                cost: null,
+                keywords: [],
+                description: 'The first time you drop to 0 hit points, you drop to 1 hit point instead. After using this ability you cannot do so again until you take a rest.',
+            },
+            {
+                name: 'Grim Reaper',
+                cost: null,
+                keywords: [],
+                description: 'You deal from your choice of Arcane, Dark, and Astra damage or push them up to 5 ft away. On a killing blow, they are immediately raised as Grunt Undead of your choice. You may spend 2 MP to instead summon a Skeletal Champion.',
+            },
+            {
+                name: 'After Life',
+                cost: null,
+                keywords: [],
+                description: 'You can speak with the souls of the recently departed. And you can reroll any skill check related to the dead once and choose the higher roll.',
+            },
+            {
+                name: 'Grave Guard',
+                cost: null,
+                keywords: ['Encounter Start', 'Summon', 'Range: 30 ft'],
+                description: 'You summon 5 Grunt Undead within range such as a zombie, ghoul, skeleton, or wight (your choice). You can also use this ability outside of combat, and they last until the end of the arc or are killed.',
+            },
+            {
+                name: 'Raise Undead',
+                cost: '2 + X AP',
+                keywords: ['Summon', 'Spell', 'Range: 30 ft.'],
+                description: 'You animate up to three Undead within range, treated as Non-Heroic Grunts under your command (no special abilities; immune to mind-altering effects; last until the end of the encounter). Up to 10 controlled at a time; Overcharge animates X additional undead (X = AP spent). In combat they share your initiative and act immediately after your turn; each has 1 HP and together they share 4 AP and 1 RP (restored when Raise Undead is used again). Their Focus and Power equal 3 + 1 per 3 other controlled undead (rounded down); Agility 2 (Evasion 9/22), Toughness 4 (Guard 4/8). Variant: summon up to 2 Undead Minions that act on your turn, move as a unit and share 2 AP and 1 RP; Overcharge spends up to 4 MP to summon X more (X = MP spent) — 5 HP, 4 guard/12 block, 11 evasion/23 dodge, 2 toughness, 4 power, 4 focus.',
+            },
+            {
+                name: 'Command Undead',
+                cost: '1 MP, 1 RP',
+                keywords: ['Spell', 'Range: 30 ft.'],
+                description: 'You can command one Grunt Undead to immediately spend their AP as if they have taken their turn, regardless of whether they have already taken their turn or not. When used on your turn, you may spend 2 AP instead. Requirement: target must be an Undead.',
+            },
+            {
+                name: 'Corpse Explosion',
+                cost: '1 MP, 1 AP',
+                keywords: ['Scatter', 'Range: 15 x 15 area circled on your undead'],
+                description: 'You detonate 1 of your undead, making a Light Attack that deals Dark damage against all creatures in range but kills the undead in turn. You may detonate additional undead to increase the damage by 2 for each additional undead. Requirement: target must be an Undead that was summoned by you.',
+            },
+            {
+                name: 'Secret Art: Greater Undead',
+                cost: '2 MP, 4 AP (Upkeep: 2 AP)',
+                keywords: ['Summon', 'Secret Art', 'Upkeep', 'Overcharge', 'Safe', 'Range: 30ft.'],
+                description: 'You raise a skeletal monstrosity or a wraith under your command, which acts on their own initiative and has access to their entire stat block; it lasts until the end of the arc or until killed, after which the undead cannot be raised in this way again. Overcharge: spend 5 mana to give your summon the ability to act on the turn it is summoned. Requirement: the soul of a recently sacrificed victim (GM\'s Discretion).',
+            },
+        ],
+        tactics: 'Start by calling Grave Guard as the Encounter Start action (raise undead in advance if enemies are nearby), then Raise Undead; move away from the party and use Command Undead to block them off. Keep summoning until 7-9 undead (or half as many) are on the field. Attack enemies surrounded by minions; detonate nearly-dead minions with Corpse Explosion. Summon Greater Undead on the first turn or when gaining the soul of a recently sacrificed victim. Danger level E alone; D+ if Greater Undead is summoned.',
+        skills: { perception: '+5', intimidation: '+8', deception: '+8', necromancy: '+14', cult_of_heira: '+14' },
+        lyrianKeywordRefs: ['summon', 'spell', 'scatter', 'secret-art', 'overcharge', 'upkeep', 'safe'],
+        // Printed AP/RP scale with enemy count: "4 +1 for each additional enemy
+        // beyond 4" / "6 +1 for each additional enemy beyond 4" — the numeric
+        // block carries the base; the formula rides in the module doc + behavior.
+        printed: {
+            hp: 88,
+            ap: 4,
+            rp: 6,
+            mana: 12,
+            initiative: '+4',
+            dodge: '11 / 23',
+            guard: '4 / 8',
+            lightAttack: '+7 to hit, 2d4+5 damage',
+            heavyAttack: '+7 to hit, 4d6+10 damage',
+        },
+    },
+
+    skeletal_monstrosity: {
+        id: 'skeletal_monstrosity',
+        name: 'Skeletal Monstrosity',
+        sourceId: 'skeletal-monstrosity',
+        category: 'undead',
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'A large skeletal creature created by skilled necromancers, with 2 pairs of extra arms (frontal arms sharpened into blades); it sits low to the floor yet towers above the average person. Regenerative; its former instructions still linger. A good enemy to face by itself.',
+        mainStats: { power: 7, focus: 6, agility: 4, toughness: 7 },
+        subStats: { fitness: 10, cunning: 1, reason: 1, awareness: 2, presence: 1 },
+        size: 'large',
+        equipment: ['4x Armbades (sharpened frontal arms, targetable separately)'],
+        abilities: [
+            {
+                name: 'Skeletal Part Targeting',
+                cost: null,
+                keywords: [],
+                description: 'You have 4 arms which can be targeted separately from the main body. For each active arm, you gain 1 AP. Each arm has 40 HP and uses the Dodge and Guard of the main body. They have 1 RP, which regenerates at the start of your turn. Each arm is attached to the main body and moves along with it. They otherwise have a movement speed of 0 and are immune to Knockbacks, Prone and other disabling effects. An AoE attack only does damage to 1 part of your body, either the main body or an arm, chosen by the attacker.',
+            },
+            {
+                name: 'Regenerating Bone',
+                cost: null,
+                keywords: [],
+                description: 'Each of your individual parts regenerates Toughness HP at the start of your turn. This continues even after a body part reaches 0 HP until all body parts have been reduced to 0 HP or lower.',
+            },
+            {
+                name: 'Reach',
+                cost: null,
+                keywords: [],
+                description: 'Your attacks can attack targets up to 10ft away.',
+            },
+            {
+                name: 'Mindless',
+                cost: null,
+                keywords: [],
+                description: 'You are immune to all mind-affecting effects.',
+            },
+            {
+                name: 'Bone Spike Shot',
+                cost: '2 AP',
+                keywords: ['Lock-0n', 'Rapid', 'Range: 40ft'],
+                description: 'You fire a spike from your mouth, making a Precise attack against the target. On damage, the target is pulled next to you in the most direct line possible. If the space next to you is blocked by another creature, the target is placed as closest to the original square as possible.',
+            },
+            {
+                name: 'Skeletal Arm Sweep',
+                cost: '2 AP',
+                keywords: ['Range: 10ft'],
+                description: 'You make a Light attack against the target and any enemies adjacent to it. On damage, they are knocked back 20ft. If at least 3 arms are still alive, you may repeat this attack against a different target within range.',
+            },
+            {
+                name: 'Skeletal Armblade Barrage',
+                cost: '1 AP',
+                keywords: ['Range: 10 ft.'],
+                description: 'You make a Light attack against the target. This attack deals Light damage X amount of times, where X is the amount of arms still alive (Max 4). These are considered separate instances of damage, so you don\'t add the damage together before subtracting the guard from it.',
+            },
+        ],
+        tactics: 'Attack a random target (or the one that did the most damage last round) with Skeletal Armblade Barrage, then Skeletal Arm Sweep against the largest group; keep making light and heavy attacks as appropriate. Out of its 10ft range it uses Bone Spike Shot until an enemy is pulled within range.',
+        skills: { athletics: '+20' },
+        lyrianKeywordRefs: ['lock-on', 'rapid'],
+        printed: {
+            hp: 140,
+            ap: 4,
+            rp: 6,
+            mana: 0,
+            initiative: '+4',
+            dodge: '11 / 24',
+            guard: '7 / 14',
+            lightAttack: '+6 to hit, 2d4+7 damage',
+            heavyAttack: '+6 to hit, 4d6+14 damage',
+        },
+    },
+
+    wraith: {
+        id: 'wraith',
+        name: 'Wraith',
+        sourceId: 'wraith',
+        category: 'undead',
+        unitTier: 'heroic',
+        // Module prints Danger Level D+; the engine enum has no "+" suffixes.
+        dangerLevel: 'D',
+        summary: 'A vengeful spirit that died in the darkness while it was still alive. Brought back to life through a necromancer or through astra corruption, they attack any living creature that they can see. Weak to bright lights; will never willingly go into the sunlight. Stats higher than other incorporeal enemies — some members may have 0 chance of hitting it.',
+        mainStats: { power: 6, focus: 6, agility: 6, toughness: 4 },
+        subStats: { fitness: 2, cunning: 6, reason: 5, awareness: 6, presence: 3 },
+        equipment: [],
+        abilities: [
+            {
+                name: 'Deathtouch',
+                cost: null,
+                keywords: [],
+                description: 'A non-heroic creature reduced to 0 HP by you immediately rises as a Wight after 24 hours have passed.',
+            },
+            {
+                name: 'Incorporeal',
+                cost: null,
+                keywords: [],
+                description: 'You do not spend your RP when reacting against a physical attack made with a non-magical weapon. A weapon that is enchanted counts as magical.',
+            },
+            {
+                name: 'Light Vulnerability',
+                cost: null,
+                keywords: [],
+                description: 'If you are in an area with a bright light, become Weakened.',
+            },
+            {
+                name: 'Phase Through',
+                cost: null,
+                keywords: [],
+                description: 'You may move through solid objects and enemies with no penalty.',
+            },
+            {
+                name: 'Darkness',
+                cost: '1 MP, 1 AP',
+                keywords: ['Range: Self'],
+                description: 'You conjure an area of pure darkness in a 30x30 ft area around it, centered on yourself. In the darkness, non-magical light ceases to function. The darkness lasts until your next turn.',
+            },
+            {
+                name: 'Darkness Shade',
+                cost: '0 AP',
+                keywords: ['Range: Self'],
+                description: 'If you are in a dark area, you attempt to Hide without using AP. When hiding in darkness, you may stay hidden if you are in direct Line of Sight of others. Leaving the dark area or having any source of light illuminate the area will immediately reveal you. Requirement: in a dark area.',
+            },
+            {
+                name: 'Draining Touch',
+                cost: '1 AP',
+                keywords: ['Full Pierce', 'Range: Melee'],
+                description: 'You touch the target and attempt to steal its strength, making a Light attack against the target. On damage, you gain a bonus to your Power for your next attack this turn equal to the target\'s Power. The target\'s Power becomes 0 until after its next attack.',
+            },
+            {
+                name: 'Special Touch',
+                cost: '2 AP',
+                keywords: ['Full Pierce', 'Rapid', 'Range: Melee'],
+                description: 'You attempt to attack the soul of the target with a touch, making a Heavy attack against the target.',
+            },
+        ],
+        tactics: 'Avoid bright light (use Darkness if forced into it). Otherwise use Darkness after spending 3 AP, then Darkness Shade to hide. Attack with Special Touch and Draining Touch; freely react to physical attacks without burning RP. A source of bright light (northi lantern, holy weapon — not a torch alone) helps the party.',
+        skills: { stealth: '+11' },
+        lyrianKeywordRefs: ['full-pierce', 'rapid'],
+        printed: {
+            hp: 60,
+            ap: 4,
+            rp: 8,
+            mana: 1,
+            initiative: '+6',
+            dodge: '13 / 26',
+            guard: '4 / 8',
+            lightAttack: '+6 to hit, 2d4+6 damage',
+            heavyAttack: '+6 to hit, 4d6+12 damage',
         },
     },
 

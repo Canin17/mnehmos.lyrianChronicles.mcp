@@ -25,7 +25,8 @@
     "src/**/*",
     "scripts/seed-fort-caen.ts",
     "scripts/seed-skywrecked-heist.ts",
-    "scripts/seed-the-web-of-lies.ts"
+    "scripts/seed-the-web-of-lies.ts",
+    "scripts/seed-a-grave-mistake.ts"
   ],
   "rootDir": ".",
   "exclude": [

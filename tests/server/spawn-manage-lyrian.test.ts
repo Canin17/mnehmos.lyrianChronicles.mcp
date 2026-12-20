@@ -186,10 +186,12 @@ describe('Lyrian party-balance budgets (P11.2)', () => {
     });
 
     describe('LYRIAN_ENCOUNTER_PRESETS', () => {
-        it('declares Fort Caen, bandit, beast, fiend and armatae encounters across Danger F-C', () => {
+        it('declares Fort Caen, A Grave Mistake, bandit, beast, fiend and armatae encounters across Danger F-C', () => {
             expect(getLyrianEncounterPreset('goblin_ambush')).not.toBeNull();
             expect(getLyrianEncounterPreset('hobgoblin_patrol')).not.toBeNull();
             expect(getLyrianEncounterPreset('hooge_farkers_lair')).not.toBeNull();
+            expect(getLyrianEncounterPreset('crypt_undead_horde')).not.toBeNull();
+            expect(getLyrianEncounterPreset('necromancer_ritual')).not.toBeNull();
             expect(getLyrianEncounterPreset('bandit_roadblock')).not.toBeNull();
             expect(getLyrianEncounterPreset('beast_pack')).not.toBeNull();
             expect(getLyrianEncounterPreset('astra_fiend_lair')).not.toBeNull();

@@ -1181,6 +1181,10 @@ const LYRIAN_ENEMY_RACE_BY_CATEGORY: Record<LyrianEnemyCategory, string> = {
     mount: 'Mount',
     fiend: 'Fiend',
     armatae: 'Armatae',
+    // A Grave Mistake module types (printed "Type:" lines).
+    undead: 'Undead',
+    elemental: 'Elemental',
+    humanoid: 'Humanoid',
 };
 
 /**

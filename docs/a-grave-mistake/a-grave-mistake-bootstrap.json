@@ -1,0 +1,1758 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-19",
+  "ruleset": "Lyrian Chronicles v0.13.3",
+  "source": "Premade Module - A Grave Mistake",
+  "settlement": {
+    "id": "woodcutter-house",
+    "name": "The Woodcutter's House",
+    "summary": "A solitary, one-story wooden house on the outskirts of a pine forest near the cliffside, between the town of Rinka and the village of Pinetree in Westria. Built by the townsfolk in gratitude for Eldric Holloway's dedication after his wife's passing. Home to Eldric and his seven-year-old daughter Liliana — the anonymous 'L.H.' behind the Letter of Investigation. The haunting rumors, and the Guild commission that opens the module, originate here.",
+    "position": "Pine forest outskirts between Rinka and Pinetree, Westria; ~172 feet from the cliffside; west of Rinka on the dirt road to Pinetree",
+    "garrison": [],
+    "trade": "Woodcutter's work (Eldric Holloway). The house measures over 24 feet wide, 18 feet long and 10 feet high: a simple living room, kitchen, and two sleeping quarters for a family of three.",
+    "events": []
+  },
+  "locations": [
+    {
+      "id": "pine-forest-approach",
+      "name": "Pine Forest (House Approach)",
+      "kind": "forest",
+      "summary": "Towering, majestic pine trees averaging 5-10 feet in diameter and 50-100 feet tall, overlooking the region with a tranquil and ancient presence. The woodcutter's house sits in quiet seclusion within it; moss, ferns, and fallen branches create a lush undergrowth under dappled midday light. The Gargoyle watches the party from far above the trees.",
+      "scenes": [
+        "scene-1-arrival-strange-hauntings"
+      ]
+    },
+    {
+      "id": "cliffside",
+      "name": "The Cliffside",
+      "kind": "cliffside",
+      "summary": "Approximately 172 feet from the woodcutter's house, blocked by dense pine forest. Fresh footprints (leather and blood — humanoid boots) follow the cliff edge down to a steep incline; a direct stairway heads down the cliff to a pathway leading to the decrepit cemetery. The Gargoyle chase runs down this cliffside.",
+      "scenes": [
+        "scene-2-continuing-the-investigation",
+        "scene-3-the-kidnapping"
+      ]
+    },
+    {
+      "id": "forgotten-cemetery",
+      "name": "The Forgotten Cemetery",
+      "kind": "cemetery",
+      "summary": "75 feet by 75 feet of desolation lost to time: crumbling tombstones, nameless graves leaning at odd angles, crooked rusted steel fences, thick mist weaving through skeletal trees, faint whispers and the stench of decay (under lowlight). At the far end stands the lone crypt entrance (15 feet wide, 8 feet high), sealed by a worn wooden door and the Locking Seal parchment (The Black Diadem, a Tier 1 Bounding Field). Skeletal remains lie next to the crypt door.",
+      "scenes": [
+        "scene-4-the-forgotten-cemetery",
+        "scene-5-the-crypt-door"
+      ]
+    },
+    {
+      "id": "underground-crypt",
+      "name": "The Underground Crypt",
+      "kind": "crypt",
+      "summary": "75 feet wide by 100 feet long, 30 feet high: ancient stonework and natural caverns with three levels of stone and cobblestone paths, worn-out entombments, and massive pillars (at least 30 feet tall) whose sconces burn with green magical flame (bright light 20 feet + low light 10 feet). The Bones Pile lies west of the ritual site; the Study Table (alchemical rig, the forbidden book Heira Morta, ink bottle and quill, a human skull candle, and the gothic chest beside it) rests in the north-east corner; the Ritual Sacrifice platform (15x20x10 feet, stone table + sacrificial bowl) holds Liliana; and the Shrine of Heira — a grim reaper wall-statue — stands at the far end.",
+      "scenes": [
+        "scene-6-the-underground-crypt",
+        "scene-7-the-necromancer"
+      ]
+    }
+  ],
+  "factions": [
+    {
+      "id": "adventurers-guild",
+      "name": "Adventurer's Guild (Westria Star Branch)",
+      "summary": "Places commissions through the guild and the association. Guild Commissioner Lizbeth W. Blanche (24 Victoriadad Street, Westria New Capitol) signed the Letter of Investigation commissioning the party to investigate the Woodcutter's House rumors, verify them with Eldric Holloway, neutralize any threat, and report findings upon completion — compensation provided accordingly.",
+      "key_npc": "lizbeth-w-blanche"
+    },
+    {
+      "id": "cult-of-heira",
+      "name": "The Cult of Heira",
+      "summary": "Necromasters serving the great darkness of Heira (the Goddess of Darkness — her aspect over darkness through death rather than chaos), spreading the malignant power of their dark goddess and tempting those desperate enough with the power of necromancy. Scythe Tamasvie Murta sold her soul to the cult to regrow her arms and learn Necromantic Arts; she intends to raise an undead army to kill the corrupt nobles in Northi.",
+      "key_npc": "tamasvie-murta"
+    },
+    {
+      "id": "merlin-academy-of-magic",
+      "name": "Merlin Academy of Magic",
+      "summary": "The academy where Tamasvie Murta was once a scholar. An 'accident' caused by a noble scion disabled her hands; she dropped her scholarship and left, and hatred grew in her heart. Module-provided institution (no v0.13.3 catalog cross-reference).",
+      "key_npc": null
+    },
+    {
+      "id": "house-eckhart",
+      "name": "House Eckhart (Duchy of Eckhart)",
+      "summary": "A Northi noble house. One week after the episode, word spreads that the eldest son of House Eckhart has been killed in the Duchy of Eckhart — suspected work of the Cult of Heira — leaving his grieving wife and child; the house also suspects the party's involvement (Ending C: Darkness Descends).",
+      "key_npc": null
+    }
+  ],
+  "npcs": [
+    {
+      "id": "eldric-holloway",
+      "name": "Eldric Holloway",
+      "role": "The Woodcutter; hub NPC of the Woodcutter's House",
+      "summary": "A woodcutter who lives with his daughter in the outskirts of town near the woods. Initially skeptical of the party's arrival, he welcomes them in, offers drinks, and explains the rumors away as his daughter's wild imagination — until the Gargoyle takes Liliana and he begs: \"It - took her, please adventurers save her! I beg of you. I - I should have listened to her . . . I - I've made A Grave Mistake!\"",
+      "appearance": "A fit man in his early thirties with gray eyes, black hair, and light skin tone; rough from labor, stubble beard. Often seen in a white polo shirt, brown trousers, and brown leather boots.",
+      "personality": "A devoted father with a kind heart beneath a tough exterior. Knows when to compromise but stands firm when necessary, and acknowledges his mistakes. Insists everyone is safe; convinced only by DC 15 Presence (Negotiation) (roll twice, keep higher when mentioning other townsfolk reporting similar disturbances).",
+      "goals": "To coax his daughter that there are no monsters hiding in the woods; to assure everyone that they are safe. After the kidnapping: save Liliana — and he knows it is his fault.",
+      "weaknesses": "His stubbornness about the woods' safety blinds him to the hauntings (he comes home very late and tired and never sees them). After the kidnapping he is bleeding badly: DC 15 Reason (Medicine) to bandage (Suture Kit → roll twice keep higher; a healing potion spent on him gains the party a Brute Companion).",
+      "skills_and_abilities": [
+        "Light — You summon a bright light that shines a bright light up to 30 ft. You may detonate this light immediately or at any other time by spending 0 RP to Daze all enemies within its range.",
+        "Woodcutter's labor — when the characters bring him with them, he uses the Brute stat block."
+      ],
+      "voice_cues": [
+        "\"I am happy that she takes after her stubbornness . . . really. But I need to teach her that no matter how bad things look, there is always a sunny side.\"",
+        "\"Good afternoon. How may I help all of you?\"",
+        "\"Go, I can handle myself here - not the first time I was bleeding this badly.\" (laughs)"
+      ],
+      "background": "Years after his wife's passing, Eldric devoted himself to his daughter all the while working hard as a woodcutter. In gratitude for his dedication, the townsfolk built for him a wooden house near the woods, easing his work-life balance.",
+      "items": [
+        "Axe (Light) (Woodcutter's Axe) - worth 500 Clim",
+        "Oil Lamp - worth 25 Clim"
+      ],
+      "quest": {
+        "gives": "quest-woodcutter-investigation",
+        "terms": "200 EXP + 1 Interlude Point per character that participates and finishes; Clim per the reward table (Eldric Holloway 100 Clim; Adventurer's Association quest success 250 Clim; Necromancer Captured 250 Clim; converted found items — maximum 1,000 Clim total each).",
+        "urgency": "Investigate before the situation escalates any further; Eldric compensates the party for the inconvenience of the journey."
+      },
+      "knowledge": [
+        "All of the rumors come from his daughter's imagination (he insists).",
+        "The actual disturbances are nearby animals: woodpeckers, rabbits, foxes, and giant mouses.",
+        "The cold chill in the house is the broken chimney he recently fixed.",
+        "The only dangerous thing here is the giant bear far down south.",
+        "It is hunting season — hunters are out in the woods."
+      ],
+      "stat_block_ref": "brute",
+      "stat_block": null,
+      "stat_block_note": "The module prints no personal numeric block for Eldric; 'When the characters bring him with them, he uses the brute stat block.' Seed as profile-only NPC + the Brute enemy template.",
+      "llm_bindable": true
+    },
+    {
+      "id": "liliana-holloway",
+      "name": "Liliana Holloway",
+      "role": "The Daughter; the anonymous 'L.H.' sender of the Letter of Investigation; the ritual's intended sacrifice",
+      "summary": "The woodcutter's only beloved daughter — a bright and cheerful seven-year-old who wrote to the Adventurer's Guild hoping adventurers would convince her father that the disturbances are very much real. Kidnapped by the Gargoyle and laid on the ritual stone table as the sacrifice.",
+      "appearance": "A bright and cheerful seven years old with gray eyes, short cut black hair, and a rosy pink skin tone. Often wears a white blouse, black vest, black skirt, and a pair of black leather shoes.",
+      "personality": "Stubbornness as a facade, masking her fear of the monster lurking nearby and the hurt she feels because her father isn't taking her as seriously as she thought he would be. All she wants is to keep everyone safe. Excitable: \"I didn't think that would work!\"",
+      "goals": "To convince her father that there are monsters in the woods; to keep everyone safe.",
+      "weaknesses": "Fear of the necromancer — woken on the ritual table she tries to run as far from Tamasvie as possible, too afraid to listen to the characters. If coaxed successfully in Coaxing The Daughter (DC 15 Presence (Negotiation), roll twice keep lower), she trusts the party, follows wherever they direct her, and is brave enough to hit Tamasvie whenever she can.",
+      "skills_and_abilities": [
+        "Divine Protection — You are protected from harm through divine protection, gaining 100 damage reduction against the next source of damage you take. (Removed when the ritual completes.)"
+      ],
+      "voice_cues": [
+        "\"Dad! Please listen. I know what I heard and saw. Please believe me!\"",
+        "\"No one believes me, I thought you would believe in me . . .\""
+      ],
+      "background": "For years, Liliana could not move on from her mother's passing. But with the help of her father's attentiveness and the affection of those around her, she was able to gradually recover herself, growing up to be a loving and kind girl. Now she only wants everybody to be safe.",
+      "knowledge": [
+        "The strange noises are actually loud footsteps behind the house.",
+        "The chill drafts come from green motes in the air.",
+        "Shadowy figures stand outside of the house at night and look like skeletons.",
+        "A flying giant bat hovers around their house during the night.",
+        "Her father does not notice this because he usually comes home very late and tired."
+      ],
+      "stat_block": null,
+      "stat_block_note": "Profile-only NPC (Human Commoner); the module prints no numeric block.",
+      "llm_bindable": true
+    },
+    {
+      "id": "tamasvie-murta",
+      "name": "Tamasvie Murta",
+      "role": "The Necromancer ('Scythe Tamasvie Murta'); Cult of Heira necromancer; climax boss of Scene 7",
+      "summary": "A necromancer member of the Cult of Heira preparing a Ritual Sacrifice that will sacrifice Liliana Holloway and summon a Skeletal Monstrosity bound to her life and will. Bides her time by speaking to the party; threatens them with Liliana's life; invites them to join the Cult of Heira as savants of darkness and undeath.",
+      "appearance": "A woman in her mid twenties with black eyes, long brown hair, and fair complexion. Her body glows in green death energy that flows towards her eyes; brown robes, black cloak, brown boots.",
+      "personality": "Looks down on the party's capabilities but is vigilant of them; bides her time through conversation (stalling — DC 15 Awareness (Insight) to discern). A Death Savant: will do whatever it takes to achieve her goals, a loathful woman with nothing left but darkness in her eyes. When cornered she will talk, fight, and even destroy herself to ensure no one else but she prevails, denying her victors any reprieve even upon death. Cold smile. \"So, adventurers . . . what shall it be? Life? Or death? . . . Ah, death it is.\"",
+      "goals": "To raise an undead army and a skeletal monstrosity to unleash upon those who wronged her; to kill the corrupt nobles in Northi (at least she believes they are) by raising an undead army and destroying their lands; to elevate the ranks of the Cult of Heira.",
+      "weaknesses": "Her hatred and grievance (the noble scion's 'accident' that disabled her hands). Final concession: persuaded (DC 15 Presence (Negotiation)), she offers Liliana's safety on condition the party lets her go first and pretends none of this ever happened. Threatening her hastens the ritual (1d4 rounds → flat 3). If killed after successful persuasion: \"Kari . . . you . . . forgive me.\"",
+      "skills_and_abilities": [
+        "Spirit Core 2,400 EXP (malevolent green energy; DC 15 Reason (Magic) or the Aurasense action to measure).",
+        "Necromancer stat block: Death Defy, Grim Reaper, After Life; Grave Guard, Raise Undead, Command Undead, Corpse Explosion; Secret Art: Greater Undead.",
+        "Notable skills: Perception +5, Intimidation +8, Deception +8, Necromancy +14, The Cult Of Heira +14."
+      ],
+      "voice_cues": [
+        "\"Death! is only The Beginning!\"",
+        "\"I'm surprised that you've made it this far. But tell me, adventurer's - are you truly prepared for death? Perhaps I can make you reconsider . . .\"",
+        "\"You may take the girl back home - if you leave me be. That is my final concession. My last act of kindness in this world. Go . . . or face my grudges.\"",
+        "\"I applaud your attempt to change my mind, but as you can see - I was merely stalling for time.\""
+      ],
+      "background": "Once a scholar of the Merlin Academy of Magic. An 'accident' caused by a noble scion disabled her hands; she dropped her scholarship and left the academy. Hatred and unwillingness grew in her heart despite compensation; she loathed the mundane tasks of everyday life. A stranger offered to regrow her arms on the condition that she join the Cult of Heira and learn Necromantic Arts — she sold her soul to the cult, wanting only her life back and the misfortune and death of those who had wronged her.",
+      "spirit_core_exp": 2400,
+      "stat_block_ref": "necromancer",
+      "stats": {
+        "type": "Elite Humanoid",
+        "hp": 88,
+        "ap": 4,
+        "rp": 6,
+        "ap_rp_note": "Printed: AP 4 +1 for each additional enemy beyond 4; RP 6 +1 for each additional enemy beyond 4.",
+        "mana": 12,
+        "initiative": "+4",
+        "dodge": "11 / 23",
+        "guard": "4 / 8",
+        "focus": 7,
+        "power": 5,
+        "agility": 4,
+        "toughness": 4,
+        "light_attack": "+7 to hit, 2d4+5 damage",
+        "heavy_attack": "+7 to hit, 4d6+10 damage",
+        "sub_stats": {
+          "fitness": 2,
+          "cunning": 4,
+          "awareness": 5,
+          "reason": 7,
+          "presence": 4
+        },
+        "equipment": [
+          "Assortment of weapons (conduits for dark magic)"
+        ],
+        "abilities": [
+          "Death Defy",
+          "Grim Reaper",
+          "After Life",
+          "Grave Guard",
+          "Raise Undead",
+          "Command Undead",
+          "Corpse Explosion",
+          "Secret Art: Greater Undead"
+        ]
+      },
+      "encounter": {
+        "scene": "scene-7-the-necromancer",
+        "roster": [
+          "necromancer x1",
+          "gargoyle x2",
+          "wight x1",
+          "ghoul x2",
+          "zombie x2"
+        ],
+        "ritual_timer": "1d6 + 2 rounds (minimum 5); threatened: flat 3 rounds.",
+        "does_not_attack_until": "The characters move within 15 ft. of her minions."
+      },
+      "llm_bindable": true
+    },
+    {
+      "id": "lizbeth-w-blanche",
+      "name": "Lizbeth W. Blanche",
+      "role": "Guild Commissioner, Adventurer's Guild Westria Star Branch; signer of the Letter of Investigation",
+      "summary": "The guild commissioner (24 Victoriadad Street, Westria New Capitol) who signed the Letter of Investigation (Junio 04, 1730 P.W.) commissioning the party to investigate the Woodcutter's House. Letter-only NPC — she does not appear on screen in the module.",
+      "appearance": "Not described in the module (commissioner's letter only).",
+      "personality": "Official, commission-driven guild voice: \"we are commissioning you to investigate these events before the situation escalates any further . . . Report your findings to the guild afterwards upon completion. Compensation will be provided accordingly.\"",
+      "goals": "Verify the rumors and uncover the truth behind the disturbances; neutralize any threat endangering Eldric or the nearby villages and towns; receive the findings report.",
+      "weaknesses": "None stated in module.",
+      "skills_and_abilities": [
+        "Guild commission authority (Adventurer's Guild, Westria Star Branch)"
+      ],
+      "voice_cues": [
+        "\"Greetings, Adventurer's.\"",
+        "\"Sincerely, Lizbeth W. Blanche\""
+      ],
+      "background": "Guild Commissioner at the Adventurer's Guild, Westria Star Branch. The anonymous 'L.H.' letter from Liliana Holloway was confirmed by the guild and forwarded as the commission.",
+      "quest": {
+        "gives": "quest-woodcutter-investigation",
+        "terms": "200 EXP + 1 Interlude Point per character that participates and finishes; Clim per the reward table (Eldric Holloway 100 Clim; Adventurer's Association quest success 250 Clim; Necromancer Captured 250 Clim; converted found items — maximum 1,000 Clim total each).",
+        "urgency": "Investigate before the situation escalates any further."
+      },
+      "stat_block": null,
+      "stat_block_note": "Profile-only NPC; letter-only (no scenes, no numeric block).",
+      "llm_bindable": false
+    }
+  ],
+  "bestiary": [
+    {
+      "id": "brute",
+      "name": "Brute",
+      "type": "Grunt Humanoid",
+      "summary": "Brutes are combatants that specialize in melee combat. They exist in every race and civilization and can use a wide variety of weapons and armor. The stat block assumes light armor and a heavy melee weapon.",
+      "stats": {
+        "hp": 30,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+1",
+        "dodge": "7 / 20",
+        "guard": "4 / 10",
+        "focus": 3,
+        "power": 4,
+        "agility": 2,
+        "toughness": 3,
+        "light_attack": "+3 to hit, 2d4+4 damage",
+        "heavy_attack": "+3 to hit, 5d6+8 damage"
+      },
+      "sub_stats": {
+        "fitness": 4,
+        "cunning": 1,
+        "awareness": 2,
+        "reason": 1,
+        "presence": 1
+      },
+      "skills": {
+        "athletics": "+9"
+      },
+      "equipment": [
+        "Heavy melee weapon",
+        "Light armor"
+      ],
+      "abilities": [
+        {
+          "name": "Charge",
+          "cost": "2 AP",
+          "keywords": [
+            "Range: self"
+          ],
+          "description": "You may spend 2 or 4 AP on this ability and move as though you had spent that AP on movement. After you finish moving, you may spend half of the AP you used on this ability on light or heavy melee attacks."
+        },
+        {
+          "name": "Slam",
+          "cost": "1 AP",
+          "keywords": [
+            "Range: Melee Weapon Range"
+          ],
+          "description": "You make a Light attack against the target. On damage, the target is moved 5ft away from you if the target is no more than twice your size."
+        }
+      ],
+      "tactics": "Brutes engage the frontline in combat and hit the most vulnerable target there. If they can't make a Heavy attack, they will use Slam if possible. If they have to get in range first, they will use Charge to do so.",
+      "lyrian_keyword_refs": []
+    },
+    {
+      "id": "skeleton",
+      "name": "Skeleton",
+      "type": "Grunt Undead",
+      "summary": "Skeletons are the bones of people long dead that have been reanimated, usually through necromancy but rarely through astra corruption. They are mindless undead, swinging a weapon - oftentimes a bone of themselves - at the closest living creature they see.",
+      "stats": {
+        "hp": 25,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+1",
+        "dodge": "8 / 21",
+        "guard": "2 / 4",
+        "focus": 3,
+        "power": 3,
+        "agility": 1,
+        "toughness": 2,
+        "light_attack": "+3 to hit, 2d4+3 damage",
+        "heavy_attack": "+3 to hit, 4d6+6 damage",
+        "strong_against": "Mind Control",
+        "weak_against": "Bludgeoning Damage"
+      },
+      "sub_stats": {
+        "fitness": 1,
+        "cunning": 1,
+        "awareness": 1,
+        "reason": 1,
+        "presence": 1
+      },
+      "skills": {},
+      "equipment": [
+        "Weapon (oftentimes a bone of themselves)"
+      ],
+      "abilities": [
+        {
+          "name": "Bludgeoning Weakness",
+          "cost": null,
+          "keywords": [],
+          "description": "You take double damage from bludgeoning weapons."
+        },
+        {
+          "name": "Mindless",
+          "cost": null,
+          "keywords": [],
+          "description": "You are immune to all mind-affecting effects."
+        },
+        {
+          "name": "Resurrection",
+          "cost": null,
+          "keywords": [],
+          "description": "When you reach 0 HP, you are revived with 1 HP at the start of your next turn. Any damage dealt to you while you have 0 HP disables this ability."
+        }
+      ],
+      "tactics": "The skeleton attacks the nearest target. A very weak monster, especially against bludgeoning attacks; a large group is needed to challenge adventurers.",
+      "lyrian_keyword_refs": []
+    },
+    {
+      "id": "zombie",
+      "name": "Zombie",
+      "type": "Grunt Undead",
+      "summary": "Mindless corpses resurrected through necromancy or astra corruption. Slow, but relatively tanky for a grunt enemy; weak to holy damage.",
+      "stats": {
+        "hp": 40,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+2",
+        "dodge": "9 / 22",
+        "guard": "6 / 12",
+        "focus": 3,
+        "power": 5,
+        "agility": 2,
+        "toughness": 6,
+        "light_attack": "+3 to hit, 2d4+5 damage",
+        "heavy_attack": "+3 to hit, 4d6+10 damage",
+        "weak_against": "Holy Damage"
+      },
+      "sub_stats": {
+        "fitness": 2,
+        "cunning": 1,
+        "awareness": 1,
+        "reason": 1,
+        "presence": 1
+      },
+      "skills": {},
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Holy Weakness",
+          "cost": null,
+          "keywords": [],
+          "description": "You take double damage from Holy damage."
+        },
+        {
+          "name": "Mindless",
+          "cost": null,
+          "keywords": [],
+          "description": "You are immune to all mind-affecting effects."
+        },
+        {
+          "name": "Grab",
+          "cost": "1 AP",
+          "keywords": [
+            "Root",
+            "Range: 5ft."
+          ],
+          "description": "You make a Light attack against the target. On damage, you and the target are both Rooted. The target may spend 1 AP to break free, after which the target and you are both no longer rooted. If the target is grabbed by multiple enemies through this ability, spending the 1 AP will free it from all grabs."
+        }
+      ],
+      "tactics": "Zombies move towards the near enemy. If the target is not already grabbed (by any zombie) and they can make a Heavy attack, they make a Heavy attack. Otherwise if they are not already grabbing an enemy, they will do so.",
+      "lyrian_keyword_refs": [
+        "root"
+      ]
+    },
+    {
+      "id": "ghoul",
+      "name": "Ghoul",
+      "type": "Grunt Undead",
+      "summary": "Ghouls are undead that are perpetually hungry. They feed on the corpses of dead creatures, preferably humanoids. A lot more powerful in a place with corpses ready to be devoured (they can even devour other ghouls).",
+      "stats": {
+        "hp": 25,
+        "ap": 2,
+        "rp": 1,
+        "mana": 1,
+        "initiative": "+4",
+        "dodge": "11 / 24",
+        "guard": "3 / 6",
+        "focus": 3,
+        "power": 4,
+        "agility": 4,
+        "toughness": 3,
+        "light_attack": "+3 to hit, 2d4+4 damage",
+        "heavy_attack": "+3 to hit, 4d6+8 damage",
+        "weak_against": "Holy Damage"
+      },
+      "sub_stats": {
+        "fitness": 4,
+        "cunning": 4,
+        "awareness": 4,
+        "reason": 1,
+        "presence": 1
+      },
+      "skills": {
+        "perception": "+9",
+        "stealth": "+7"
+      },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Holy Vulnerability",
+          "cost": null,
+          "keywords": [],
+          "description": "Holy damage dealt to you is treated as Full Pierce damage."
+        },
+        {
+          "name": "Revel in Death",
+          "cost": null,
+          "keywords": [],
+          "description": "If there's a corpse within 5ft of you at the start of your turn, you heal for half your maximum HP and gain a +4 bonus to accuracy checks."
+        },
+        {
+          "name": "Ghoul Bite",
+          "cost": "2 AP",
+          "keywords": [
+            "Range: 5ft."
+          ],
+          "description": "You attempt to bite a target creature making a Heavy attack against them. You heal for the damage this attack deals."
+        },
+        {
+          "name": "Devour Corpse",
+          "cost": "1 MP, 0 AP",
+          "keywords": [
+            "Range: 5ft."
+          ],
+          "description": "You eat a nearby corpse, instantly devouring it and removing it from the field. You gain +2 AP and your maximum AP is increased by 2 until the end of the encounter."
+        }
+      ],
+      "tactics": "If a ghoul can eat a corpse with Devour Corpse, it will always do so (it may even move to the corpse safely). In combat it uses Ghoul Bite when missing HP; otherwise it attacks normally.",
+      "lyrian_keyword_refs": [
+        "full-pierce"
+      ]
+    },
+    {
+      "id": "wight",
+      "name": "Wight",
+      "type": "Grunt Undead",
+      "summary": "When a creature is slain by a Wraith, there's a high chance a Wight will be born from its corpse. Wights are automatically subservient to the Wraith that killed them and must stay within a mile radius of it or disappear entirely. Very strong against physical attackers.",
+      "stats": {
+        "hp": 20,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+3",
+        "dodge": "10 / 23",
+        "guard": "2 / 4",
+        "focus": 3,
+        "power": 3,
+        "agility": 3,
+        "toughness": 2,
+        "light_attack": "+3 to hit, 2d4+3 damage",
+        "heavy_attack": "+3 to hit, 4d6+6 damage",
+        "strong_against": "Armored enemies, Physical attackers"
+      },
+      "sub_stats": {
+        "fitness": 1,
+        "cunning": 3,
+        "awareness": 3,
+        "reason": 3,
+        "presence": 2
+      },
+      "skills": {},
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Incorporeal",
+          "cost": null,
+          "keywords": [],
+          "description": "You do not spend your RP when reacting against a physical attack made with a non-magical weapon. A weapon that is enchanted counts as magical."
+        },
+        {
+          "name": "Phase through",
+          "cost": null,
+          "keywords": [],
+          "description": "You may move through solid objects and enemies with no penalty."
+        },
+        {
+          "name": "Draining Touch",
+          "cost": "1 AP",
+          "keywords": [
+            "Full Pierce",
+            "Range: Melee"
+          ],
+          "description": "You touch the target and attempt to steal its strength, making a Light attack against the target. On damage, you gain a bonus to your Power for your next attack this turn equal to the target's Power. The target's Power becomes 0 until after its next attack."
+        },
+        {
+          "name": "Spectral Touch",
+          "cost": "2 AP",
+          "keywords": [
+            "Full Pierce",
+            "Rapid",
+            "Range: Melee"
+          ],
+          "description": "You attempt to attack the soul of the target with a touch, making a Heavy attack against the target."
+        }
+      ],
+      "tactics": "The wight attacks the closest target; Spectral Touch or Draining Touch + a light attack are both valid. It may spend its RP immediately (opening it to physical attackers) or save it to always react against them.",
+      "lyrian_keyword_refs": [
+        "full-pierce",
+        "rapid"
+      ]
+    },
+    {
+      "id": "gargoyle",
+      "name": "Gargoyle",
+      "type": "Heroic Elemental",
+      "summary": "Gargoyles are usually tied to an abandoned place made out of stone where they will lie dormant in their stone form until people approach. When living creatures get close enough, they will reveal themselves and attack them. Medium-sized stone-skinned creatures with a pair of small wings.",
+      "stats": {
+        "hp": 69,
+        "ap": 4,
+        "rp": 4,
+        "mana": 0,
+        "initiative": "+2",
+        "dodge": "9 / 22",
+        "guard": "7 / 18",
+        "focus": 5,
+        "power": 5,
+        "agility": 2,
+        "toughness": 5,
+        "light_attack": "+5 to hit, 2d4+5 damage",
+        "heavy_attack": "+5 to hit, 4d6+10 damage",
+        "weak_against": "Half Pierce attacks"
+      },
+      "sub_stats": {
+        "fitness": 3,
+        "cunning": 5,
+        "awareness": 4,
+        "reason": 1,
+        "presence": 2
+      },
+      "skills": {
+        "stealth": "+10",
+        "perception": "+9"
+      },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Stone Skin",
+          "cost": null,
+          "keywords": [],
+          "description": "You gain +2 guard, but lose 2 agility. (Already added to stats)"
+        },
+        {
+          "name": "Limited Flight",
+          "cost": null,
+          "keywords": [],
+          "description": "You may fly during your movement at your normal speed, but if you are still airborne at the end of your turn, you fall to the ground taking fall damage as normal."
+        },
+        {
+          "name": "Stone Form",
+          "cost": "1 RP",
+          "keywords": [
+            "Range: Self"
+          ],
+          "description": "You turn yourself to hardened stone, gaining a +10 guard bonus but becoming unable to take any actions. All attacks made against you automatically hit, but cannot crit. You may cancel this effect at the start of your turn. If used while flying, you drop down to the ground without taking falling damage. Any creature within 5ft of where you land may spend 1 RP or else they take Heavy damage."
+        }
+      ],
+      "tactics": "Start the fight by flying over the largest group of enemies and using Stone Form; then fight normally with light and heavy attacks unless Stone Form can be reused without provoking. Half Pierce attacks completely counter Stone Form (the gargoyle can't react at all while in it).",
+      "lyrian_keyword_refs": []
+    },
+    {
+      "id": "necromancer",
+      "name": "Necromancer",
+      "type": "Elite Humanoid",
+      "summary": "A dark and enigmatic spellcaster wielding the power of death and decay — summoning, controlling, and communing with the dead. Necromancers in the Cult of Heira are Necromasters that serve the great darkness of Heira. A group controller: the real threats come from their undead, but the players must focus on the necromancer to stop them.",
+      "stats": {
+        "hp": 88,
+        "ap": 4,
+        "rp": 6,
+        "mana": 12,
+        "initiative": "+4",
+        "dodge": "11 / 23",
+        "guard": "4 / 8",
+        "focus": 7,
+        "power": 5,
+        "agility": 4,
+        "toughness": 4,
+        "light_attack": "+7 to hit, 2d4+5 damage",
+        "heavy_attack": "+7 to hit, 4d6+10 damage",
+        "strong_against": "Melee Heavy Groups, Healers",
+        "weak_against": "Area of Effects, Ranged Specialists, and Flying Characters",
+        "ap_rp_note": "Printed: AP 4 +1 for each additional enemy beyond 4; RP 6 +1 for each additional enemy beyond 4. Numeric block carries the base; the formula is module-printed."
+      },
+      "sub_stats": {
+        "fitness": 2,
+        "cunning": 4,
+        "awareness": 5,
+        "reason": 7,
+        "presence": 4
+      },
+      "skills": {
+        "perception": "+5",
+        "intimidation": "+8",
+        "deception": "+8",
+        "necromancy": "+14",
+        "cult_of_heira": "+14"
+      },
+      "equipment": [
+        "Assortment of weapons (conduits for dark magic)"
+      ],
+      "abilities": [
+        {
+          "name": "Death Defy",
+          "cost": null,
+          "keywords": [],
+          "description": "The first time you drop to 0 hit points, you drop to 1 hit point instead. After using this ability you cannot do so again until you take a rest."
+        },
+        {
+          "name": "Grim Reaper",
+          "cost": null,
+          "keywords": [],
+          "description": "You deal from your choice of Arcane, Dark, and Astra damage or push them up to 5 ft away. On a killing blow, they are immediately raised as Grunt Undead of your choice. You may spend 2 MP to instead summon a Skeletal Champion."
+        },
+        {
+          "name": "After Life",
+          "cost": null,
+          "keywords": [],
+          "description": "You can speak with the souls of the recently departed. And you can reroll any skill check related to the dead once and choose the higher roll."
+        },
+        {
+          "name": "Grave Guard",
+          "cost": null,
+          "keywords": [
+            "Encounter Start",
+            "Summon",
+            "Range: 30 ft"
+          ],
+          "description": "You summon 5 Grunt Undead within range such as a zombie, ghoul, skeleton, or wight (your choice). You can also use this ability outside of combat, and they last until the end of the arc or are killed."
+        },
+        {
+          "name": "Raise Undead",
+          "cost": "2 + X AP",
+          "keywords": [
+            "Summon",
+            "Spell",
+            "Range: 30 ft."
+          ],
+          "description": "You animate up to three Undead within range, treated as Non-Heroic Grunts under your command (no special abilities; immune to mind-altering effects; last until the end of the encounter). Up to 10 controlled at a time; Overcharge animates X additional undead (X = AP spent). In combat they share your initiative and act immediately after your turn; each has 1 HP and together they share 4 AP and 1 RP (restored when Raise Undead is used again). Their Focus and Power equal 3 + 1 per 3 other controlled undead (rounded down); Agility 2 (Evasion 9/22), Toughness 4 (Guard 4/8). Variant: summon up to 2 Undead Minions that act on your turn, move as a unit and share 2 AP and 1 RP; Overcharge spends up to 4 MP to summon X more (X = MP spent) — 5 HP, 4 guard/12 block, 11 evasion/23 dodge, 2 toughness, 4 power, 4 focus."
+        },
+        {
+          "name": "Command Undead",
+          "cost": "1 MP, 1 RP",
+          "keywords": [
+            "Spell",
+            "Range: 30 ft."
+          ],
+          "description": "You can command one Grunt Undead to immediately spend their AP as if they have taken their turn, regardless of whether they have already taken their turn or not. When used on your turn, you may spend 2 AP instead. Requirement: target must be an Undead."
+        },
+        {
+          "name": "Corpse Explosion",
+          "cost": "1 MP, 1 AP",
+          "keywords": [
+            "Scatter",
+            "Range: 15 x 15 area circled on your undead"
+          ],
+          "description": "You detonate 1 of your undead, making a Light Attack that deals Dark damage against all creatures in range but kills the undead in turn. You may detonate additional undead to increase the damage by 2 for each additional undead. Requirement: target must be an Undead that was summoned by you."
+        },
+        {
+          "name": "Secret Art: Greater Undead",
+          "cost": "2 MP, 4 AP (Upkeep: 2 AP)",
+          "keywords": [
+            "Summon",
+            "Secret Art",
+            "Upkeep",
+            "Overcharge",
+            "Safe",
+            "Range: 30ft."
+          ],
+          "description": "You raise a skeletal monstrosity or a wraith under your command, which acts on their own initiative and has access to their entire stat block; it lasts until the end of the arc or until killed, after which the undead cannot be raised in this way again. Overcharge: spend 5 mana to give your summon the ability to act on the turn it is summoned. Requirement: the soul of a recently sacrificed victim (GM's Discretion)."
+        }
+      ],
+      "tactics": "Start by calling Grave Guard as the Encounter Start action (raise undead in advance if enemies are nearby), then Raise Undead; move away from the party and use Command Undead to block them off. Keep summoning until 7-9 undead (or half as many) are on the field. Attack enemies surrounded by minions; detonate nearly-dead minions with Corpse Explosion. Summon Greater Undead on the first turn or when gaining the soul of a recently sacrificed victim. Danger level E alone; D+ if Greater Undead is summoned.",
+      "lyrian_keyword_refs": [
+        "summon",
+        "spell",
+        "scatter",
+        "secret-art",
+        "overcharge",
+        "upkeep",
+        "safe"
+      ]
+    },
+    {
+      "id": "skeletal-monstrosity",
+      "name": "Skeletal Monstrosity",
+      "type": "Heroic Undead",
+      "summary": "A large skeletal creature created by skilled necromancers, with 2 pairs of extra arms (frontal arms sharpened into blades); it sits low to the floor yet towers above the average person. Regenerative; its former instructions still linger. A good enemy to face by itself.",
+      "stats": {
+        "hp": 140,
+        "ap": 4,
+        "rp": 6,
+        "mana": 0,
+        "initiative": "+4",
+        "dodge": "11 / 24",
+        "guard": "7 / 14",
+        "focus": 6,
+        "power": 7,
+        "agility": 4,
+        "toughness": 7,
+        "light_attack": "+6 to hit, 2d4+7 damage",
+        "heavy_attack": "+6 to hit, 4d6+14 damage"
+      },
+      "sub_stats": {
+        "fitness": 10,
+        "cunning": 1,
+        "awareness": 2,
+        "reason": 1,
+        "presence": 1
+      },
+      "skills": {
+        "athletics": "+20"
+      },
+      "equipment": [
+        "4x Armbades (sharpened frontal arms, targetable separately)"
+      ],
+      "abilities": [
+        {
+          "name": "Skeletal Part Targeting",
+          "cost": null,
+          "keywords": [],
+          "description": "You have 4 arms which can be targeted separately from the main body. For each active arm, you gain 1 AP. Each arm has 40 HP and uses the Dodge and Guard of the main body. They have 1 RP, which regenerates at the start of your turn. Each arm is attached to the main body and moves along with it. They otherwise have a movement speed of 0 and are immune to Knockbacks, Prone and other disabling effects. An AoE attack only does damage to 1 part of your body, either the main body or an arm, chosen by the attacker."
+        },
+        {
+          "name": "Regenerating Bone",
+          "cost": null,
+          "keywords": [],
+          "description": "Each of your individual parts regenerates Toughness HP at the start of your turn. This continues even after a body part reaches 0 HP until all body parts have been reduced to 0 HP or lower."
+        },
+        {
+          "name": "Reach",
+          "cost": null,
+          "keywords": [],
+          "description": "Your attacks can attack targets up to 10ft away."
+        },
+        {
+          "name": "Mindless",
+          "cost": null,
+          "keywords": [],
+          "description": "You are immune to all mind-affecting effects."
+        },
+        {
+          "name": "Bone Spike Shot",
+          "cost": "2 AP",
+          "keywords": [
+            "Lock-0n",
+            "Rapid",
+            "Range: 40ft"
+          ],
+          "description": "You fire a spike from your mouth, making a Precise attack against the target. On damage, the target is pulled next to you in the most direct line possible. If the space next to you is blocked by another creature, the target is placed as closest to the original square as possible."
+        },
+        {
+          "name": "Skeletal Arm Sweep",
+          "cost": "2 AP",
+          "keywords": [
+            "Range: 10ft"
+          ],
+          "description": "You make a Light attack against the target and any enemies adjacent to it. On damage, they are knocked back 20ft. If at least 3 arms are still alive, you may repeat this attack against a different target within range."
+        },
+        {
+          "name": "Skeletal Armblade Barrage",
+          "cost": "1 AP",
+          "keywords": [
+            "Range: 10 ft."
+          ],
+          "description": "You make a Light attack against the target. This attack deals Light damage X amount of times, where X is the amount of arms still alive (Max 4). These are considered separate instances of damage, so you don't add the damage together before subtracting the guard from it."
+        }
+      ],
+      "tactics": "Attack a random target (or the one that did the most damage last round) with Skeletal Armblade Barrage, then Skeletal Arm Sweep against the largest group; keep making light and heavy attacks as appropriate. Out of its 10ft range it uses Bone Spike Shot until an enemy is pulled within range.",
+      "lyrian_keyword_refs": [
+        "lock-on",
+        "rapid"
+      ]
+    },
+    {
+      "id": "wraith",
+      "name": "Wraith",
+      "type": "Heroic Undead",
+      "summary": "A vengeful spirit that died in the darkness while it was still alive. Brought back to life through a necromancer or through astra corruption, they attack any living creature that they can see. Weak to bright lights; will never willingly go into the sunlight. Stats higher than other incorporeal enemies — some members may have 0 chance of hitting it.",
+      "stats": {
+        "hp": 60,
+        "ap": 4,
+        "rp": 8,
+        "mana": 1,
+        "initiative": "+6",
+        "dodge": "13 / 26",
+        "guard": "4 / 8",
+        "focus": 6,
+        "power": 6,
+        "agility": 6,
+        "toughness": 4,
+        "light_attack": "+6 to hit, 2d4+6 damage",
+        "heavy_attack": "+6 to hit, 4d6+12 damage",
+        "strong_against": "Physical Attackers",
+        "weak_against": "Light"
+      },
+      "sub_stats": {
+        "fitness": 2,
+        "cunning": 6,
+        "awareness": 6,
+        "reason": 5,
+        "presence": 3
+      },
+      "skills": {
+        "stealth": "+11"
+      },
+      "equipment": [],
+      "abilities": [
+        {
+          "name": "Deathtouch",
+          "cost": null,
+          "keywords": [],
+          "description": "A non-heroic creature reduced to 0 HP by you immediately rises as a Wight after 24 hours have passed."
+        },
+        {
+          "name": "Incorporeal",
+          "cost": null,
+          "keywords": [],
+          "description": "You do not spend your RP when reacting against a physical attack made with a non-magical weapon. A weapon that is enchanted counts as magical."
+        },
+        {
+          "name": "Light Vulnerability",
+          "cost": null,
+          "keywords": [],
+          "description": "If you are in an area with a bright light, become Weakened."
+        },
+        {
+          "name": "Phase Through",
+          "cost": null,
+          "keywords": [],
+          "description": "You may move through solid objects and enemies with no penalty."
+        },
+        {
+          "name": "Darkness",
+          "cost": "1 MP, 1 AP",
+          "keywords": [
+            "Range: Self"
+          ],
+          "description": "You conjure an area of pure darkness in a 30x30 ft area around it, centered on yourself. In the darkness, non-magical light ceases to function. The darkness lasts until your next turn."
+        },
+        {
+          "name": "Darkness Shade",
+          "cost": "0 AP",
+          "keywords": [
+            "Range: Self"
+          ],
+          "description": "If you are in a dark area, you attempt to Hide without using AP. When hiding in darkness, you may stay hidden if you are in direct Line of Sight of others. Leaving the dark area or having any source of light illuminate the area will immediately reveal you. Requirement: in a dark area."
+        },
+        {
+          "name": "Draining Touch",
+          "cost": "1 AP",
+          "keywords": [
+            "Full Pierce",
+            "Range: Melee"
+          ],
+          "description": "You touch the target and attempt to steal its strength, making a Light attack against the target. On damage, you gain a bonus to your Power for your next attack this turn equal to the target's Power. The target's Power becomes 0 until after its next attack."
+        },
+        {
+          "name": "Special Touch",
+          "cost": "2 AP",
+          "keywords": [
+            "Full Pierce",
+            "Rapid",
+            "Range: Melee"
+          ],
+          "description": "You attempt to attack the soul of the target with a touch, making a Heavy attack against the target."
+        }
+      ],
+      "tactics": "Avoid bright light (use Darkness if forced into it). Otherwise use Darkness after spending 3 AP, then Darkness Shade to hide. Attack with Special Touch and Draining Touch; freely react to physical attacks without burning RP. A source of bright light (northi lantern, holy weapon — not a torch alone) helps the party.",
+      "lyrian_keyword_refs": [
+        "full-pierce",
+        "rapid"
+      ]
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene-1-arrival-strange-hauntings",
+      "order": 1,
+      "name": "Arrival Scene: Strange Hauntings",
+      "location": "woodcutter-house",
+      "setting": "Midday at the woodcutter's house on the pine forest outskirts between Rinka and Pinetree. Bright light filters through the pines; dappled shadows on mossy ground; the fresh scent of earth and pine sap; distant bird songs and fox howls. Wisps of smoke drift from the stone chimney. A Gargoyle perched far above the trees watches the arriving adventurers.",
+      "dm_notes": [
+        "The intention of this scene is to make it seem like the rumors described in the letter are just a misunderstanding to the player characters.",
+        "Hidden Presence: show the monster image for visual context; the noticed thresholds (Perception 20/25) feed the Gargoyle Chase hazard special later.",
+        "Ask the players 'Why have they become adventurers?' — it pays off during the kidnapping and the final fight.",
+        "To make sense of the interactions of Eldric and Liliana — feel free to improvise or customize them to suit your narrative."
+      ],
+      "beats": [
+        "Arrival: read/paraphrase the house-in-the-woods prologue; the party stands before the house heard in the rumors and written in the letter.",
+        "Hidden Presence (DC 15 Awareness) — something is watching; red dots at 20+, the gray-bat silhouette at 25+; DC 15 Common Knowledge to identify it as a Gargoyle.",
+        "The Father's Helplessness: Eldric explains the rumors as Liliana's imagination (animals; the broken chimney he fixed; the giant bear far down south; hunting season) and urges the party to coax her; he will compensate them for the inconvenience.",
+        "Convincing The Father (DC 15 Presence (Negotiation), roll twice keep higher on townsfolk reports) — he acknowledges the danger and helps (bounds of the house; start at the back).",
+        "The Daughter's Plea: Liliana reveals she is 'L.H.' (loud footsteps behind the house; green motes; skeleton-like shadowy figures; the flying giant bat at night) and pleads with her father.",
+        "Coaxing The Daughter (DC 15 Presence (Negotiation), roll twice keep lower) — she slams her door either way; the result sets her later trust and bravery."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Awareness (Perception) — Hidden Presence",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Feel the presence watching from the trees.",
+          "effect": "Success: hair stands on end, a shiver runs down the spine — something is watching. Perception 20+: two red dots hovering in the distant trees. Perception 25+: a giant gray-bat with two red beady eyes, then it blurs away."
+        },
+        {
+          "module_skill": "Common Knowledge — identify the watcher",
+          "lyrian_skill": "Common Knowledge",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Determine what kind of monster is watching the house.",
+          "effect": "Success: it is a Gargoyle. Failure: unknown."
+        },
+        {
+          "module_skill": "Presence (Negotiation) — Convincing The Father",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15,
+          "purpose": "Convince Eldric Holloway that the rumors are true (roll twice, keep the higher when mentioning other townsfolk reporting similar disturbances).",
+          "effect": "Success: he acknowledges the danger and helps the investigation (within the bounds of his house; start at the back). Failure: he can't help with this investigation."
+        },
+        {
+          "module_skill": "Presence (Negotiation) — Coaxing The Daughter",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15,
+          "purpose": "Calm Liliana or convince her the monsters are imagined (roll twice, keep the lower when saying you see nothing suspicious).",
+          "effect": "Either way she runs to her room and slams the door. The result sets how much she trusts the party later — and how brave she is to help them (Rescue Attempt)."
+        }
+      ],
+      "npcs": [
+        "eldric-holloway",
+        "liliana-holloway"
+      ]
+    },
+    {
+      "id": "scene-2-continuing-the-investigation",
+      "order": 2,
+      "name": "Continuing The Investigation (Mystery)",
+      "location": "cliffside",
+      "setting": "The grounds around the woodcutter's house, then the cliffside ~172 feet away: fresh tracks along the cliff edge, a steep incline, and (on success) a direct stairway down to a pathway leading to the decrepit cemetery.",
+      "dm_notes": [
+        "Regardless of tracking success or failure, a faint scream from the woodcutter's house triggers The Kidnapping.",
+        "Eldric only helps within the bounds of his house (back of the house first) unless convinced by the DC 15 Negotiation check."
+      ],
+      "beats": [
+        "Search the area around the house (DC 10 Awareness) — footprints leading to the Cliffside.",
+        "Identify the tracks (DC 15 Reason (Common Knowledge)) — fresh, leather and blood, humanoid boots.",
+        "Follow the cliffside (DC 15 Awareness (Survival)) — stairway down + cemetery path; failure means wandering.",
+        "The faint scream from the house — The Kidnapping begins."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Awareness (Perception) — footprints",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 10,
+          "purpose": "Find traces around the house.",
+          "effect": "Success: footprints outside the house leading to the Cliffside."
+        },
+        {
+          "module_skill": "Reason (Common Knowledge) — the tracks",
+          "lyrian_skill": "Common Knowledge",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Determine what made the footprints.",
+          "effect": "Success: fresh tracks with a faint residual smell of leather and blood, likely from the boots of a humanoid creature. Failure: unknown."
+        },
+        {
+          "module_skill": "Awareness (Survival) — the cliffside descent",
+          "lyrian_skill": "Survival",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Follow the tracks down the steep incline.",
+          "effect": "Success: a direct stairway heading down the cliff and a pathway leading to a decrepit cemetery. Failure: wander around for a while."
+        }
+      ],
+      "npcs": []
+    },
+    {
+      "id": "scene-3-the-kidnapping",
+      "order": 3,
+      "name": "The Kidnapping",
+      "location": "woodcutter-house",
+      "setting": "Terrified screams: a massive bat-like winged creature bursts out of the woodcutter's house carrying a little figure, soaring through the forest and down the cliff toward the cemetery. Back at the house, Eldric lies slumped against the wall, bleeding — \"I've made A Grave Mistake!\" His drawer holds the Woodcutter's Axe and Oil Lamp.",
+      "dm_notes": [
+        "Bring It Down (Combat): the Gargoyle uses Liliana as a shield — roll attacks twice and take the lower.",
+        "GM Tip: not every combat has a battle map — theater of the mind, or draw on a blank sheet.",
+        "The Gargoyle waits for the party to exit the house and move far enough; if the party dithers while Liliana is still in her room, she gets kidnapped.",
+        "GM Tip: a character engaging the skill encounter with Skill Engage can lower the DC by 5 or more (GM's Discretion)."
+      ],
+      "beats": [
+        "The Gargoyle bursts out carrying Liliana; the chase begins (the party must be near enough).",
+        "Rush back to the house: Eldric bleeding — DC 15 Reason (Medicine) (Suture Kit → roll twice keep higher; healing potion spent → gain a Brute Companion; failure → he faints, stable).",
+        "Equipment: Woodcutter's Axe (One-Handed, 500 Clim) + Oil Lamp (Brass Lamp, 25 Clim) from the drawer.",
+        "Skill Encounter: Gargoyle Chase (3 turns down the cliffside; hazard counter mechanics; noticed-gargoyle special).",
+        "Drop Her Off (Social): DC 20 Fitness (Athletics) grapple or DC 25 Presence (Intimidation) — success drops Liliana.",
+        "Development: descend the stairway along the cliffside toward the forgotten cemetery — Part 1."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Reason (Medicine) — Eldric's wound",
+          "lyrian_skill": "Medicine",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Help the bleeding Eldric (roll twice, keep the higher with a Suture Kit).",
+          "effect": "Success: fully bandaged, bleeding stopped — spend a healing potion as well to gain a Brute Companion. Failure: he bleeds out and faints, but is stable and out of danger."
+        },
+        {
+          "module_skill": "Fitness (Athletics) — grapple the Gargoyle (Drop Her Off)",
+          "lyrian_skill": "Athletics",
+          "sub_stat": "Fitness",
+          "dc": 20,
+          "purpose": "Physically stop the Gargoyle while it carries Liliana.",
+          "effect": "Success: it drops Liliana to get away. Failure: it continues on toward the cemetery."
+        },
+        {
+          "module_skill": "Presence (Intimidation) — intimidate the Gargoyle (Drop Her Off)",
+          "lyrian_skill": "Intimidation",
+          "sub_stat": "Presence",
+          "dc": 25,
+          "purpose": "Mentally stop the Gargoyle.",
+          "effect": "Success: it drops Liliana to get away. Failure: it continues on toward the cemetery."
+        }
+      ],
+      "skill_encounter": {
+        "id": "gargoyle-chase",
+        "name": "Skill Encounter: Gargoyle Chase",
+        "type": "skill_encounter",
+        "description": "The Gargoyle attempts to fly to the cemetery, carrying Liliana Holloway.",
+        "event": {
+          "name": "Gargoyle Chase",
+          "hp": {
+            "two_players": 6,
+            "per_additional_player": 2,
+            "formula": "6 + 2 * (players - 2)"
+          },
+          "hazard_counter": 5,
+          "hazard_counter_special": "If anyone in the party noticed the Gargoyle beforehand in The House in the Woods, increase the Hazard Counter to 4. (Module prints base 5 and this special 'to 4' — kept verbatim; see Conversion Notes.)",
+          "turns": 3,
+          "on_turn": "Reduce the Hazard Counter by 1.",
+          "on_fail": "The Gargoyle escapes and flies to the cemetery, carrying Liliana Holloway.",
+          "on_player_crit_fail": "Reduce the Hazard Counter by 1.",
+          "player_turn_rules": "Each player takes a turn describing how they try to catch up to it, avoid the hazards, or slow it down; each skill or ability can only be used once per encounter.",
+          "dc_guidance": {
+            "great_idea": 10,
+            "average_idea": 15,
+            "difficult_or_not_that_useful": 20
+          }
+        },
+        "turns": [
+          {
+            "turn": 1,
+            "description": "Everyone moves through the green and dark pine forest — like lightning, descending the steep incline down the cliffside. The Gargoyle flies low enough to catch but high enough to be unreachable — then claws a nearby tree trunk in half; the tree slowly falls toward the party. Run under it or find a way around.",
+            "suggested_actions": [
+              "Fitness (Athletics) to quickly move underneath the falling tree",
+              "Awareness (Survival) to find a path around it"
+            ]
+          },
+          {
+            "turn": 2,
+            "description": "The beating of its wings gets louder as the party closes in. The Gargoyle's eyes dart around, its body shifting — then it spins southward and kicks off in the other direction. Track where it is going or anticipate its movements before it acts.",
+            "suggested_actions": [
+              "Awareness (Perception) to quickly turn around and follow its direction",
+              "Awareness (Insight) to read its body movement before it could move and get a head start"
+            ]
+          },
+          {
+            "turn": 3,
+            "description": "The trees end on a long clearing at the cliff's edge. The Gargoyle makes a final desperate sprint — slowing down, growing heavier and easier to grab, its desperate eyes making it simpler to deceive or wear down.",
+            "suggested_actions": [
+              "Fitness (Riding) to jump and grab at its legs to slow it down",
+              "Cunning (Deception) to trick it into stopping in any way"
+            ]
+          }
+        ],
+        "outcomes": {
+          "success": "The party grabs Liliana Holloway, yanking her from the monster's grasp just before it takes flight; the force sends the monster reeling, its wing shattering as it tumbles off the cliff — and beyond the vanishing elemental, a forgotten cemetery, its ruins stretching far into the distance.",
+          "failure": "The Gargoyle flies off from the edge of the cliff, gliding downwards to the forgotten cemetery in the distance below, carrying Liliana."
+        }
+      },
+      "npcs": [
+        "eldric-holloway",
+        "liliana-holloway"
+      ]
+    },
+    {
+      "id": "scene-4-the-forgotten-cemetery",
+      "order": 4,
+      "name": "Part 1: A Grave Mistake — The Forgotten Cemetery",
+      "location": "forgotten-cemetery",
+      "setting": "A long-forgotten cemetery swallowed by desolation and time: crumbling tombstones and nameless graves tilting at odd angles, crooked rusted steel fences, thick mist weaving through skeletal trees beneath the late midday sun, faint whispers on the wind, the stench of decay. At the far end, the lone crypt entrance — its weathered door sealed by a worn wooden door and a parchment Locking Seal. Malevolent energy originates from deep within. Skeletal remains lie next to the crypt door.",
+      "dm_notes": [
+        "Story Objective A: uncovering the cemetery completes this objective.",
+        "Show Player Handout 3 (The Inscription Journal) and Handout 4 (The Locking Seal) when the items/seal come up.",
+        "The search items are automatic if pointed out on the battlemap; otherwise DC 10 Awareness (failure yields only one listed item)."
+      ],
+      "beats": [
+        "Arrival read-aloud at the cemetery; bring the characters to the battlemap (Appendix 2).",
+        "Area information: 75x75 feet, lowlight, whispering wind, decay.",
+        "Crypt entrance: DC 15 Reason (Magic) — an intense concentration of Necromancy Magic.",
+        "Search the skeletal remains area (DC 10 Awareness): 3x Torches (10 Clim each), Shovel (Minor Item, 25 Clim), Backpack (25 Clim), The Inscription Journal.",
+        "Perception 15+: faint chanting from deep within the crypt."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Reason (Magic) — the crypt entrance",
+          "lyrian_skill": "Magic",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Ascertain what kind of magic emanates from the crypt.",
+          "effect": "Success: an intense concentration of Necromancy Magic."
+        },
+        {
+          "module_skill": "Awareness (Perception) — search the skeletal remains area",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 10,
+          "purpose": "Search around the crypt door remains.",
+          "effect": "Success: 3x Torches (10 Clim each), 1x Shovel (Minor Item, 25 Clim), 1x Backpack (25 Clim), The Inscription Journal. Failure: only one of the listed items. Pointing it out on the battlemap: automatic find."
+        },
+        {
+          "module_skill": "Awareness (Perception) — the chanting",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Hear what lies within the crypt.",
+          "effect": "Perception 15+: faint chanting coming from deep within the crypt."
+        }
+      ],
+      "npcs": []
+    },
+    {
+      "id": "scene-5-the-crypt-door",
+      "order": 5,
+      "name": "The Crypt Door (Conflict)",
+      "location": "forgotten-cemetery",
+      "setting": "The crypt door: a parchment bearing an ominous symbol and an eerie message (Ancient Demonic Script) affixed over the worn wooden door, held shut by the Locking Seal (The Black Diadem — a Tier 1 Bounding Field). Touching the door or the seal wakes the graves: skeletal hands and rotting limbs claw out of the earth.",
+      "dm_notes": [
+        "Display the handouts (Ancient Demonic Script, The Locking Seal) so players know what they are looking at; read them beforehand.",
+        "Two ways to open the door: destroy it and the seal, or transcribe the translated script on it.",
+        "Encounter Conclusion actions unavailable because of how the encounter unfolds: Scavenge, Gather Parts.",
+        "GM Tip: mark monster tokens with numbers (Zombie 1, Zombie 2, Gargoyle) for tracking.",
+        "GM Tip: this is a good point in the episode to take a 5 to 10 minute break."
+      ],
+      "beats": [
+        "Inspect the parchment: DC 15 Reason (Artifice) — the Locking Seal (Tier 1 Bounding Field).",
+        "Decipher the script: DC 20 Reason (Linguistic) — riddle fragments; DC 25 Reason (History) — the ancient language of the Hantropu (progenitors of demons and fallen angels), Ancient Demon Dialect.",
+        "Touch the door/seal → the undead horde rises (Combat Encounter with an Event; read the graves read-aloud).",
+        "Destroying The Door: 60 + 6d10 HP (minimum 100); attacks auto-hit; damage threshold 15+ to deal damage.",
+        "Transcribing The Script: Skill Encounter — each player transcribes 'DEATH' (𐎣𐎤𐎠𐏂𐎧); DC 10/15/20 by accuracy; Inscription Journal +5; Decipher Magic auto-success (GM's Discretion).",
+        "On success: red lightning releases the seal; the door opens to stairways deep underground. On failure: the horde overwhelms them — alive but injured, then the door is forced."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Reason (Artifice) — the parchment on the door",
+          "lyrian_skill": "Artifice",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Figure out what the parchment affixed to the door is.",
+          "effect": "Success: a Locking Seal is keeping the door shut (a Tier 1 Bounding Field). Failure: the lock is unexplained."
+        },
+        {
+          "module_skill": "Reason (Linguistic) — the script",
+          "lyrian_skill": "Linguistics",
+          "sub_stat": "Reason",
+          "dc": 20,
+          "purpose": "Understand the language of the inscription.",
+          "effect": "Success: bits and pieces understood; it may be a riddle (choose what words the players understand). Failure: nothing comprehended."
+        },
+        {
+          "module_skill": "Reason (History) — the script's history",
+          "lyrian_skill": "History",
+          "sub_stat": "Reason",
+          "dc": 25,
+          "purpose": "Recall the history of the script.",
+          "effect": "Success: the ancient language of the Hantropu (progenitors of the demons and the fallen angels), written in the Ancient Demon Dialect. Failure: nothing."
+        }
+      ],
+      "combat": {
+        "roster": [
+          "zombie x2",
+          "skeleton x3",
+          "wight x1"
+        ],
+        "encounter_preset": "crypt_undead_horde",
+        "encounter_start": "The ground breaks open as skeletal hands and rotting limbs claw their way up from the earth — the horde rises when the door or the seal is touched.",
+        "horde_growth": "1-2 undead per round within 20-30 ft, maximum 9-12 total (zombies, ghouls, skeletons, wights).",
+        "encounter_conclusion_block": [
+          "Scavenge",
+          "Gather Parts"
+        ],
+        "adjusting": {
+          "very_weak": "Reduce the undead's health by 14 and its power by 1.",
+          "weak": "Reduce the undead's health by 7.",
+          "strong": "Increase the undead's power by 1.",
+          "very_strong": "Increase the undead's power and focus by 1."
+        }
+      },
+      "skill_encounter": {
+        "id": "door-transcription",
+        "name": "Skill Encounter: Door Transcription",
+        "type": "skill_encounter",
+        "description": "The characters attempt to transcribe the translated script of the word \"DEATH\" (𐎣𐎤𐎠𐏂𐎧) on the door; each attempt meets magical resistance (the Tier 1 Bounding Field). If the check passes, deal 1 damage to the event.",
+        "event": {
+          "name": "Door Transcription",
+          "hp": {
+            "three_players": 3,
+            "per_additional_player": 2,
+            "formula": "3 + 2 * (players - 3)"
+          },
+          "door_health": "80 (minimum of 100)",
+          "hazard_counter": 3,
+          "cost": "2 AP",
+          "keywords": "-",
+          "range": "5 ft. Reach",
+          "requirement": "Inscription Journal Read",
+          "on_turn": "Start by adding two zombies, three skeletons, and one wight - within 20 ft. of the characters. On the second turn, summon two additional undead. Typically Zombies. Otherwise roll 1d4, 1. Skeletons, 2. Zombies, 3. Ghouls, and 4. Wights. And so on and so forth.",
+          "on_fail": "All characters receive a random injury, from the character injuries table.",
+          "on_player_crit_fail": "Reduce the Hazard Counter by 1.",
+          "player_turn_rules": "Each player takes a turn describing how they write the script on the door; each skill or ability can only be used on the door once per encounter.",
+          "dc_guidance": {
+            "great_idea": 10,
+            "average_idea": 15,
+            "difficult_or_not_that_useful": 20
+          },
+          "special": "If any of the characters is holding the Inscription Journal while doing this event, they gain a +5 to the roll. Or if they have the Decipher Magic ability, they automatically succeed in the checks or open the door (GM's Discretion)."
+        },
+        "turns": [],
+        "outcomes": {
+          "success": "As the last letter is transcribed, red light glows on the text; red lightning surges as the seal's energy is released and dissipates. The door swings open revealing stairways deep underground — the party runs inside and closes the door before the undead enter.",
+          "failure": "The horde grows, the inscriptions fade, and the undead overwhelm them — after minutes of intense fighting the last undead fall and the party is left standing, alive but injured."
+        }
+      },
+      "npcs": []
+    },
+    {
+      "id": "scene-6-the-underground-crypt",
+      "order": 6,
+      "name": "Part 2: The Ritual Sacrifice — The Underground Crypt",
+      "location": "underground-crypt",
+      "setting": "A vast underground crypt, walls etched with symbols of darkness and death; massive pillars with sconces of eerie green flame; three levels of stone and cobblestone paths. Undead figures stand guard over a ritual site where Liliana Holloway rests on a stone table, beside a hooded figure chanting ominous incantations — who stops, turns with a cold smile: \"I'm surprised that you've made it this far. But tell me, adventurer's - are you truly prepared for death? Perhaps I can make you reconsider . . .\"",
+      "dm_notes": [
+        "Bring the characters to the battlemap (Appendix 3: The Underground Crypt).",
+        "Story Objective B (defeating the necromancer) is set up here; the climax is Scene 7.",
+        "The green-flame sconces emit bright light 20 ft + low light 10 ft — relevant to light-vulnerable undead (Wraith) later."
+      ],
+      "beats": [
+        "Descent read-aloud; the necromancer's greeting (above).",
+        "Area information: 75x100x30 feet; three levels; worn entombments; incense masking decay; ominous female chanting.",
+        "Point out the Bones Pile (west), the Study Table (north-east: alchemical rig, the forbidden book, ink bottle and quill, skull candle; gothic chest beside it), the Ritual Sacrifice platform, and the Shrine of Heira.",
+        "Shrine of Heira (DC 15 Reason (Religion)): the Goddess of Darkness — her aspect over darkness through death rather than chaos; where the Skeletal Monstrosity manifests its spiritual form."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Reason (Religion) — the Shrine of Heira",
+          "lyrian_skill": "Religion",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Identify the wall-statue of death at the far end of the crypt.",
+          "effect": "Success: the sculpture of the Goddess of Darkness, Heira — depicting her aspect over darkness through death rather than chaos; where the Skeletal Monstrosity will manifest its spiritual form."
+        }
+      ],
+      "npcs": [
+        "tamasvie-murta",
+        "liliana-holloway"
+      ]
+    },
+    {
+      "id": "scene-7-the-necromancer",
+      "order": 7,
+      "name": "The Necromancer (Climax)",
+      "location": "underground-crypt",
+      "setting": "The ritual site: Scythe Tamasvie Murta blocks the approach to Liliana Holloway with her Grave Guard — two gargoyles, one wight, two ghouls, and two zombies. The ritual completes in 1d6+2 rounds (minimum 5): Liliana's Divine Protection is removed, and Tamasvie must deal the killing blow herself to summon the Skeletal Monstrosity.",
+      "dm_notes": [
+        "This combat is supposed to be a dynamic encounter; it ultimately focuses on the character's choice.",
+        "Placement (Underground Crypt GM's Guide): Liliana (A), Tamasvie (B), gargoyles (C), wight (D), ghouls (E), zombies (F). Tamasvie does not attack until the characters move within 15 ft. of her minions.",
+        "If any gargoyles were killed beforehand, remove them — unless enough time has passed for Tamasvie to summon ghouls to replace them.",
+        "Adjusting The Scene (non-cumulative): Very Weak — remove one gargoyle, zombies → skeletons. Weak — zombies → skeletons. Strong — ghouls get Devour Corpse. Very Strong — Devour Corpse + two more zombies.",
+        "GM Note: Raise Undead summons can come from the bone pile or the Shrine of Heira for environmental story-telling."
+      ],
+      "beats": [
+        "Measure her (DC 15 Reason (Magic) or Aurasense): Spirit Core 2,400 EXP — or half, on failure.",
+        "Fight To The Death: minions block the approach; ritual 1d6+2 rounds (min 5); on completion Liliana's Divine Protection is removed and Tamasvie must land the killing blow; success → Liliana dies + Skeletal Monstrosity summoned (gone only on her demise).",
+        "Rescue Attempt (Exploration): DC 15 Cunning (Stealth) sneak or Cunning (Deception) distraction; wake Liliana for 1 AP; woken-uncoaxed she flees from the necromancer; coaxed in Scene 1 she follows the party and hits Tamasvie.",
+        "Speak With The Dead (Social): DC 15 Presence (Negotiation) — join/pretend to join the Cult; exchange Liliana for Tamasvie; misdirected-hate appeal; ask why. DC 15 Awareness (Insight) — she is stalling. Threatened → flat 3 rounds.",
+        "Persuaded: her final concession (Liliana's safety; they let her go first; pretend none of this happened) → Ending (C). Disagree/deceive (even on retry) → combat.",
+        "Ritual completes unpersuaded: \"So, adventurers . . . what shall it be? Life? Or death? . . . Ah, death it is.\"",
+        "Tamasvie killed: all monsters die; if persuaded, her dying words — \"Kari . . . you . . . forgive me.\"",
+        "Encounter conclusion: scavenge items in the battlemap (Character Rewards)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Reason (Magic) — measure the necromancer",
+          "lyrian_skill": "Magic",
+          "sub_stat": "Reason",
+          "dc": 15,
+          "purpose": "Measure how strong Tamasvie Murta is (or take the Aurasense action during combat).",
+          "effect": "Success: she isn't hiding anything — a Spirit Core with a total of 2,400 EXP. Failure: only half as much of her power scale measured."
+        },
+        {
+          "module_skill": "Cunning (Stealth) — rescue sneak",
+          "lyrian_skill": "Stealth",
+          "sub_stat": "Cunning",
+          "dc": 15,
+          "purpose": "Sneak past the Grave Guard to Liliana on the ritual table.",
+          "effect": "Success: sneak through. Failure: she orders her undead to attack the characters."
+        },
+        {
+          "module_skill": "Cunning (Deception) — rescue distraction",
+          "lyrian_skill": "Deception",
+          "sub_stat": "Cunning",
+          "dc": 15,
+          "purpose": "Cause a distraction to reach Liliana.",
+          "effect": "Success: distract her. Failure: she orders her undead to attack the characters."
+        },
+        {
+          "module_skill": "Presence (Negotiation) — Speak With The Dead",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15,
+          "purpose": "Negotiate for Liliana Holloway's life (join or pretend to join the Cult of Heira; let Tamasvie go in exchange for Liliana; tell her her hate is misguided / turn over a new 'leaf' / stop; ask why and open her backstory).",
+          "effect": "Her final concession: Liliana's safety on condition they let her go first and pretend none of this ever happened → Ending (C): Darkness Descends. Disagree or deceive her (even on retry) → combat. Threatening her hastens the ritual (1d4 rounds → flat 3)."
+        },
+        {
+          "module_skill": "Awareness (Insight) — the stalling",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Discern if Tamasvie is stalling for time.",
+          "effect": "Success: she is stalling by engaging them in conversation. Failure: nothing out of the ordinary."
+        }
+      ],
+      "combat": {
+        "roster": [
+          "necromancer x1",
+          "gargoyle x2",
+          "wight x1",
+          "ghoul x2",
+          "zombie x2"
+        ],
+        "encounter_preset": "necromancer_ritual",
+        "encounter_start": "Grave Guard: Tamasvie Murta does not attack until the characters move within 15 ft. of her minions.",
+        "ritual_timer": "1d6 + 2 rounds (minimum 5); if threatened during Speak With The Dead: flat 3 rounds.",
+        "objective": "Rescue Liliana Holloway (1 AP to wake her); the ritual completes when the timer expires — Tamasvie must deal the killing blow herself or the spell fails."
+      },
+      "npcs": [
+        "tamasvie-murta",
+        "liliana-holloway"
+      ]
+    },
+    {
+      "id": "scene-8-episode-end",
+      "order": 8,
+      "name": "Episode End",
+      "location": "woodcutter-house",
+      "setting": "Wrapping up the episode: the endings the characters can achieve (combinable at the GM's discretion), the reward tables, the story awards, and the GM reward for running the adventure.",
+      "dm_notes": [
+        "You can combine the endings to make sense of the storyline unfolding in the episode.",
+        "Clim conversion: split among the party; items kept as part of a share or paid for with clim; mundane (non-artifice) items not duplicated nor included; NHC sources included; Heira Morta — sell or keep (player choice).",
+        "Maximum Clim: 1,000 Clim total each."
+      ],
+      "beats": [
+        "Determine the ending (A/B/C conditions below); read or paraphrase the ending text.",
+        "Grant advancement: 200 EXP + 1 Interlude Point per character that participates and finishes.",
+        "Convert found items per the Clim table; distribute equipment, artifice items, and custom items.",
+        "Grant story awards (Heroic Beginnings / A Grave Mistake / Darkness Descends).",
+        "GM Reward: see The Lyrian Chronicles: Unofficial West Marches Guide."
+      ],
+      "skill_checks": [],
+      "branching_outcomes": [
+        {
+          "id": "ending-a-heroic-beginnings",
+          "name": "Ending (A): Heroic Beginnings",
+          "condition": "Tamasvie is killed or captured AND Liliana is saved by the end of the episode",
+          "story_award": "Heroic Beginnings",
+          "summary": "The cemetery's malevolent energy fades and all the undead collapse; Eldric's heartfelt gratitude, an open invitation to Rinka, and his signature leafy green noodles dinner. 'May your heroic deeds be known to the world! Praise be the Light!'"
+        },
+        {
+          "id": "ending-b-a-grave-mistake",
+          "name": "Ending (B): A Grave Mistake",
+          "condition": "Liliana was killed by the end of the episode",
+          "story_award": "A Grave Mistake",
+          "summary": "The party returns carrying Liliana's lifeless body; Eldric's scream of pure anguish ('I've made a grave mistake . . . Liliana, my little lilies . . .'); days later a brief, heartfelt funeral — a dark reminder of failure the adventurers must learn from."
+        },
+        {
+          "id": "ending-c-darkness-descends",
+          "name": "Ending (C): Darkness Descends",
+          "condition": "Tamasvie escapes in any way by the end of the episode",
+          "story_award": "Darkness Descends",
+          "summary": "A week later: the eldest son of House Eckhart has been killed in the Duchy of Eckhart, suspected work of the Cult of Heira, leaving his grieving wife and child; the noble house also suspects the party's involvement in the crime."
+        }
+      ],
+      "rewards": {
+        "advancement": {
+          "exp_per_completing_character": 200,
+          "interlude_points": 1,
+          "module_text": "Characters that participate and finish this adventure episode earn 200 Experience Points and 1 Interlude Point."
+        },
+        "clim_table": [
+          {
+            "source": "Antique Vase (3x)",
+            "clim": 10,
+            "note": "10 Clim each"
+          },
+          {
+            "source": "Gothic Chest",
+            "clim": 30
+          },
+          {
+            "source": "Jade Plates (2x)",
+            "clim": 20,
+            "note": "20 Clim each"
+          },
+          {
+            "source": "Ornate Tea Cup",
+            "clim": 20
+          },
+          {
+            "source": "Antique Table",
+            "clim": 50
+          },
+          {
+            "source": "Antique Chair",
+            "clim": 30
+          },
+          {
+            "source": "Obsidian Skull",
+            "clim": 100
+          },
+          {
+            "source": "Heira Morta: Book Of The Dead",
+            "clim": 100,
+            "note": "Players choose: sell or keep."
+          },
+          {
+            "source": "Eldric Holloway",
+            "clim": 100
+          },
+          {
+            "source": "Adventurer's Association (Quest Success)",
+            "clim": 250
+          },
+          {
+            "source": "Necromancer Captured",
+            "clim": 250
+          }
+        ],
+        "max_clim_per_character": 1000,
+        "equipment": [
+          "(3x) Torches — worth 10 Clim each",
+          "Alchemy Rig (Necromancers Rig) — worth 50 Clim",
+          "Axe (Light) (Wood Cutting Axe) — worth 500 Clim",
+          "Backpack (Adventurer's Pack) — worth 50 Clim"
+        ],
+        "artifice_items": [
+          "Small Shell",
+          "Healing Potion",
+          "Return Stone"
+        ],
+        "custom_items": [
+          "Shovel",
+          "Oil Lamp"
+        ],
+        "story_awards": [
+          "Heroic Beginnings",
+          "A Grave Mistake",
+          "Darkness Descends"
+        ]
+      },
+      "npcs": [
+        "eldric-holloway",
+        "liliana-holloway",
+        "tamasvie-murta"
+      ]
+    }
+  ],
+  "quests": [
+    {
+      "id": "quest-woodcutter-investigation",
+      "name": "Investigation of the Strange Occurrences at the Woodcutter's House",
+      "giver": "lizbeth-w-blanche",
+      "status": "main",
+      "summary": "The Adventurer's Guild (Westria Star Branch) commissions the party after an anonymous 'L.H.' letter: investigate the eerie disturbances at the Woodcutter's House between Rinka and Pinetree — strange noises, chilling drafts, shadowy figures, a winged creature at night. Speak with Eldric Holloway, verify the rumors, uncover the truth, and neutralize any threat before the situation escalates.",
+      "objectives": [
+        "Speak with Eldric Holloway and verify the rumors behind the disturbances.",
+        "Uncover the source of the hauntings: the forgotten cemetery at the cliffside base and the underground crypt beneath it.",
+        "Rescue Liliana Holloway and stop the Ritual Sacrifice — defeat, capture, or parley with the necromancer Scythe Tamasvie Murta."
+      ],
+      "scenes": [
+        "scene-1-arrival-strange-hauntings",
+        "scene-2-continuing-the-investigation",
+        "scene-3-the-kidnapping",
+        "scene-4-the-forgotten-cemetery",
+        "scene-5-the-crypt-door",
+        "scene-6-the-underground-crypt",
+        "scene-7-the-necromancer",
+        "scene-8-episode-end"
+      ],
+      "rewards": {
+        "advancement": {
+          "exp_per_completing_character": 200,
+          "interlude_points": 1
+        },
+        "clim_table": [
+          {
+            "source": "Antique Vase (3x)",
+            "clim": 10,
+            "note": "10 Clim each"
+          },
+          {
+            "source": "Gothic Chest",
+            "clim": 30
+          },
+          {
+            "source": "Jade Plates (2x)",
+            "clim": 20,
+            "note": "20 Clim each"
+          },
+          {
+            "source": "Ornate Tea Cup",
+            "clim": 20
+          },
+          {
+            "source": "Antique Table",
+            "clim": 50
+          },
+          {
+            "source": "Antique Chair",
+            "clim": 30
+          },
+          {
+            "source": "Obsidian Skull",
+            "clim": 100
+          },
+          {
+            "source": "Heira Morta: Book Of The Dead",
+            "clim": 100,
+            "note": "Players choose: sell or keep."
+          },
+          {
+            "source": "Eldric Holloway",
+            "clim": 100
+          },
+          {
+            "source": "Adventurer's Association (Quest Success)",
+            "clim": 250
+          },
+          {
+            "source": "Necromancer Captured",
+            "clim": 250
+          }
+        ],
+        "max_clim_per_character": 1000,
+        "story_awards": [
+          "Heroic Beginnings",
+          "A Grave Mistake",
+          "Darkness Descends"
+        ]
+      }
+    },
+    {
+      "id": "quest-cult-of-heira",
+      "name": "The Cult of Heira's Designs on Northi",
+      "giver": null,
+      "status": "background_thread",
+      "summary": "Scythe Tamasvie Murta's ambition — an undead army to kill the corrupt nobles of Northi — and its aftermath: a week after the episode, the eldest son of House Eckhart lies killed in the Duchy of Eckhart, suspected work of the Cult of Heira (Ending C: Darkness Descends). The Heira Morta: Book Of The Dead opens a Tier 2 Necromancer path for characters who take it (spend 200 EXP if available).",
+      "linked_quest": "quest-woodcutter-investigation",
+      "scenes": [
+        "scene-7-the-necromancer",
+        "scene-8-episode-end"
+      ]
+    }
+  ],
+  "rewards": {
+    "clim": {
+      "table": [
+        {
+          "source": "Antique Vase (3x)",
+          "clim": 10,
+          "note": "10 Clim each"
+        },
+        {
+          "source": "Gothic Chest",
+          "clim": 30
+        },
+        {
+          "source": "Jade Plates (2x)",
+          "clim": 20,
+          "note": "20 Clim each"
+        },
+        {
+          "source": "Ornate Tea Cup",
+          "clim": 20
+        },
+        {
+          "source": "Antique Table",
+          "clim": 50
+        },
+        {
+          "source": "Antique Chair",
+          "clim": 30
+        },
+        {
+          "source": "Obsidian Skull",
+          "clim": 100
+        },
+        {
+          "source": "Heira Morta: Book Of The Dead",
+          "clim": 100,
+          "note": "Players choose: sell or keep."
+        },
+        {
+          "source": "Eldric Holloway",
+          "clim": 100
+        },
+        {
+          "source": "Adventurer's Association (Quest Success)",
+          "clim": 250
+        },
+        {
+          "source": "Necromancer Captured",
+          "clim": 250
+        }
+      ],
+      "max_per_character": 1000,
+      "rules": "Split among the party; a character may keep an item as part of their share or pay for it with their own clim. Mundane (non-artifice) items are not duplicated nor included; NHC sources included. Heira Morta: sell or keep (player choice)."
+    },
+    "items": [
+      {
+        "item": "(3x) Torches",
+        "clim_each": 10,
+        "source": "Forgotten Cemetery search (Scene 4)"
+      },
+      {
+        "item": "Alchemy Rig (Necromancers Rig)",
+        "clim": 50,
+        "source": "Crypt Study Table (Scene 6)"
+      },
+      {
+        "item": "Axe (Light) (Wood Cutting Axe)",
+        "clim": 500,
+        "source": "Eldric Holloway's drawer (Scene 3)"
+      },
+      {
+        "item": "Backpack (Adventurer's Pack)",
+        "clim": 50,
+        "source": "Forgotten Cemetery search (Scene 4)"
+      },
+      {
+        "item": "Small Shell",
+        "source": "Artifice reward (Appendix 4)"
+      },
+      {
+        "item": "Healing Potion",
+        "source": "Artifice reward (Appendix 4)"
+      },
+      {
+        "item": "Return Stone",
+        "source": "Artifice reward (Appendix 4)"
+      },
+      {
+        "item": "Shovel",
+        "source": "Custom item (Appendix 5; Forgotten Cemetery search)"
+      },
+      {
+        "item": "Oil Lamp",
+        "source": "Custom item (Appendix 5; Eldric Holloway's drawer)"
+      }
+    ],
+    "exp": {
+      "per_completing_character": 200,
+      "module_text": "Characters that participate and finish this adventure episode earn 200 Experience Points and 1 Interlude Point."
+    },
+    "interlude_points": 1,
+    "story_awards": [
+      {
+        "id": "heroic-beginnings",
+        "name": "Heroic Beginnings",
+        "condition": "Tamasvie killed or captured AND Liliana saved"
+      },
+      {
+        "id": "a-grave-mistake",
+        "name": "A Grave Mistake",
+        "condition": "Liliana killed (necromancer defeated)"
+      },
+      {
+        "id": "darkness-descends",
+        "name": "Darkness Descends",
+        "condition": "Tamasvie escapes in any way (or the Heira Morta is taken); spend 200 EXP (if available) to level up to a Tier 2 Necromancer"
+      }
+    ]
+  },
+  "player_brief": {
+    "title": "A Grave Mistake — Player Brief",
+    "party": "4-5 Player Characters (beginner level; creation preset: 1000 EXP, 3 Interlude Points, 3000 Clim, 300 EXP for Breakthroughs; Standard Set Array; up to four players per session)",
+    "premise": "Strange rumors of a haunting plague the local woodcutter's house between Rinka and Pinetree. An anonymous letter signed 'L.H.' (Liliana Holloway) describes strange noises, chilling drafts, shadowy figures, and a winged creature at night. The Adventurer's Guild commissions you: speak with the woodcutter Eldric Holloway, verify the rumors, and uncover the truth before anything goes horribly wrong — a Gargoyle's kidnapping, a forgotten cemetery, and a necromancer's ritual await.",
+    "starting_location": "The Woodcutter's House, pine forest outskirts between Rinka and Pinetree (Westria)",
+    "rewards_summary": "200 EXP + 1 Interlude Point per completing character; up to 1,000 Clim each (Eldric 100, Association 250, Necromancer Captured 250, converted found items — sell or keep the Heira Morta); equipment found on the adventure (Torches, Alchemy Rig, Woodcutter's Axe, Backpack); artifice items (Small Shell, Healing Potion, Return Stone); custom items (Shovel, Oil Lamp); story awards Heroic Beginnings / A Grave Mistake / Darkness Descends.",
+    "tone": "Investigation, roleplay, combat, puzzle, and skill: a four-to-five-hour one shot of beginner-level dread — occult hauntings, reanimation, helplessness, self-destruction, and the possible death of loved ones — with a climactic necromancer fight that can be fought, raced, or talked down.",
+    "handout": "You are commissioned adventurers of the Westria Star Branch. The guild received an anonymous letter — signed 'L.H.' — describing eerie disturbances near the Woodcutter's House in the outskirts of Rinka. Head west on the dirt road to Pinetree until you reach a small wooden house in the woods. Speak with Eldric Holloway, verify the rumors, and uncover the truth. If any threat endangers him or the nearby villages and towns, neutralize it to the best of your abilities. Report your findings to the guild upon completion."
+  }
+}

@@ -824,6 +824,12 @@ export interface LyrianEncounterPreset {
  *     heroics + 2 grunts = 7.5 PC-equivalents → deadly at 4 PCs).
  *   - bomb_deck_defense = scene 5 Flintbun re-arming the bomb while the
  *     party disarms it (the bomb puzzle itself runs as a Skill Encounter).
+ * A Grave Mistake module (docs/a-grave-mistake/a-grave-mistake-bootstrap.json;
+ * party SC 1000 → danger F):
+ *   - crypt_undead_horde = scene 5 "The Crypt Door" initial wave (2x Zombie +
+ *     3x Skeleton + 1x Wight; the horde grows 1-2/round up to 9-12).
+ *   - necromancer_ritual = scene 7 climax (Scythe Tamasvie Murta + her Grave
+ *     Guard: 2x Gargoyle, 1x Wight, 2x Ghoul, 2x Zombie).
  *
  * Staples span Danger F-C across bandit / beast / fiend / armatae. Every
  * preset's `difficulty` is its roster's party-balance difficulty for a
@@ -988,6 +994,47 @@ export const LYRIAN_ENCOUNTER_PRESETS: Record<string, LyrianEncounterPreset> = {
         encounterStart: '"I am sorry, but I can\'t let you leave. Drop everything you have and you can all walk away." Malias Cain does not attack the characters until they refuse his demands. Caught In The Web: he attempts to summon as many Giant Spiders as he can while avoiding direct confrontation, increasing their numbers from the initial four to five. Curse Of Arachnera (DC 20 Presence Negotiation): regardless of success or failure he becomes overly agitated, chokes on his own blood, and — if further agitated — transforms into the Arachnera (swap in the arachnera template; she opens with Webbing, then Venom Bite / Pincer Attack). If the party flees instead, run the great-escape Skill Encounter.',
         tags: ['the-web-of-lies', 'summoner', 'arachnera', 'climax', 'chasms', 'webs'],
         narrativeHook: 'Suddenly, horrifying screeches echo around you, as these giant spiders just emerge out from the shadows. They stop right next to Haldren as if awaiting for his commands.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // A GRAVE MISTAKE MODULE — docs/a-grave-mistake/a-grave-mistake-bootstrap.json
+    // ─────────────────────────────────────────────────────────────────────────
+    crypt_undead_horde: {
+        id: 'crypt_undead_horde',
+        name: 'Crypt Door Undead Horde',
+        description: 'A Grave Mistake scene 5 "The Crypt Door": touching the crypt door (or its Locking Seal) wakes the graves — the initial wave claws out of the earth (two zombies, three skeletons, one wight, per the Door Transcription event) and 1-2 more undead join each round up to 9-12.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'easy',
+        sourceSceneId: 'scene-5-the-crypt-door',
+        participants: [
+            { template: 'zombie', count: 2 },
+            { template: 'skeleton', count: 3 },
+            { template: 'wight', count: 1 },
+        ],
+        encounterStart: 'The ground breaks open as skeletal hands and rotting limbs claw their way up from the earth; the horde keeps rising (1-2 undead per round, maximum 9-12).',
+        tags: ['a-grave-mistake', 'undead', 'horde', 'crypt', 'cemetery'],
+        narrativeHook: 'Hollow, glowing eyes pierce through the darkness as the undead arise from their graves, groaning with an insatiable hunger as they lurch towards the group, starving for the living.',
+    },
+
+    necromancer_ritual: {
+        id: 'necromancer_ritual',
+        name: "The Necromancer's Ritual",
+        description: 'A Grave Mistake scene 7 climax: Scythe Tamasvie Murta completes the ritual sacrifice of Liliana Holloway at the ritual site, blocked by her Grave Guard (two gargoyles, one wight, two ghouls, two zombies — the labeled Underground Crypt placement). The ritual takes 1d6+2 rounds (minimum 5); if threatened, a flat 3.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'hard',
+        sourceSceneId: 'scene-7-the-necromancer',
+        participants: [
+            { template: 'necromancer', count: 1 },
+            { template: 'gargoyle', count: 2 },
+            { template: 'wight', count: 1 },
+            { template: 'ghoul', count: 2 },
+            { template: 'zombie', count: 2 },
+        ],
+        encounterStart: 'Grave Guard: Tamasvie Murta does not attack until the characters move within 15 ft. of her minions. Ritual timer: 1d6+2 rounds (minimum 5); threats hasten it to a flat 3 rounds.',
+        tags: ['a-grave-mistake', 'undead', 'necromancer', 'climax', 'crypt', 'ritual'],
+        narrativeHook: '"I\'m surprised that you\'ve made it this far. But tell me, adventurer\'s - are you truly prepared for death? Perhaps I can make you reconsider . . . "',
     },
 
     // ─────────────────────────────────────────────────────────────────────────
