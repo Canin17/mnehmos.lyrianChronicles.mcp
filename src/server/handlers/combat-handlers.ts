@@ -69,6 +69,30 @@ function syncParticipantHpFromDb(state: CombatState): CombatState {
     return state;
 }
 
+/**
+ * AF-02: reverse of syncParticipantHpFromDb — after engine-side changes
+ * (end-of-turn condition ticks) land on participant HP, write the changed
+ * values back to the characters rows so the database (source of truth)
+ * keeps them and the next DB→engine sync does not clobber them. Wrapped
+ * per participant: NPCs/tokens have no character row, and a failing row
+ * must not abort the caller (the combat-manage conclude pattern).
+ */
+function syncParticipantHpToDb(state: CombatState): void {
+    const db = getDb();
+    const charRepo = new CharacterRepository(db);
+
+    for (const participant of state.participants) {
+        try {
+            const character = charRepo.findById(participant.id);
+            if (character && character.hp !== participant.hp) {
+                charRepo.update(participant.id, { hp: participant.hp });
+            }
+        } catch {
+            // Non-DB participants (mounts, tokens) have no character row.
+        }
+    }
+}
+
 // ============================================================
 // FORMATTING - Both human-readable AND machine-readable
 // ============================================================
@@ -665,9 +689,9 @@ Examples:
         inputSchema: z.object({
             encounterId: z.string().describe('The ID of the encounter'),
             // P6.7: the Lyrian actions join the legacy 5e set. Shared names
-            // (move/disengage/dodge/prepare/retreat) route to the Lyrian
-            // executor ONLY on a Lyrian encounter — legacy encounters keep the
-            // 5e behaviour until P12.4.
+            // (attack/move/disengage/dodge/prepare/retreat) route to the
+            // Lyrian executor ONLY on a Lyrian encounter — legacy encounters
+            // keep the 5e behaviour until P12.4.
             action: z.enum([
                 'attack', 'heal', 'move', 'disengage', 'cast_spell',
                 // P7.4: Lyrian ability use (cast_spell is the tool alias).
@@ -1289,10 +1313,10 @@ export function resolveCombatEngine(encounterId: string, sessionId: string): Com
 }
 
 /**
- * P6.7: The encounter's ruleset. Shared action names (move/disengage/dodge/
- * prepare/retreat) route to the Lyrian executor only on a Lyrian encounter;
- * the combat_action tool probes this before falling back to the 5e synthetic
- * behaviours. null when the encounter is not found.
+ * P6.7: The encounter's ruleset. Shared action names (attack/move/
+ * disengage/dodge/prepare/retreat) route to the Lyrian executor only on a
+ * Lyrian encounter; the combat_action tool probes this before falling back
+ * to the 5e synthetic behaviours. null when the encounter is not found.
  */
 export function getEncounterRuleset(
     encounterId: string,
@@ -1347,9 +1371,9 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
     let lyrianReport: LyrianActionReport | undefined;
 
     // P6.7: Lyrian actions route to the Lyrian executor. Lyrian-only actions
-    // always route; the shared names (move/disengage/dodge/prepare/retreat)
-    // route only on a Lyrian encounter — legacy encounters keep the 5e
-    // behaviour until P12.4.
+    // always route; the shared names (attack/move/disengage/dodge/prepare/
+    // retreat) route only on a Lyrian encounter — legacy encounters keep the
+    // 5e behaviour until P12.4.
     if (isLyrianRoutedAction(parsed.action, engine.getState()?.ruleset)) {
         const lyrian = executeLyrianCombatAction(engine, parsed);
         lyrianReport = lyrian.report;
@@ -2239,15 +2263,24 @@ export async function handleAdvanceTurn(args: unknown, ctx: SessionContext) {
     }
 
     const previousParticipant = engine.getCurrentParticipant();
+
+    // AF-02 step 1: sync HP from the character database (source of truth)
+    // BEFORE the turn advances, so a mid-combat character_manage heal is
+    // respected by the end-of-turn condition ticks (Ponytail #13 kept: the
+    // sync still precedes the save).
+    const preState = engine.getState();
+    if (preState) syncParticipantHpFromDb(preState);
+
     engine.nextTurnWithConditions();
     const state = engine.getState();
 
     // Save state
     if (state) {
-        // PLAYTEST-FIX (Ponytail #13): sync HP from the character database
-        // (source of truth) BEFORE the save so a character_manage HP change
-        // made mid-combat is persisted with the encounter row.
-        syncParticipantHpFromDb(state);
+        // AF-02 step 2: the end-of-turn ticks (Burning/Hellfire/Laceration)
+        // landed on engine HP inside nextTurnWithConditions — write the
+        // changed HP back to the characters rows so the database keeps it
+        // and a later DB→engine sync does not resurrect the pre-tick value.
+        syncParticipantHpToDb(state);
         const db = getDb();
         const repo = new EncounterRepository(db);
         repo.saveState(parsed.encounterId, state);
@@ -2411,7 +2444,10 @@ export async function handleLoadEncounter(args: unknown, ctx: SessionContext) {
  */
 export async function handleRollDeathSave(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.ROLL_DEATH_SAVE.inputSchema.parse(args);
-    const engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
+    // AF-03: race-safe auto-load (resolveCombatEngine, PR #60 pattern) —
+    // death saves must survive a restart between the downing and the roll,
+    // like every other combat handler.
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
 
     if (!engine) {
         throw new Error(`No active encounter with ID ${parsed.encounterId}`);
@@ -2502,7 +2538,10 @@ export async function handleRollDeathSave(args: unknown, ctx: SessionContext) {
  */
 export async function handleExecuteLairAction(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.EXECUTE_LAIR_ACTION.inputSchema.parse(args);
-    const engine = getCombatManager().get(`${ctx.sessionId}:${parsed.encounterId}`);
+    // AF-03: race-safe auto-load (resolveCombatEngine, PR #60 pattern) —
+    // lair actions must survive a restart between rounds, like every other
+    // combat handler.
+    const engine = resolveCombatEngine(parsed.encounterId, ctx.sessionId);
 
     if (!engine) {
         throw new Error(`No active encounter with ID ${parsed.encounterId}`);
@@ -2548,8 +2587,10 @@ export async function handleExecuteLairAction(args: unknown, ctx: SessionContext
 
             // Handle saving throw if specified
             if (parsed.savingThrow) {
-                // Roll saving throw
-                saveRoll = Math.floor(Math.random() * 20) + 1;
+                // Roll saving throw (AF-04: the encounter's seeded RNG —
+                // Math.random() broke replay determinism; engine.random()
+                // follows the encounter seed and rewinds with snapshot/restore)
+                saveRoll = Math.floor(engine.random() * 20) + 1;
                 const abilityScore = target.abilityScores?.[parsed.savingThrow.ability] ?? 10;
                 const modifier = Math.floor((abilityScore - 10) / 2);
                 saveTotal = saveRoll + modifier;
@@ -2563,12 +2604,17 @@ export async function handleExecuteLairAction(args: unknown, ctx: SessionContext
             }
 
             // Apply damage (considering resistances/immunities/vulnerabilities)
+            // AF-04: match damage types case-insensitively on BOTH sides,
+            // mirroring calculateDamageWithModifiers ("Fire" vs "fire" must
+            // register; immunity first, then resistance, then vulnerability).
             const damageType = parsed.damageType?.toLowerCase() || 'untyped';
-            if (target.immunities?.includes(damageType)) {
+            const hasDamageType = (list: string[] | undefined): boolean =>
+                list?.some(entry => entry.toLowerCase() === damageType) ?? false;
+            if (hasDamageType(target.immunities)) {
                 damageTaken = 0;
-            } else if (target.resistances?.includes(damageType)) {
+            } else if (hasDamageType(target.resistances)) {
                 damageTaken = Math.floor(damageTaken / 2);
-            } else if (target.vulnerabilities?.includes(damageType)) {
+            } else if (hasDamageType(target.vulnerabilities)) {
                 damageTaken = damageTaken * 2;
             }
 

@@ -131,4 +131,85 @@ describe('Combat Conditions', () => {
             expect(engine.attacksHaveDisadvantage('wizard')).toBe(true);
         });
     });
+
+    describe('Condition instance IDs (AF-06)', () => {
+        // AF-06 replaced Date.now()+Math.random() with a per-engine counter
+        // so identically seeded encounters replay to identical condition
+        // IDs, and snapshot/restore (unit-of-work rollback) rewinds it.
+        const cloneParticipants = (): CombatParticipant[] =>
+            JSON.parse(JSON.stringify(participants)) as CombatParticipant[];
+
+        it('mints identical IDs across identically seeded encounters', () => {
+            const a = new CombatEngine('af-06-seed');
+            a.startEncounter(cloneParticipants());
+            const b = new CombatEngine('af-06-seed');
+            b.startEncounter(cloneParticipants());
+
+            const ca = a.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+            const cb = b.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+
+            expect(ca.id).toBe(cb.id);
+            expect(ca.id).toMatch(/^fighter-burning-\d+$/);
+        });
+
+        it('gives repeated conditions on the same participant distinct IDs', () => {
+            const c1 = engine.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+            const c2 = engine.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+            const c3 = engine.applyCondition('fighter', {
+                type: ConditionType.POISONED,
+                durationType: DurationType.PERMANENT
+            });
+            expect(new Set([c1.id, c2.id, c3.id]).size).toBe(3);
+        });
+
+        it('snapshot/restore rewinds the counter so a replayed apply mints the same ID', () => {
+            const snap = engine.snapshot();
+            const before = engine.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+            engine.applyCondition('fighter', {
+                type: ConditionType.POISONED,
+                durationType: DurationType.PERMANENT
+            });
+            engine.restore(snap);
+
+            const after = engine.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+            expect(after.id).toBe(before.id);
+        });
+
+        it('loadState advances the counter past persisted IDs (no collision on reload)', () => {
+            const original = new CombatEngine('af-06-reload');
+            original.startEncounter(cloneParticipants());
+            const minted = original.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+
+            // Simulate a restart: a fresh engine loads the persisted state.
+            const reloaded = new CombatEngine('other-seed');
+            reloaded.loadState(structuredClone(original.getState())!);
+            const reminted = reloaded.applyCondition('fighter', {
+                type: ConditionType.BURNING,
+                durationType: DurationType.PERMANENT
+            });
+
+            expect(reminted.id).not.toBe(minted.id);
+        });
+    });
 });

@@ -127,9 +127,15 @@ export const LYRIAN_ONLY_ACTIONS: readonly string[] = [
  * Lyrian executor ONLY on a Lyrian encounter; legacy encounters keep the 5e
  * behaviour until P12.4 (move/disengage stay inside handleExecuteCombatAction,
  * dodge/prepare/retreat keep their synthetic/alias behaviour in the tool).
+ * AF-01: plain 'attack' joins the family — a Lyrian encounter resolves it
+ * through the P6.5 attack pipeline (light by default) instead of the 5e
+ * d20+bonus-vs-AC branch; legacy encounters are unaffected.
  */
 export const SHARED_LYRIAN_ACTIONS: readonly string[] = [
-    'move', 'disengage', 'dodge', 'prepare', 'retreat'
+    'move', 'disengage', 'dodge', 'prepare', 'retreat',
+    // AF-01: plain attack — Lyrian resolves via the P6.5 resolver,
+    // legacy keeps the 5e attack action.
+    'attack'
 ];
 
 export function isLyrianRoutedAction(
@@ -880,6 +886,10 @@ export function executeLyrianCombatAction(
             return executeLyrianAbilityUse(engine, input);
 
         // ─── Attacks ────────────────────────────────────────────────────────
+        // AF-01: plain 'attack' routes here on a Lyrian encounter. It is not
+        // a Downed action (RB L868), and executeLyrianAttack defaults it to
+        // a light attack (1 AP, 2d4 + Power).
+        case 'attack':
         case 'light_attack':
         case 'heavy_attack':
         case 'precise_attack':

@@ -12,6 +12,8 @@ import {
     closeTestDb
 } from '../helpers/legacy-handlers.js';
 import { closeDb, getDb } from '../../src/storage';
+import { getCombatManager } from '../../src/server/state/combat-manager';
+import { ConditionType, DurationType } from '../../src/engine/combat/conditions';
 
 
 // Helper to extract embedded JSON from formatted responses
@@ -567,5 +569,109 @@ describe('PLAYTEST-FIX: HP Sync from character_manage to combat display', () => 
         // with the completed status (not a stale 'active' row).
         expect(row!.status).toBe('completed');
         expect(row!.tokens).toBeTruthy();
+    });
+});
+
+/**
+ * AF-02: End-of-turn condition ticks must survive advance_turn.
+ *
+ * The engine applies Burning/Hellfire/Laceration damage to participant HP
+ * inside nextTurnWithConditions, but handleAdvanceTurn only synced
+ * DB → engine and saved the encounter row — the characters row kept the
+ * pre-tick HP, so the next DB → engine sync resurrected it. Advance now
+ * syncs BEFORE the tick (mid-combat heals are respected, Ponytail #13
+ * kept) and writes the post-tick HP back to the characters rows after.
+ */
+describe('AF-02: end-of-turn condition ticks persist', () => {
+    beforeEach(() => {
+        closeDb();
+        getDb(':memory:');
+        clearCombatState();
+    });
+
+    afterEach(() => {
+        closeTestDb();
+    });
+
+    async function createBurningSetup(seed: string, dbHp: number) {
+        const charResult = await handleCreateCharacter({
+            name: 'Tick Hero',
+            stats: { str: 14, dex: 14, con: 14, int: 14, wis: 14, cha: 14 },
+            hp: 40,
+            maxHp: 40,
+            ac: 15,
+            level: 3,
+            provisionEquipment: false
+        }, mockCtx);
+        const character = extractEmbeddedJson(charResult.content[0].text, "CHARACTER");
+
+        const encounterResult = await handleCreateEncounter({
+            seed,
+            participants: [
+                {
+                    id: character.id,
+                    name: character.name,
+                    initiative: 20,   // pre-set: the character is first, on turn
+                    hp: 40,
+                    maxHp: 40,
+                    conditions: []
+                },
+                {
+                    id: 'enemy-tick',
+                    name: 'Enemy',
+                    initiative: 5,
+                    hp: 15,
+                    maxHp: 15,
+                    isEnemy: true,
+                    conditions: []
+                }
+            ]
+        }, mockCtx);
+        const encounterId = encounterResult.content[0].text.match(/Encounter ID: (encounter-[^\n]+)/)![1];
+
+        // Burning: 3 damage at end of every turn, permanent duration.
+        const engine = getCombatManager().get(`${mockCtx.sessionId}:${encounterId}`)!;
+        engine.applyCondition(character.id, {
+            type: ConditionType.BURNING,
+            durationType: DurationType.PERMANENT,
+            ongoingEffects: [{ type: 'damage', amount: 3, trigger: 'end_of_turn' }]
+        });
+
+        // Optional mid-combat character_manage change (DB is source of truth).
+        const { CharacterRepository } = await import('../../src/storage/repos/character.repo');
+        const charRepo = new CharacterRepository(getDb());
+        if (dbHp !== 40) charRepo.update(character.id, { hp: dbHp });
+
+        return { characterId: character.id, encounterId, charRepo };
+    }
+
+    it('keeps tick damage on the engine token AND the characters row', async () => {
+        const { characterId, encounterId, charRepo } = await createBurningSetup('af-02-tick', 40);
+
+        // Character is on turn (initiative 20) — advance runs HER tick.
+        await handleAdvanceTurn({ encounterId }, mockCtx);
+
+        // Engine token keeps the tick damage (40 − 3 = 37)…
+        const engine = getCombatManager().get(`${mockCtx.sessionId}:${encounterId}`)!;
+        expect(engine.getState()!.participants.find(p => p.id === characterId)!.hp).toBe(37);
+        // …and the characters row got it too (AF-02 write-back).
+        expect(charRepo.findById(characterId)!.hp).toBe(37);
+
+        // A subsequent get agrees — the DB→engine sync no longer clobbers.
+        const stateResult = await handleGetEncounterState({ encounterId }, mockCtx);
+        const state = extractStateJson(stateResult.content[0].text);
+        expect(state.participants.find((p: any) => p.id === characterId).hp).toBe(37);
+    });
+
+    it('respects a mid-combat character_manage heal before the tick runs', async () => {
+        // DB healed to 50 while the engine token sits at 40.
+        const { characterId, encounterId, charRepo } = await createBurningSetup('af-02-heal', 50);
+
+        await handleAdvanceTurn({ encounterId }, mockCtx);
+
+        // Step 1 sync: engine 40 → 50. Tick: 50 − 3 = 47. Write-back: DB 47.
+        const engine = getCombatManager().get(`${mockCtx.sessionId}:${encounterId}`)!;
+        expect(engine.getState()!.participants.find(p => p.id === characterId)!.hp).toBe(47);
+        expect(charRepo.findById(characterId)!.hp).toBe(47);
     });
 });

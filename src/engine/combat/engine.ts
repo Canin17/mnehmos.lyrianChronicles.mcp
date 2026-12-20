@@ -480,6 +480,10 @@ export class CombatEngine {
     private state: CombatState | null = null;
     private emitter?: EventEmitter;
 
+    /** AF-06: deterministic per-engine counter for condition instance IDs
+     *  (was Date.now()+Math.random(), which broke seeded replay). */
+    private conditionSeq = 0;
+
     private encounterId?: string;
 
     /**
@@ -1020,16 +1024,21 @@ export class CombatEngine {
      * Everything mutable in the engine: encounter state and dice position.
      * Restoring both means a rolled-back action replays with the same rolls.
      */
-    snapshot(): { state: CombatState | null; rng: ReturnType<CombatRNG['snapshot']> } {
+    snapshot(): { state: CombatState | null; rng: ReturnType<CombatRNG['snapshot']>; conditionSeq: number } {
         return {
             state: this.state == null ? null : structuredClone(this.state),
-            rng: this.rng.snapshot()
+            rng: this.rng.snapshot(),
+            // AF-06: the condition-ID counter is engine-local state like the
+            // RNG — a rolled-back unit of work must rewind it so a replayed
+            // applyCondition mints the same IDs as the original run.
+            conditionSeq: this.conditionSeq
         };
     }
 
     restore(snapshot: ReturnType<CombatEngine['snapshot']>): void {
         this.state = snapshot.state == null ? null : structuredClone(snapshot.state);
         this.rng.restore(snapshot.rng);
+        this.conditionSeq = snapshot.conditionSeq;
     }
 
     /**
@@ -1037,6 +1046,18 @@ export class CombatEngine {
      */
     loadState(state: CombatState): void {
         this.state = state;
+        // AF-06: advance the condition-ID counter past any IDs already in
+        // the loaded state (minted by a previous engine instance) so a
+        // re-applied condition cannot collide. Legacy IDs end in a
+        // Date.now()/Math.random() suffix and simply do not match.
+        for (const participant of state.participants) {
+            for (const condition of participant.conditions ?? []) {
+                const seq = /-(\d+)$/.exec(condition.id)?.[1];
+                if (seq !== undefined) {
+                    this.conditionSeq = Math.max(this.conditionSeq, Number(seq));
+                }
+            }
+        }
     }
 
     /**
@@ -1661,10 +1682,12 @@ export class CombatEngine {
         const participant = this.state.participants.find(p => p.id === participantId);
         if (!participant) throw new Error(`Participant ${participantId} not found`);
 
-        // Generate unique ID for condition instance
+        // Generate unique ID for condition instance (AF-06: deterministic
+        // per-engine counter — identically seeded encounters replay to the
+        // same IDs, and the counter survives rollback via snapshot/restore).
         const fullCondition: Condition = {
             ...condition,
-            id: `${participantId}-${condition.type}-${Date.now()}-${Math.random()}`
+            id: `${participantId}-${condition.type}-${++this.conditionSeq}`
         };
 
         participant.conditions.push(fullCondition);

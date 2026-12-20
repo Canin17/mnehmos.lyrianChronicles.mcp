@@ -805,6 +805,37 @@ describe('combat_action Lyrian actions (P6.7)', () => {
     // LEGACY ALIAS RIPPLE (shared names route by ruleset until P12.4)
     // ═══════════════════════════════════════════════════════════════════════
 
+    // ═══════════════════════════════════════════════════════════════════════
+    // AF-01 — PLAIN 'attack' ROUTES THROUGH THE LYRIAN PIPELINE
+    // ═══════════════════════════════════════════════════════════════════════
+
+    describe('AF-01: plain attack routes to the Lyrian resolver', () => {
+        it('resolves via Evasion/Guard (P6.5), spends 1 AP, and downs a boss at 0 HP (RB L706)', async () => {
+            // Boss at 5 HP with no guard/evasion: a light attack (2d4 + Power,
+            // ≥ 7 damage) always hits (Evasion 0) and always knocks the boss
+            // to ≤ 0 HP → Downed (non-grunt, RB L706-712).
+            participant('boss').hp = 5;
+            participant('boss').guard = 0;
+            participant('boss').evasion = 0;
+
+            const data = await act('attack', { actorId: 'hero', targetId: 'boss' });
+
+            // The Lyrian report, not the 5e attack result.
+            expect(data.success).toBe(true);
+            expect(data.lyrianAction).toBe(true);
+            expect(data.attackType).toBe('light');   // plain attack defaults to light
+            expect(data.apSpent).toBe(1);            // light attack = 1 AP (RB L576)
+            expect(data.hit).toBe(true);
+            expect(participant('hero').ap).toBe(3);  // 4 max − 1 spent
+            expect(data.rawText).toContain('LYRIAN LIGHT ATTACK');
+            expect(data.rawText).not.toContain('ATTACK ACTION'); // 5e header absent
+
+            // Downed transition (RB L706): ≤ 0 HP on a non-grunt → Downed.
+            expect(participant('boss').hp).toBeLessThanOrEqual(0);
+            expect(participant('boss').isDowned).toBe(true);
+        });
+    });
+
     describe('legacy encounters keep the 5e behaviour for shared names', () => {
         let legacyEid: string;
 
@@ -844,6 +875,22 @@ describe('combat_action Lyrian actions (P6.7)', () => {
         it('retreat stays the disengage alias', async () => {
             const data = await actLegacy('retreat', { actorId: 'hero' });
             expect(data.success).toBe(true);
+        });
+
+        it('AF-01: plain attack stays the 5e d20+bonus-vs-AC action', async () => {
+            const data = await actLegacy('attack', {
+                actorId: 'hero', targetId: 'goblin',
+                attackBonus: 20, dc: 10, damage: 3
+            });
+            expect(data.success).toBe(true);
+            expect(data.actionType).toBe('attack');
+            expect(data.lyrianAction).toBeUndefined();
+            expect(data.rawText).toContain('ATTACK ACTION');   // 5e header
+            // 5e damage applied (3, or 6 on a critical — never the Lyrian
+            // 2d4 + Power pipeline).
+            const legacyEngine = getCombatManager().get(`${ctx.sessionId}:${legacyEid}`)!;
+            const goblin = legacyEngine.getState()!.participants.find(p => p.id === 'goblin')!;
+            expect(goblin.hp).toBeLessThan(7);
         });
 
         it('Lyrian-only actions are rejected on a legacy encounter', async () => {
