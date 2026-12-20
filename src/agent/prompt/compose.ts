@@ -22,8 +22,10 @@
  */
 
 import { ChatMessage } from '../provider/types.js';
+import Database from 'better-sqlite3';
 import { AgentRepository } from '../../storage/repos/agent.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { NpcMemoryRepository } from '../../storage/repos/npc-memory.repo.js';
@@ -44,6 +46,8 @@ export interface ComposeDeps {
     inventoryRepo: InventoryRepository;
     npcMemoryRepo: NpcMemoryRepository;
     sceneRepo?: SceneRepository;
+    /** DB handle for repos slices build themselves (P12.1: ClassProgressionRepo). */
+    db?: Database.Database;
 }
 
 export interface ComposeInput {
@@ -104,7 +108,8 @@ export function composePrompt(input: ComposeInput, deps: ComposeDeps): ComposeRe
         const characterState = buildCharacterStateSlice(input.characterId, {
             characterRepo: deps.characterRepo,
             concentrationRepo: deps.concentrationRepo,
-            inventoryRepo: deps.inventoryRepo
+            inventoryRepo: deps.inventoryRepo,
+            classProgressionRepo: deps.db ? new ClassProgressionRepo(deps.db) : undefined
         });
         if (characterState) { systemParts.push(characterState); slicesIncluded.push('character_state'); } else { slicesSkipped.push('character_state'); }
 

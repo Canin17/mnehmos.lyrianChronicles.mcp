@@ -16,6 +16,7 @@ import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { AgentRepository } from '../../storage/repos/agent.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
+import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
 import { calculateHearingRadius, VolumeLevel } from '../../engine/social/hearing.js';
 import { rollStealthVsPerception, isDeafened, getEnvironmentModifier } from '../../engine/social/stealth-perception.js';
 import { handleCreate as handleCharacterCreate } from './character-manage.js';
@@ -411,6 +412,7 @@ async function handleGetFullContext(args: z.infer<typeof GetFullContextSchema>):
     const spatialRepo = new SpatialRepository(db);
     const concentrationRepo = new ConcentrationRepository(db);
     const inventoryRepo = new InventoryRepository(db);
+    const classProgressionRepo = new ClassProgressionRepo(db);
 
     const character = charRepo.findById(args.characterId);
     if (!character) {
@@ -695,7 +697,8 @@ async function handleGetFullContext(args: z.infer<typeof GetFullContextSchema>):
             const sheetStr = buildCharacterStateSlice(args.characterId, {
                 characterRepo: charRepo,
                 concentrationRepo,
-                inventoryRepo
+                inventoryRepo,
+                classProgressionRepo
             });
 
             let personaStr: string | null = null;
