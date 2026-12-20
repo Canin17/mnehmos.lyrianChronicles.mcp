@@ -253,7 +253,7 @@ Give each player a turn and have them explain how they either attempt to catch u
 
 **Turn 1:** The forest is a blur of greens and browns as you pursue the hobgoblin through the thick forest. They obviously know the layout of this part of the woods as they dart and weave to evade you. The hobgoblin vaults over a large fallen tree and disappears over the other side.
 
-*Suggested actions:* **Athletics** (Lyrian: Athletics — Fitness) to also vault the tree. **Acrobatics** (Lyrian: Athletics expertise — Jumping/Climbing) to run around but with such speed you can still keep up.
+*Suggested actions:* **Acrobatics** (Lyrian: Athletics expertise — Jumping/Climbing) to also vault the tree. **Athletics** (Lyrian: Athletics — Fitness) to run around but with such speed you can still keep up.
 
 **Turn 2:** The sound of running water grows louder as you continue your pursuit. Ahead, the hobgoblin suddenly leaps, catching a hanging vine as he effortlessly swings across the rapid stream, landing with a nimble roll on the other side. While not deep, the waters of the stream move quickly… flowing with enough force to sweep an unwary traveler off of their feet — the only solace being a few sturdy rocks peeking through the top of the froth. The forest canopy above glitters like a kaleidoscope from the light peeking through the swaying branches. Up ahead you can see more vines and branches.
 

@@ -8,9 +8,9 @@
 | **Primary Language** | TypeScript (strict mode, ESM) |
 | **Project Type** | MCP Server |
 | **Status** | Active (Alpha) |
-| **Tool Count** | 32 (28 consolidated + 4 meta/event) |
-| **Tests** | 1889 passing, 6 skipped |
-| **Last Updated** | 2026-02-07 |
+| **Tool Count** | 42 (37 consolidated + 5 meta/event) |
+| **Tests** | 5107 passing, 6 skipped |
+| **Last Updated** | 2026-12-20 |
 
 ## Overview
 

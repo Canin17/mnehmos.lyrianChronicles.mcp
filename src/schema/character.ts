@@ -415,8 +415,10 @@ export const CharacterSchema = z.object({
         .describe('Lyrian skill points by skill id (missing skills read as 0)'),
     expertises: z.array(LyrianExpertiseSchema).optional()
         .describe('Lyrian expertises (skill + topic + invested points; +2 bonus per point)'),
+    // RL-02: Elemental Mastery is flavor-only in v0.13.3 (RB L184-186) —
+    // no hard gating; a GM ruling may gate elements, the engine does not.
     elementalMasteries: z.array(z.string()).optional().default([])
-        .describe('Elemental damage types mastered (usually unlocked through classes; used by wands)'),
+        .describe('Elemental damage types mastered (usually unlocked through classes; used by wands). Flavor-only in v0.13.3 (RB L184-186): mastery allows using the element with channeling weapons and minor non-combat tricks; gating is a GM ruling'),
 
     // Condition & burden tracking.
     injuries: z.array(LyrianInjurySchema).optional().default([])

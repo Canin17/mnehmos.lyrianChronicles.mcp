@@ -597,7 +597,7 @@
           {
             "turn": 1,
             "description": "The forest is a blur of greens and browns; the hobgoblin knows the layout, darting and weaving. It vaults over a large fallen tree and disappears over the other side.",
-            "suggested_actions": ["Athletics (Lyrian Athletics — Fitness) to vault the tree", "Acrobatics (Lyrian Athletics expertise — Jumping/Climbing) to run around and keep up"]
+            "suggested_actions": ["Acrobatics (Lyrian Athletics expertise — Jumping/Climbing) to vault the tree", "Athletics (Lyrian Athletics — Fitness) to run around and keep up"]
           },
           {
             "turn": 2,

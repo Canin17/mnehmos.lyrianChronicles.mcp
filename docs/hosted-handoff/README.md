@@ -1,3 +1,5 @@
+> **Snapshot (2026-12-20):** Pre-ADR-006 handoff document — written against the D&D 5e/Open5e ruleset. The engine ruleset is now Lyrian Chronicles v0.13.3 (Open5e catalog removed in P12.4); see `docs/ADR-006-lyrian-chronicles-ruleset.md`.
+
 # Hosted RPG MCP Handoff Packet
 
 **Working product name:** RPG MCP Hosted  

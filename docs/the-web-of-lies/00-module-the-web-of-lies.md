@@ -675,6 +675,12 @@ Fearsome monsters with the upper body of a human and the lower half of a massive
 | Curse Of Arachnera | Negotiation | Presence | 20 |
 | Great Escape turns | Acrobatics / Survival / Common Knowledge / Insight / Athletics / Perception | mixed | per idea (10/15/20/25 guidance) |
 
+### Name spellings
+
+| Source spelling | Canonical spelling | Notes |
+|---|---|---|
+| Malus Cain (3 occurrences in the source DOCX: L496, L515, L1570) | Malais Cain | Primary spelling from the bio (L201) and the Final Confrontation (L693) |
+
 ### Printed-vs-derived (what rides verbatim)
 
 - **Printed stat blocks are canon.** The module prints no numeric blocks for the three NPCs (profile-only; the engine HP floor 20 applies until a GM fills a real block in) — their combat forms are the bestiary generic blocks (`stat_block_ref`: animal-summoner / rogue / assassin).

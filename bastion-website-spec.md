@@ -1,3 +1,5 @@
+> **Legacy:** Historical Bastion campaign artifact; the active engine ruleset is Lyrian Chronicles v0.13.3.
+
 # Bastion — Website Specification
 
 *The publishing surface for Bastion biographies. A static site (GitHub Pages, served from the repo) that presents agent-generated lives as a reader-first product, with the engine as an opt-in trust layer.*

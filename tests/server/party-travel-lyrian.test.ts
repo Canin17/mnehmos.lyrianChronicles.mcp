@@ -10,7 +10,11 @@
  *   Rest → Climax → Interlude; interludes are when EXP is spent on classes/
  *   skills/languages, IP/EP are granted per the interlude guide, and
  *   "Interlude points do not carry over between interludes and are lost at
- *   the start of the next arc."
+ *   the start of the next arc." The GM also declares Intermission phases —
+ *   breaks between arcs (L1574); episodes loop travel/mystery → conflict →
+ *   intermission (L1608), and new classes cannot be purchased during
+ *   Intermissions (L1596). The engine tracks 'intermission' between climax
+ *   and interlude.
  * - §Traveling Stealthily (L1486-1494): "a group moves at half speed";
  *   "everyone rolls a stealth check. Then, you take the average of the
  *   highest and lowest check and use that as your group's stealth"; a
@@ -281,14 +285,31 @@ describe('Lyrian party roles (P9.4)', () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe('Lyrian arc phases (P9.4)', () => {
-    it('carries the six canonical phases in flow order with guidance', () => {
+    it('carries the seven canonical phases in flow order with guidance', () => {
         expect(LYRIAN_ARC_PHASE_ORDER).toEqual([
-            'prologue', 'travel_mystery', 'conflict', 'rest', 'climax', 'interlude'
+            'prologue', 'travel_mystery', 'conflict', 'rest', 'climax', 'intermission', 'interlude'
         ]);
         for (const phase of LYRIAN_ARC_PHASE_ORDER) {
             expect(LYRIAN_ARC_PHASES[phase].name).toBeTruthy();
             expect(LYRIAN_ARC_PHASES[phase].guidance).toBeTruthy();
         }
+    });
+
+    it('accepts intermission between climax and interlude with its canon guidance', async () => {
+        // RL-01: the GM-declared break between arcs (L1574) is a tracked phase.
+        const i = LYRIAN_ARC_PHASE_ORDER.indexOf('intermission');
+        expect(LYRIAN_ARC_PHASE_ORDER[i - 1]).toBe('climax');
+        expect(LYRIAN_ARC_PHASE_ORDER[i + 1]).toBe('interlude');
+
+        const set = await handlePartyManage({
+            action: 'set_arc_phase', partyId, arcPhase: 'intermission'
+        }, ctx);
+        const data = extractPartyJson(set.content[0].text);
+        expect(data.success).toBe(true);
+        expect(data.arcPhase).toBe('intermission');
+        expect(data.guidance.name).toBe('Intermission');
+        // No new class purchases during Intermissions (L1596).
+        expect(LYRIAN_ARC_PHASES.intermission.guidance).toMatch(/cannot purchase new classes/);
     });
 
     it('set_arc_phase / get_arc_phase track the canonical flow', async () => {

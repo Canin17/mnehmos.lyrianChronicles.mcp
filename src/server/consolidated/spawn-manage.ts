@@ -304,7 +304,7 @@ const SpawnManageActionSchemas = {
             template: z.string().describe('Creature template (e.g., "goblin", "orc_warrior")')
         }),
         aliases: ['character', 'create_character', 'spawn_equipped', 'equipped_character'],
-        description: 'Spawn an equipped character from a creature template (legacy 5e stat block — stats/AC/CR; Lyrian enemies: spawn_lyrian_enemy)'
+        description: 'Spawn an equipped character from a creature template (Lyrian Chronicles v0.13.3: Lyrian enemies use spawn_lyrian_enemy; legacy 5e stat block — stats/AC/CR)'
     },
     spawn_location: {
         schema: SpawnManageInputSchema.extend({ action: z.literal('spawn_location') }),
@@ -367,7 +367,7 @@ const SpawnManageActionSchemas = {
     list_presets: {
         schema: SpawnManageInputSchema.extend({ action: z.literal('list_presets') }),
         aliases: ['presets', 'list_encounters', 'list_lyrian_presets'],
-        description: 'List Lyrian encounter + enemy presets (plus legacy 5e preset counts)'
+        description: 'List Lyrian encounter + enemy presets (Lyrian Chronicles v0.13.3; plus legacy 5e preset counts)'
     },
     budget_check: {
         schema: SpawnManageInputSchema.extend({

@@ -1,3 +1,5 @@
+> **Legacy:** Historical Bastion campaign artifact; the active engine ruleset is Lyrian Chronicles v0.13.3.
+
 # Bastion — Opening Spawn-Prompts
 
 *Agent system-prompts for `agent_manage`. Built on the player/character contract (SYSTEM.md §6). These are loaded into an agent instance; the biography is what comes out when it runs.*

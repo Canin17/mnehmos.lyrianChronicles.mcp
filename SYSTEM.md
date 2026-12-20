@@ -1,3 +1,5 @@
+> **Note:** This charter documents the kept Bastion narrative architecture (petition → adjudication → commit, fog of war, replay ledger); the engine ruleset is Lyrian Chronicles v0.13.3.
+
 # THE SYSTEM — Operating Charter
 
 *The charter for the adjudicating runtime: the LLM that hears intent, reasons a ruling, and commits it to the ledger through validated tools.*

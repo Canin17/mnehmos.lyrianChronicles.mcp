@@ -219,7 +219,7 @@ const SetArcPhaseSchema = z.object({
     action: z.literal('set_arc_phase'),
     partyId: z.string().describe('Party ID'),
     arcPhase: LyrianArcPhaseSchema.describe(
-        'Lyrian arc phase: prologue, travel_mystery, conflict, rest, climax, interlude'
+        'Lyrian arc phase: prologue, travel_mystery, conflict, rest, climax, intermission, interlude'
     ),
     ipGranted: z.number().int().min(0).optional().describe(
         'Interlude Points granted when ENTERING interlude (EP mirrors 1:1). Default 1.'
@@ -677,7 +677,9 @@ async function handleAssignRole(args: z.infer<typeof AssignRoleSchema>): Promise
 /**
  * set_arc_phase — track the episodic Lyrian arc phase (§Gameplay Flow,
  * L1577-1620): prologue → travel_mystery → conflict → rest → climax →
- * interlude. Entering interlude grants Interlude Points with matching
+ * intermission → interlude. 'intermission' is the GM-declared break between
+ * arcs (L1574; episodes loop travel/mystery → conflict → intermission,
+ * L1608). Entering interlude grants Interlude Points with matching
  * Errand Points 1:1 ("you gain 1 Errand Point (EP) whenever you gain an
  * Interlude Point", L1014, via the P10.1 interlude engine); leaving
  * interlude discards unspent points ("lost at the start of the next arc",
@@ -907,7 +909,7 @@ const definitions: Record<PartyAction, ActionDefinition> = {
         schema: SetArcPhaseSchema,
         handler: handleSetArcPhase,
         aliases: ['arc_phase', 'set_phase', 'phase'],
-        description: 'Set the Lyrian arc phase (prologue, travel_mystery, conflict, rest, climax, interlude); entering interlude grants IP/EP, leaving clears unspent IP'
+        description: 'Set the Lyrian arc phase (prologue, travel_mystery, conflict, rest, climax, intermission, interlude); intermission is the GM-declared break between arcs; entering interlude grants IP/EP, leaving clears unspent IP'
     },
     get_arc_phase: {
         schema: GetArcPhaseSchema,
@@ -943,7 +945,7 @@ export const PartyManageTool = {
 
 🎭 LYRIAN PARTY ROLES & ARC (v0.13.3):
 - assign_role: Assign Lyrian meta roles — captain, quartermaster, information_officer, historian (standard 1-4 players) or vice_captain, battle_tactician (extended 5+); returns role duties
-- set_arc_phase / get_arc_phase: Track the episodic arc phase — prologue → travel_mystery → conflict → rest → climax → interlude; entering interlude grants IP/EP (1:1), leaving clears unspent IP
+- set_arc_phase / get_arc_phase: Track the episodic arc phase — prologue → travel_mystery → conflict → rest → climax → intermission → interlude (intermission = GM-declared break between arcs, L1574); entering interlude grants IP/EP (1:1), leaving clears unspent IP
 - add_member / update_member also accept lyrianRole; update also accepts arcPhase
 
 🗺️ TRAVEL:

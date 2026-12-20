@@ -27,12 +27,16 @@ function formatRoster(participants: string[], characterRepo: CharacterRepository
             lines.push(`  - ${id} (unknown — character record missing)`);
             continue;
         }
-        const cls = char.characterClass ? ` ${char.characterClass}` : '';
-        const lvl = typeof char.level === 'number' ? ` L${char.level}` : '';
+        // RL-08: Lyrian probe — rows with mainStats carry stray 5e
+        // class/level/AC columns; suppress the 5e suffixes for them (HP
+        // still renders). Legacy-shaped rows (no mainStats) keep them.
+        const lyrian = char.mainStats !== undefined;
+        const cls = !lyrian && char.characterClass ? ` ${char.characterClass}` : '';
+        const lvl = !lyrian && typeof char.level === 'number' ? ` L${char.level}` : '';
         const hp = typeof char.hp === 'number' && typeof char.maxHp === 'number'
             ? ` · HP ${char.hp}/${char.maxHp}`
             : '';
-        const ac = typeof char.ac === 'number' ? ` · AC ${char.ac}` : '';
+        const ac = !lyrian && typeof char.ac === 'number' ? ` · AC ${char.ac}` : '';
         lines.push(`  - ${char.name}${cls ? ' —' + cls : ''}${lvl}${hp}${ac}`);
     }
     return lines.join('\n');

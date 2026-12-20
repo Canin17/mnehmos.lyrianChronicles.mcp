@@ -7,7 +7,11 @@
  *
  * Usage:
  *   node scripts/gen-player-sheet.cjs [--character <id>] [--world <id>] [--out <path>] [--db <path>]
- * Defaults: Sundar / world "The Descent" / ./player-sheet.html / %APPDATA%/rpg-mcp/rpg.db
+ * Defaults: Sundar / world "The Descent" / docs/legacy/player-sheet.html /
+ *   $RPG_MCP_DB_PATH, else the platform app-data dir (rpg-mcp/rpg.db under
+ *   %APPDATA%, ~/Library/Application Support, or ~/.local/share).
+ * Output is the pre-Lyrian 5e/Bastion-era sheet — the active engine ruleset
+ * is Lyrian Chronicles v0.13.3 (ADR-006).
  */
 const Database = require('better-sqlite3');
 const path = require('path');
@@ -17,13 +21,23 @@ const os = require('os');
 function arg(flag, def) { const i = process.argv.indexOf(flag); return (i !== -1 && process.argv[i + 1]) ? process.argv[i + 1] : def; }
 function defaultDbPath() {
   if (process.env.RPG_MCP_DB_PATH) return process.env.RPG_MCP_DB_PATH;
-  const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  // Cross-platform app-data default, mirroring src/storage/index.ts:
+  // Windows %APPDATA%, macOS ~/Library/Application Support, else XDG ~/.local/share.
+  let appData;
+  if (process.platform === 'win32') {
+    appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+  } else if (process.platform === 'darwin') {
+    appData = path.join(os.homedir(), 'Library', 'Application Support');
+  } else {
+    appData = process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share');
+  }
   return path.join(appData, 'rpg-mcp', 'rpg.db');
 }
 const DB_PATH = arg('--db', defaultDbPath());
 const CHARACTER_ID = arg('--character', '597c9ac1-142e-4fe4-bb6d-719f121eabdd');
 const WORLD_ID = arg('--world', '0137ca3c-13d9-4a9e-ada1-e1ec6795ab57');
-const OUT = arg('--out', path.join(process.cwd(), 'player-sheet.html'));
+// Default output is the legacy sheet location; --out overrides with any path.
+const OUT = arg('--out', path.join(__dirname, '..', 'docs', 'legacy', 'player-sheet.html'));
 
 const db = new Database(DB_PATH, { readonly: true, fileMustExist: true });
 

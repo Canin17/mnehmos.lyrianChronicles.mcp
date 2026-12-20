@@ -1,3 +1,5 @@
+> **Legacy:** Historical Bastion campaign artifact; the active engine ruleset is Lyrian Chronicles v0.13.3.
+
 # Bastion — Chapter 1 Kickoff Prompt
 
 *This is the **director's prompt**, not an agent prompt. The agent spawn-prompts (`bastion-opening-prompts.md`) are loaded INTO the Operator and Mnehmos. THIS prompt is for the orchestrating System — you, driving rpg-mcp at the console — to run the first rite and produce Chapter 1: one committed event, two interiors.*

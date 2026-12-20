@@ -1,3 +1,5 @@
+> **Snapshot (2026-12-20):** Pre-ADR-006 handoff document — written against the D&D 5e/Open5e ruleset. The engine ruleset is now Lyrian Chronicles v0.13.3 (Open5e catalog removed in P12.4); see `docs/ADR-006-lyrian-chronicles-ruleset.md`.
+
 # Game Design Document
 
 ## 1. Product summary
@@ -79,7 +81,7 @@ The first audience is not:
 - Large groups requiring simultaneous multiplayer.
 - Users expecting official proprietary Dungeons & Dragons content.
 
-Marketing language and content licensing require review before public launch. The product should describe itself as an open, 5e-compatible fantasy RPG until the legal position is confirmed.
+Marketing language and content licensing require review before public launch. The product should describe itself as an open, 5e-compatible fantasy RPG until the legal position is confirmed. *(Pre-ADR-006 language: the engine ruleset is now Lyrian Chronicles v0.13.3 — see `docs/ADR-006-lyrian-chronicles-ruleset.md`.)*
 
 ## 4. Product pillars
 

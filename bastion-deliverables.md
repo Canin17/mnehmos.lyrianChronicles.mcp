@@ -1,3 +1,5 @@
+> **Legacy:** Historical Bastion campaign artifact; the active engine ruleset is Lyrian Chronicles v0.13.3.
+
 # Bastion — Deliverables Manifest
 
 *The bridge from spec to ship. Every artifact Bastion needs, what exists, what's left, the build order, and the definition of "done" for each. This is the master checklist; the four design docs are its substrate.*

@@ -559,7 +559,7 @@ const router = createActionRouter({
 
 export const ScrollManageTool = {
     name: 'scroll_manage',
-    description: `Manage Lyrian Talismans (P7.5 single-use consumables) and legacy 5e spell scrolls (transitional until P12.4).
+    description: `Manage Lyrian Talismans (Lyrian Chronicles v0.13.3 — P7.5 single-use consumables) and legacy 5e spell scrolls (kept for legacy 5e content).
 
 🧿 LYRIAN TALISMANS (P7.5 — replace 5e spell scrolls):
 1. create_talisman - catalog talisman (e.g. locking-seal) or custom (name + activationCost)
@@ -567,7 +567,7 @@ export const ScrollManageTool = {
 3. activate_talisman - pay the AP/RP activation cost, talisman is CONSUMED (single-use)
 No Arcana checks, no spell slots, no class lists — cost validation only.
 
-📜 5e SCROLL WORKFLOW (legacy, until Phase 12.4):
+📜 5e SCROLL WORKFLOW (legacy 5e support):
 1. create - DM creates scroll item (spell, level, DC, attack bonus)
 2. identify - Character identifies via Arcana check or Identify spell
 3. check - Check if character can use (spell on class list?)

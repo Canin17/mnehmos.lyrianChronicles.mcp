@@ -310,7 +310,7 @@ export const ConcentrationManageTool = {
 - "When a character gets Downed, they lose Concentration" (check_auto)
 - break reports apCost: 0 (the Lyrian drop is free)
 
-⚔️ LEGACY 5e (transitional until P12.4 — non-Lyrian characters):
+⚔️ LEGACY 5e (non-Lyrian characters):
 - After damage: check_save (CON save DC = max(10, damage/2))
 - After incapacitation/death: check_auto (auto-break)
 - Before new concentration spell: break (new_spell reason)

@@ -94,17 +94,24 @@ export const LyrianArcPhaseSchema = z.enum([
     'conflict',
     'rest',
     'climax',
+    'intermission',
     'interlude'
 ]);
 export type LyrianArcPhase = z.infer<typeof LyrianArcPhaseSchema>;
 
-/** Canonical arc phase order (§Gameplay Flow, L1583). */
+/**
+ * Canonical arc phase order (§Gameplay Flow, L1583). 'intermission' is the
+ * GM-declared break between arcs (L1574; episodes loop travel/mystery ->
+ * conflict -> intermission, L1608) — the engine tracks it between climax
+ * and interlude.
+ */
 export const LYRIAN_ARC_PHASE_ORDER: readonly LyrianArcPhase[] = [
     'prologue',
     'travel_mystery',
     'conflict',
     'rest',
     'climax',
+    'intermission',
     'interlude'
 ];
 
@@ -136,6 +143,10 @@ export const LYRIAN_ARC_PHASES: Readonly<Record<LyrianArcPhase, LyrianArcPhaseIn
     climax: {
         name: 'Climax',
         guidance: 'The encounter with the final issue of the arc — a boss battle, a debate to sway the ear of a royal, or a daring escape. Still a conflict with a resolution phase, then moves on to interlude.'
+    },
+    intermission: {
+        name: 'Intermission',
+        guidance: 'GM-declared break between arcs: "The GM will generally declare the start of Prologue and Intermission phases" (L1574); episodes loop travel/mystery -> conflict -> intermission (L1608). Players may still spend EXP on new skills and abilities, but cannot purchase new classes during Intermissions (L1596) — distinct from the Interlude phase, where Interlude Points are granted and classes are purchased.'
     },
     interlude: {
         name: 'Interlude',
