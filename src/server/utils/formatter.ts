@@ -362,7 +362,8 @@ export class RichFormatter {
 }
 
 /** Display form for Lyrian catalog tokens: 'common_knowledge' / 'bearfolk'
- *  → 'Common Knowledge' / 'Bearfolk'. The sheet must not leak raw slugs. */
-function prettifyLyrianToken(token: string): string {
+ *  → 'Common Knowledge' / 'Bearfolk'. The sheet must not leak raw slugs.
+ *  Shared with discord-sheet.ts (the Discord character sheet payload). */
+export function prettifyLyrianToken(token: string): string {
     return token.replace(/[-_]+/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 }
