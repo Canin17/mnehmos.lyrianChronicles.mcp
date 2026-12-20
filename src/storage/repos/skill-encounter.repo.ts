@@ -22,6 +22,9 @@ import type { LyrianSkillEncounterState } from '../../engine/lyrian/skill-encoun
  *   when every Event is cleared, 'failed' otherwise (a mixed outcome — some
  *   Events solved, others failed — reads as a failed encounter; the canon
  *   shape is single-Event, so mixed only arises from GM multi-Event scenes).
+ *   'paused' is the one non-derived value: pauseSkillEncounter() sets it for
+ *   seeded scene templates (Turn-0 guard); the next engine write re-derives
+ *   the mirror from the Events, so a paused encounter resumes as live.
  */
 
 export interface PressuredTaskRecord {
@@ -39,8 +42,9 @@ export interface SkillEncounterRecord {
   worldId: string;
   name: string;
   state: LyrianSkillEncounterState;
-  /** Derived from the Events' statuses (see the class comment). */
-  status: 'active' | 'cleared' | 'failed';
+  /** Derived from the Events' statuses (see the class comment), or 'paused'
+   *  while a seeded scene template awaits its scene (pauseSkillEncounter). */
+  status: 'active' | 'paused' | 'cleared' | 'failed';
   createdAt: string;
   updatedAt: string;
 }
@@ -155,6 +159,23 @@ export class SkillEncounterRepository {
   deleteSkillEncounter(id: string): boolean {
     return this.db.prepare('DELETE FROM skill_encounters WHERE id = ?').run(id).changes > 0;
   }
+
+  /**
+   * Mark a skill encounter as a paused, not-yet-started template (the
+   * seeder's Turn-0 guard, mirroring EncounterRepository.pause for combat).
+   * The status mirror is re-derived from the Events on the next engine
+   * write, so the encounter resumes as live on its first action.
+   */
+  pauseSkillEncounter(id: string): boolean {
+    const result = this.db
+      .prepare(`
+        UPDATE skill_encounters
+        SET status = 'paused', updated_at = datetime('now')
+        WHERE id = ?
+      `)
+      .run(id);
+    return result.changes > 0;
+  }
 }
 
 function deriveEncounterStatus(state: LyrianSkillEncounterState): 'active' | 'cleared' | 'failed' {
@@ -180,7 +201,7 @@ function rowToSkillEncounter(row: Record<string, unknown>): SkillEncounterRecord
     worldId: row.world_id as string,
     name: row.name as string,
     state: JSON.parse(row.state_json as string) as LyrianSkillEncounterState,
-    status: row.status as 'active' | 'cleared' | 'failed',
+    status: row.status as 'active' | 'paused' | 'cleared' | 'failed',
     createdAt: row.created_at as string,
     updatedAt: row.updated_at as string,
   };

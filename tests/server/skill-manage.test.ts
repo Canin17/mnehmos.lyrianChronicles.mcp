@@ -562,6 +562,19 @@ describe('skill_manage consolidated tool', () => {
       const none = await run({ action: 'encounter_get' });
       expect(none.isError).toBe(true);
     });
+
+    it('pauseSkillEncounter marks a seeded template paused; the first engine write re-derives status', async () => {
+      const p = await createCaveCollapse();
+      expect(repo.getSkillEncounter(p.encounterId)!.status).toBe('active');
+      expect(repo.pauseSkillEncounter(p.encounterId)).toBe(true);
+      expect(repo.pauseSkillEncounter('no-such-id')).toBe(false);
+      expect(repo.getSkillEncounter(p.encounterId)!.status).toBe('paused');
+      // The mirror is re-derived from the Events on the next engine write —
+      // a paused encounter resumes as live on its first action (same
+      // resume-as-live semantics as combat encounters, H1-1).
+      await run({ action: 'encounter_advance', encounterId: p.encounterId, eventId: 'cave-collapse' });
+      expect(repo.getSkillEncounter(p.encounterId)!.status).toBe('active');
+    });
   });
 
   // -------------------------------------------------------------------------
