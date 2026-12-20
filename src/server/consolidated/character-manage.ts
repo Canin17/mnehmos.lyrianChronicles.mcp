@@ -1684,6 +1684,8 @@ export const CharacterManageTool = {
     name: 'character_manage',
     description: `Manage characters and progression.
 
+🧭 GM ONBOARDING: When the campaign has no PCs yet (session_manage flags needsCharacterCreation), ask the player for their choices and walk them through the 6-step Lyrian v0.13.3 creation flow below — do NOT invent or auto-generate PCs.
+
 👤 CHARACTER LIFECYCLE:
 1. create - Define character with class/race/stats (legacy path; pass mainStats for Lyrian creation)
 2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types

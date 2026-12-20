@@ -2,8 +2,37 @@ import Database from 'better-sqlite3';
 import { Character, CharacterSchema, NPC, NPCSchema } from '../../schema/character.js';
 import { CharacterType } from '../../schema/party.js';
 
+/**
+ * SQL predicate for "is a player character": character_type='pc' OR
+ * unit_tier='pc' AND character_type NOT IN ('npc','enemy') (AND binds
+ * tighter than OR; equivalent to (ct='pc' OR ut='pc') AND ct NOT IN (...)).
+ * Verified against src/schema/party.ts: CharacterTypeSchema =
+ * pc|npc|enemy|neutral (default 'pc'), LyrianUnitTierSchema =
+ * pc|heroic|boss|grunt (NOT NULL default 'pc'). The character_type
+ * exclusion is load-bearing: Fort Caen seeds NPCs/enemies with
+ * character_type npc/enemy while unit_tier keeps its 'pc' default.
+ */
+export const PLAYER_CHARACTER_SQL = `(
+    character_type = 'pc'
+    OR (unit_tier = 'pc' AND character_type NOT IN ('npc', 'enemy'))
+)`;
+
 export class CharacterRepository {
     constructor(private db: Database.Database) { }
+
+    /**
+     * Count player characters (see PLAYER_CHARACTER_SQL). Optional `ids`
+     * scopes the count to a subset — e.g. scene_manage participants.
+     */
+    countPlayerCharacters(ids?: string[]): number {
+        let sql = `SELECT COUNT(*) AS n FROM characters WHERE ${PLAYER_CHARACTER_SQL}`;
+        const params: string[] = [];
+        if (ids && ids.length > 0) {
+            sql += ` AND id IN (${ids.map(() => '?').join(',')})`;
+            params.push(...ids);
+        }
+        return (this.db.prepare(sql).get(...params) as { n: number }).n;
+    }
 
     create(character: Character | NPC): void {
         // Determine if it's an NPC or Character for validation

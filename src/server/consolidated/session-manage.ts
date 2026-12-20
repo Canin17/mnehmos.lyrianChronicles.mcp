@@ -12,6 +12,7 @@ import { getDb } from '../../storage/index.js';
 import { PartyRepository } from '../../storage/repos/party.repo.js';
 import { QuestRepository } from '../../storage/repos/quest.repo.js';
 import { WorldRepository } from '../../storage/repos/world.repo.js';
+import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { SessionContext } from '../types.js';
 
 export interface McpResponse {
@@ -36,13 +37,52 @@ const ALIASES: Record<string, SessionAction> = {
     'summary': 'get_context'
 };
 
+// ── GM character creation onboarding gate ─────────────────────────────
+// A campaign with no PCs must not let the LLM GM invent or auto-create
+// them: flag the JSON payload and banner the rich-text response so the
+// GM walks the player through Lyrian v0.13.3 creation first.
+const GM_CHARACTER_CREATION_DIRECTIVE =
+    'No player characters exist in this campaign. Before starting the adventure, ' +
+    'ask the player to build their character step-by-step (Lyrian Chronicles v0.13.3): ' +
+    '1) Primary Race (+ Human 2 stat picks) & Ancestry via character_manage action "options"; ' +
+    '2) Main Stats [5, 4, 4, 3] & Sub Stats [5, 4, 3, 2, 1]; ' +
+    '3) 10-point skill/expertise pool (each expertise point costs 2); ' +
+    '4) Tier-1 Class unlock via character_manage action "unlock_class" (1 IP + 100 EXP); ' +
+    '5) Creation Breakthroughs via character_manage action "buy_breakthrough" { useCreationPool: true } (300 breakthrough-only EXP), then "finalize_creation"; ' +
+    '6) Starting 3,000 Clim equipment via item_manage "catalog_search"/"materialize" + inventory_manage "give". ' +
+    'Do NOT invent, assume, or silently auto-create PCs.';
+
+function characterCreationBanner(): string {
+    return '\n'
+        + '> ⛔ **STOP — NO PLAYER CHARACTERS IN THIS CAMPAIGN**\n'
+        + '> Do NOT invent, assume, or silently auto-create PCs. Ask the player to build\n'
+        + '> their character first, step-by-step (Lyrian Chronicles v0.13.3):\n'
+        + '> 1. Primary Race (+ Human 2 stat picks) & Ancestry — `character_manage` action `options`\n'
+        + '> 2. Main Stats `[5, 4, 4, 3]` & Sub Stats `[5, 4, 3, 2, 1]`\n'
+        + '> 3. 10-point skill/expertise pool (each expertise point costs 2)\n'
+        + '> 4. Tier-1 Class unlock — 1 IP + 100 EXP — `character_manage` action `unlock_class`\n'
+        + '> 5. Creation Breakthroughs — 300 breakthrough-only EXP — `character_manage` action `buy_breakthrough` `{ useCreationPool: true }`, then `finalize_creation`\n'
+        + '> 6. Starting 3,000 Clim equipment — `item_manage` `catalog_search`/`materialize` + `inventory_manage` `give`\n';
+}
+
+function characterCreationGate(characterRepo: CharacterRepository) {
+    const pcCount = characterRepo.countPlayerCharacters();
+    const needsCharacterCreation = pcCount === 0;
+    return {
+        needsCharacterCreation,
+        pcCount,
+        ...(needsCharacterCreation ? { gmDirective: GM_CHARACTER_CREATION_DIRECTIVE } : {})
+    };
+}
+
 function ensureDb() {
     const db = getDb();
     return {
         db,
         partyRepo: new PartyRepository(db),
         questRepo: new QuestRepository(db),
-        worldRepo: new WorldRepository(db)
+        worldRepo: new WorldRepository(db),
+        characterRepo: new CharacterRepository(db)
     };
 }
 
@@ -83,7 +123,7 @@ const SessionManageActionSchemas = {
 
 // Action handlers
 async function handleInitialize(input: SessionManageInput, ctx: SessionContext): Promise<McpResponse> {
-    const { worldRepo, partyRepo } = ensureDb();
+    const { worldRepo, partyRepo, characterRepo } = ensureDb();
     const now = new Date().toISOString();
 
     let worldId = input.worldId;
@@ -135,7 +175,11 @@ async function handleInitialize(input: SessionManageInput, ctx: SessionContext):
     const world = worldId ? worldRepo.findById(worldId) : null;
     const party = partyId ? partyRepo.getPartyWithMembers(partyId) : null;
 
-    let output = RichFormatter.header('Session Initialized', '🎮');
+    // Onboarding gate: no PCs yet => banner the GM before anything else.
+    const gate = characterCreationGate(characterRepo);
+
+    let output = gate.needsCharacterCreation ? characterCreationBanner() : '';
+    output += RichFormatter.header('Session Initialized', '🎮');
     output += RichFormatter.keyValue({
         'Session ID': ctx.sessionId,
         'World': world ? `${world.name} (${worldId})` : 'None',
@@ -175,7 +219,8 @@ async function handleInitialize(input: SessionManageInput, ctx: SessionContext):
             maxHp: m.character.maxHp,
             isLeader: m.role === 'leader'
         })) || [],
-        created
+        created,
+        ...gate
     };
 
     output += RichFormatter.embedJson(result, 'SESSION_MANAGE');
@@ -184,7 +229,7 @@ async function handleInitialize(input: SessionManageInput, ctx: SessionContext):
 }
 
 async function handleGetContext(input: SessionManageInput, _ctx: SessionContext): Promise<McpResponse> {
-    const { partyRepo, questRepo, worldRepo, db } = ensureDb();
+    const { partyRepo, questRepo, worldRepo, characterRepo, db } = ensureDb();
 
     const context: Record<string, any> = {};
 
@@ -287,7 +332,11 @@ async function handleGetContext(input: SessionManageInput, _ctx: SessionContext)
     }
 
     // Build output
-    let output = RichFormatter.header('Narrative Context', '📜');
+    // Onboarding gate: no PCs yet => banner the GM before anything else.
+    const gate = characterCreationGate(characterRepo);
+
+    let output = gate.needsCharacterCreation ? characterCreationBanner() : '';
+    output += RichFormatter.header('Narrative Context', '📜');
 
     if (context.party) {
         output += RichFormatter.section('Party');
@@ -333,7 +382,8 @@ async function handleGetContext(input: SessionManageInput, _ctx: SessionContext)
     const result = {
         success: true,
         actionType: 'get_context',
-        ...context
+        ...context,
+        ...gate
     };
 
     output += RichFormatter.embedJson(result, 'SESSION_MANAGE');

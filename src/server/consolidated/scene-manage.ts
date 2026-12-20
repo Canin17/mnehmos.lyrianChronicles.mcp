@@ -21,6 +21,7 @@ import { randomUUID } from 'crypto';
 import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { SceneRepository } from '../../storage/repos/scene.repo.js';
+import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 
 const ACTIONS = ['set', 'list', 'get', 'current'] as const;
@@ -110,12 +111,21 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
         createdAt: new Date().toISOString()
     });
 
+    // Onboarding gate (non-blocking): NPC-only participants => remind the
+    // GM not to invent PCs. Seeded/cutscene scenes still commit as-is.
+    const pcParticipants = new CharacterRepository(db).countPlayerCharacters(args.participants);
+    const onboardingHint = pcParticipants === 0 ? {
+        needsCharacterCreation: true,
+        hint: 'No player characters are participating in this scene. Do not invent or auto-create PCs — ask the player to walk through Lyrian v0.13.3 character creation (character_manage options → create) before or alongside the scene.'
+    } : undefined;
+
     return {
         actionType: 'set',
         success: true,
         sceneId: scene.id,
         scene,
-        message: `Scene committed. ${scene.participants.length} participant(s) will see this on next invoke.`
+        message: `Scene committed. ${scene.participants.length} participant(s) will see this on next invoke.`,
+        ...(onboardingHint ? { onboardingHint } : {})
     };
 }
 
