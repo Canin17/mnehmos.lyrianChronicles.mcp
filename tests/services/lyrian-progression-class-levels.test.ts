@@ -15,7 +15,8 @@
  *    ranks, Saboteur "skill in Stealth" phrasing — no "+N skill points").
  *  - Audit §3 N1 — 76/188 step-7 abilities are literally named
  *    "Secret Art: …" (the rulebook term); the engine labels level 7
- *    "Ultimate Ability" (the catalog isSecretArt flag is dead).
+ *    "Ultimate Ability" (the catalog isSecretArt flag is populated for 81
+ *    abilities and OR-ed with the Secret Art keyword by the engine).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import Database from 'better-sqlite3';
@@ -141,8 +142,10 @@ describe('catalog ladder uniformity — internal class levels (audit §2.1)', ()
             return ability?.name.startsWith('Secret Art');
         }).length;
         // 76/188 step-7 abilities are literally named "Secret Art: …" —
-        // Secret-Art-ness is carried by the keyword, not the dead
-        // isSecretArt catalog flag (audit N1).
+        // the rulebook term. Audit N1's "dead isSecretArt flag" claim is
+        // stale against the committed catalog: 81/973 flags are true and
+        // the engine ORs the flag with the Secret Art keyword
+        // (ability-resolver isArt / ability-validator).
         expect(secretArtCount).toBe(76);
     });
 });
