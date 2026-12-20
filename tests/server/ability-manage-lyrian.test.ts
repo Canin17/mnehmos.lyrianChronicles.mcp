@@ -32,6 +32,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { handleCombatAction, CombatActionTool } from '../../src/server/consolidated/combat-action.js';
 import { handleConcentrationManage } from '../../src/server/consolidated/concentration-manage.js';
 import { handleAuraManage } from '../../src/server/consolidated/aura-manage.js';
+import { registerCustomAbility } from '../../src/engine/magic/ability-database.js';
 import {
     handleCreateEncounter,
     clearCombatState
@@ -291,6 +292,35 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
             const miracle2 = await useAbility('Break Piggy Bank');
             expect(miracle2.error).toBe(true);
             expect(miracle2.message).toContain('Miracle');
+        });
+
+        it('Half Rapid: two distinct abilities each hit the same creature; reusing one is blocked (AUDIT #5)', async () => {
+            registerCustomAbility({
+                name: 'Test Half Rapid Surge',
+                apCost: 1,
+                keywords: ['half-rapid'],
+                flags: { isHalfRapid: true },
+            });
+
+            const first = await useAbility('Offbeat Recovery', { targetIds: ['goblin'] });
+            expect(first.success).toBe(true);
+            expect(participant('hero').usedHalfRapidTargets).toEqual({ 'offbeat-recovery': ['goblin'] });
+
+            // A DIFFERENT Half Rapid ability hits the same creature — its
+            // own pool, so the earlier hit does not block it.
+            const second = await useAbility('Test Half Rapid Surge', { targetIds: ['goblin'] });
+            expect(second.success).toBe(true);
+            expect(participant('hero').usedHalfRapidTargets).toEqual({
+                'offbeat-recovery': ['goblin'],
+                'test-half-rapid-surge': ['goblin'],
+            });
+
+            // Reusing Offbeat Recovery on that creature is blocked by its
+            // own record entry (HALF_RAPID_TARGET_USED).
+            const reuse = await useAbility('Offbeat Recovery', { targetIds: ['goblin'] });
+            expect(reuse.error).toBe(true);
+            expect(reuse.message).toContain('Half Rapid');
+            expect(reuse.message).toContain('once on each creature every round');
         });
 
         it('registers Stance / Song (+Upkeep) / Transformation slots with exclusivity replacement', async () => {

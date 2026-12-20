@@ -32,8 +32,10 @@
  *     share one cooldown. Rapid bypasses the limitation entirely
  *     ("can be used more than once per turn"); Half Rapid replaces it
  *     with once-per-distinct-target-per-round ("may be used once on
- *     each creature every round" — the caller tracks
- *     halfRapidUsedTargetsThisRound per ability).
+ *     each creature every round" — the caller tracks the
+ *     halfRapidUsedTargetsThisRound record keyed by ability id, so two
+ *     distinct Half Rapid abilities each keep their own per-creature
+ *     pool).
  *  4. Per-encounter caps — Secret Art and Esoteric Art share ONE use per
  *     encounter ("1 ability with this keyword or with the Secret Art
  *     keyword per encounter"); Miracle gets one per encounter.
@@ -120,13 +122,18 @@ export interface AbilityUseInput {
     usedAbilityFamilyKeysThisRound?: string[];
     /** Current target id (Half Rapid: once per distinct creature per round). */
     targetId?: string;
-    /** Targets this ability has already been used on this round (Half Rapid). */
-    halfRapidUsedTargetsThisRound?: string[];
+    /**
+     * The Half Rapid record for this round: abilityId -> creature ids it
+     * was already used on. Gated per ability (record[abilityId]) — two
+     * distinct Half Rapid abilities each keep their own per-creature pool.
+     */
+    halfRapidUsedTargetsThisRound?: Record<string, string[]>;
 
     // -- Per encounter --------------------------------------------------------
-    /** Secret Art OR Esoteric Art uses already spent this encounter (shared pool). */
-    usedSecretArtThisEncounter?: number;
-    usedMiracleThisEncounter?: number;
+    /** True once a Secret Art OR Esoteric Art was used this encounter (shared pool). */
+    usedSecretArtThisEncounter?: boolean;
+    /** True once a Miracle was used this encounter. */
+    usedMiracleThisEncounter?: boolean;
 
     // -- Action timing & state -------------------------------------------------
     actionsTakenThisTurn?: number;
@@ -372,8 +379,11 @@ export function validateAbilityUse(input: AbilityUseInput): AbilityUseResult {
             // Rapid: "This ability can be used more than once per turn." — bypasses.
         } else if (ability.flags.isHalfRapid) {
             // Half Rapid: "may be used once on each creature every round."
+            // Per ability: the record is keyed by ability id, so another
+            // Half Rapid ability's hit on the same creature does not block.
             const targetId = input.targetId;
-            if (targetId !== undefined && (input.halfRapidUsedTargetsThisRound ?? []).includes(targetId)) {
+            const usedOnTarget = input.halfRapidUsedTargetsThisRound?.[entry.ability.slug] ?? [];
+            if (targetId !== undefined && usedOnTarget.includes(targetId)) {
                 errors.push({
                     code: 'HALF_RAPID_TARGET_USED',
                     message: `${abilityName} (Half Rapid) was already used on "${targetId}" this round — it may be used once on each creature every round.`,
@@ -389,14 +399,14 @@ export function validateAbilityUse(input: AbilityUseInput): AbilityUseResult {
         // 4. Per-encounter caps ---------------------------------------------------
         const isArt = ability.flags.isSecretArt || ability.flags.isEsotericArt
             || hasKeyword(ability, 'secret-art') || hasKeyword(ability, 'esoteric-art');
-        if (isArt && (input.usedSecretArtThisEncounter ?? 0) >= 1) {
+        if (isArt && input.usedSecretArtThisEncounter === true) {
             errors.push({
                 code: 'SECRET_ART_ENCOUNTER_LIMIT',
                 message: `${abilityName}: only 1 Secret Art or Esoteric Art ability may be used per encounter — one was already used this encounter.`,
             });
         }
         if ((ability.flags.isMiracle || hasKeyword(ability, 'miracle'))
-            && (input.usedMiracleThisEncounter ?? 0) >= 1) {
+            && input.usedMiracleThisEncounter === true) {
             errors.push({
                 code: 'MIRACLE_ENCOUNTER_LIMIT',
                 message: `${abilityName}: a character may only cast 1 Miracle per encounter — one was already used this encounter.`,

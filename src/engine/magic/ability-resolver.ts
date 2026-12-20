@@ -19,8 +19,10 @@
  *     pool-checked). Cooldown tracking is recorded after a successful
  *     use: the upgrade-family key (Rapid bypasses once-per-round entirely,
  *     Half Rapid tracks used targets instead — "may be used once on each
- *     creature every round"), the shared Secret Art/Esoteric Art encounter
- *     pool, the Miracle encounter cap, and circuitReductionUsed ("The
+ *     creature every round" — as a Record keyed by ability id so two
+ *     distinct Half Rapid abilities each keep their own per-creature
+ *     pool), the shared Secret Art/Esoteric Art encounter pool, the
+ *     Miracle encounter cap, and circuitReductionUsed ("The
  *     first time each combat you use an ability with this keyword, the
  *     mana cost is reduced by 1. Afterwards, this mana cost reduction is
  *     removed from all abilities with this keyword.").
@@ -266,12 +268,16 @@ export interface LyrianAbilityResourceDeduction {
 export interface LyrianAbilityCooldownState {
     /** Family keys used this round (upgrade families share ONE cooldown). */
     usedAbilityFamilyKeys: string[];
-    /** Targets a Half Rapid ability was used on this round. */
-    usedHalfRapidTargets: string[];
-    /** Secret Art OR Esoteric Art uses spent this encounter (shared pool). */
-    usedSecretArtThisEncounter: number;
-    /** Miracle uses spent this encounter. */
-    usedMiracleThisEncounter: number;
+    /**
+     * Half Rapid usage this round: abilityId -> creature ids it was used
+     * on. Keyed by ability so two distinct Half Rapid abilities each keep
+     * their own per-creature pool ("once on each creature every round").
+     */
+    usedHalfRapidTargets: Record<string, string[]>;
+    /** True once a Secret Art OR Esoteric Art was used this encounter (shared pool). */
+    usedSecretArtThisEncounter: boolean;
+    /** True once a Miracle was used this encounter. */
+    usedMiracleThisEncounter: boolean;
     /** Set once ANY Circuit-keyword ability has taken its first-use reduction. */
     circuitReductionUsed: boolean;
 }
@@ -606,13 +612,24 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
 
     // --- Cooldown & cap tracking ---------------------------------------------------
     const usedAbilityFamilyKeys = [...(input.usedAbilityFamilyKeysThisRound ?? [])];
-    const usedHalfRapidTargets = [...(input.halfRapidUsedTargetsThisRound ?? [])];
+    // The Half Rapid record is keyed by ability id and carries every
+    // ability's pool — copy it whole, update this ability's entry only.
+    const usedHalfRapidTargets: Record<string, string[]> = {
+        ...(input.halfRapidUsedTargetsThisRound ?? {})
+    };
     if (validation.familyKey !== undefined) {
         if (trueAbility?.flags.isRapid === true) {
             // "This ability can be used more than once per turn." — bypasses.
         } else if (trueAbility?.flags.isHalfRapid === true) {
-            if (input.targetId !== undefined && !usedHalfRapidTargets.includes(input.targetId)) {
-                usedHalfRapidTargets.push(input.targetId);
+            // "may be used once on each creature every round" — per ability:
+            // two distinct Half Rapid abilities each keep their own pool.
+            const targetId = input.targetId;
+            if (targetId !== undefined) {
+                const key = entry.ability.slug;
+                const used = usedHalfRapidTargets[key] ?? [];
+                if (!used.includes(targetId)) {
+                    usedHalfRapidTargets[key] = [...used, targetId];
+                }
             }
         } else if (!usedAbilityFamilyKeys.includes(validation.familyKey)) {
             usedAbilityFamilyKeys.push(validation.familyKey);
@@ -626,8 +643,8 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
     const cooldown: LyrianAbilityCooldownState = {
         usedAbilityFamilyKeys,
         usedHalfRapidTargets,
-        usedSecretArtThisEncounter: (input.usedSecretArtThisEncounter ?? 0) + (isArt ? 1 : 0),
-        usedMiracleThisEncounter: (input.usedMiracleThisEncounter ?? 0) + (isMiracle ? 1 : 0),
+        usedSecretArtThisEncounter: (input.usedSecretArtThisEncounter ?? false) || isArt,
+        usedMiracleThisEncounter: (input.usedMiracleThisEncounter ?? false) || isMiracle,
         circuitReductionUsed: circuitReductionApplied || (input.circuitReductionUsed ?? false),
     };
 

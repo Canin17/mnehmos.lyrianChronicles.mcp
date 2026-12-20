@@ -17,8 +17,10 @@
  *   - AP/RP/Mana are deducted from the participant's pools.
  *   - Cooldowns are recorded on the participant: `usedAbilitiesThisRound`
  *     (family keys — the engine clears them at the round/turn boundary),
- *     `usedHalfRapidTargets`, `usedSecretArtThisEncounter`,
- *     `usedMiracleThisEncounter`, `circuitReductionUsed`.
+ *     `usedHalfRapidTargets` (the resolver's Record: abilityId -> creature
+ *     ids, one pool per Half Rapid ability), `usedSecretArtThisEncounter`,
+ *     `usedMiracleThisEncounter` (encounter booleans),
+ *     `circuitReductionUsed`.
  *   - Upkeep effects are pushed onto `activeUpkeeps` (the engine's
  *     start-of-turn upkeep tick pays or drops them).
  *   - Concentration takes the single Concentration slot via
@@ -128,7 +130,8 @@ export function executeLyrianAbilityUse(
     const activeConcentration = concentrationRepo.findByCharacterId(actor.id)?.activeSpell;
 
     // --- Resolve (P7.1-P7.3) -------------------------------------------------
-    // Half Rapid tracking is keyed by ability slug on the participant record.
+    // The resolver keys the participant's Half Rapid record by ability slug;
+    // halfRapidKey also names this ability's upkeep registration.
     const halfRapidKey = getAbility(abilityQuery)?.ability.slug ?? abilityQuery;
     const dice = engine.lyrianDice();
     const resolution = resolveLyrianAbility({
@@ -142,9 +145,11 @@ export function executeLyrianAbilityUse(
         circuitReductionUsed: actor.circuitReductionUsed ?? false,
         usedAbilityFamilyKeysThisRound: actor.usedAbilitiesThisRound ?? [],
         targetId: targets[0]?.id,
-        halfRapidUsedTargetsThisRound: (actor.usedHalfRapidTargets ?? {})[halfRapidKey] ?? [],
-        usedSecretArtThisEncounter: actor.usedSecretArtThisEncounter === true ? 1 : 0,
-        usedMiracleThisEncounter: actor.usedMiracleThisEncounter === true ? 1 : 0,
+        // The full Half Rapid record — the resolver updates this ability's
+        // entry and returns the record whole (one shape everywhere).
+        halfRapidUsedTargetsThisRound: actor.usedHalfRapidTargets ?? {},
+        usedSecretArtThisEncounter: actor.usedSecretArtThisEncounter === true,
+        usedMiracleThisEncounter: actor.usedMiracleThisEncounter === true,
         caster: {
             power: actor.mainStats?.power ?? 0,
             focus: actor.mainStats?.focus ?? 0,
@@ -202,14 +207,11 @@ export function executeLyrianAbilityUse(
     actor.rp = resources.rpRemaining;
     actor.mana = resources.manaRemaining;
     actor.usedAbilitiesThisRound = cooldown.usedAbilityFamilyKeys;
-    if (cooldown.usedHalfRapidTargets.length > 0) {
-        actor.usedHalfRapidTargets = {
-            ...(actor.usedHalfRapidTargets ?? {}),
-            [halfRapidKey]: cooldown.usedHalfRapidTargets
-        };
-    }
-    actor.usedSecretArtThisEncounter = cooldown.usedSecretArtThisEncounter >= 1;
-    actor.usedMiracleThisEncounter = cooldown.usedMiracleThisEncounter >= 1;
+    // The resolver's Half Rapid record carries every ability's pool — store
+    // it whole (the engine resets it each round).
+    actor.usedHalfRapidTargets = cooldown.usedHalfRapidTargets;
+    actor.usedSecretArtThisEncounter = cooldown.usedSecretArtThisEncounter;
+    actor.usedMiracleThisEncounter = cooldown.usedMiracleThisEncounter;
     actor.circuitReductionUsed = cooldown.circuitReductionUsed;
 
     // --- Apply attacks (HP + Downed transitions, same as the P6.7 attacks) ----

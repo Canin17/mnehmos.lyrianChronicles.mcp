@@ -287,7 +287,7 @@ describe('ability-validator once per round & upgrade families', () => {
             ability: 'Offbeat Recovery',
             rp: 1,
             targetId: 'goblin-1',
-            halfRapidUsedTargetsThisRound: ['goblin-1'],
+            halfRapidUsedTargetsThisRound: { 'offbeat-recovery': ['goblin-1'] },
             usedAbilityFamilyKeysThisRound: ['offbeatrecovery'],
         });
         expect(codes(reused)).toContain('HALF_RAPID_TARGET_USED');
@@ -296,10 +296,21 @@ describe('ability-validator once per round & upgrade families', () => {
             ability: 'Offbeat Recovery',
             rp: 1,
             targetId: 'goblin-2',
-            halfRapidUsedTargetsThisRound: ['goblin-1'],
+            halfRapidUsedTargetsThisRound: { 'offbeat-recovery': ['goblin-1'] },
         });
         expect(codes(freshTarget)).not.toContain('HALF_RAPID_TARGET_USED');
         expect(freshTarget.valid).toBe(true);
+
+        // The record is keyed by ability id: another Half Rapid ability's
+        // hit on the same creature does not block this one.
+        const otherAbility = validateAbilityUse({
+            ability: 'Offbeat Recovery',
+            rp: 1,
+            targetId: 'goblin-1',
+            halfRapidUsedTargetsThisRound: { 'other-half-rapid': ['goblin-1'] },
+        });
+        expect(codes(otherAbility)).not.toContain('HALF_RAPID_TARGET_USED');
+        expect(otherAbility.valid).toBe(true);
     });
 
     it('exposes the family key for the caller to record after a successful use', () => {
@@ -320,7 +331,7 @@ describe('ability-validator per-encounter caps', () => {
         const spent = validateAbilityUse({
             ability: 'Dharani: Blooming Conciousness',
             ap: 2,
-            usedSecretArtThisEncounter: 1,
+            usedSecretArtThisEncounter: true,
         });
         expect(codes(spent)).toContain('SECRET_ART_ENCOUNTER_LIMIT');
     });
@@ -333,14 +344,14 @@ describe('ability-validator per-encounter caps', () => {
         });
         const spentSecretArt = validateAbilityUse({
             ability: 'Test Esoteric Art',
-            usedSecretArtThisEncounter: 1,
+            usedSecretArtThisEncounter: true,
         });
         expect(codes(spentSecretArt)).toContain('SECRET_ART_ENCOUNTER_LIMIT');
 
         const spentEsoteric = validateAbilityUse({
             ability: 'Dharani: Blooming Conciousness',
             ap: 2,
-            usedSecretArtThisEncounter: 1,
+            usedSecretArtThisEncounter: true,
         });
         expect(codes(spentEsoteric)).toContain('SECRET_ART_ENCOUNTER_LIMIT');
     });
@@ -353,7 +364,7 @@ describe('ability-validator per-encounter caps', () => {
             ability: 'Miracle: Sanctuary',
             ap: 2,
             mana: 2,
-            usedMiracleThisEncounter: 1,
+            usedMiracleThisEncounter: true,
         });
         expect(codes(spent)).toContain('MIRACLE_ENCOUNTER_LIMIT');
 
@@ -362,7 +373,7 @@ describe('ability-validator per-encounter caps', () => {
             ability: 'Miracle: Sanctuary',
             ap: 2,
             mana: 2,
-            usedSecretArtThisEncounter: 1,
+            usedSecretArtThisEncounter: true,
         });
         expect(codes(artSpentMiracleFresh)).not.toContain('MIRACLE_ENCOUNTER_LIMIT');
     });

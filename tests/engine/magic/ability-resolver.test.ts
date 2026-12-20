@@ -305,20 +305,74 @@ describe('resolveLyrianAbility validation & resource deduction', () => {
         });
         expect(first.valid).toBe(true);
         expect(first.resources!.rpSpent).toBe(1);
-        expect(first.cooldown!.usedHalfRapidTargets).toContain('ally-1');
+        expect(first.cooldown!.usedHalfRapidTargets).toEqual({ 'offbeat-recovery': ['ally-1'] });
 
         const second = resolveLyrianAbility({
             ability: 'Offbeat Recovery',
             caster: CASTER,
             rp: 1,
             targetId: 'ally-1',
-            halfRapidUsedTargetsThisRound: ['ally-1'],
+            halfRapidUsedTargetsThisRound: { 'offbeat-recovery': ['ally-1'] },
         });
         expect(second.valid).toBe(false);
         expect(codes(second)).toContain('HALF_RAPID_TARGET_USED');
     });
 
-    it('increments the shared Secret Art / Esoteric Art encounter pool', () => {
+    it('two distinct Half Rapid abilities can each hit the same creature; reusing one is blocked (AUDIT #5)', () => {
+        registerCustomAbility({
+            name: 'Test Half Rapid Surge',
+            apCost: 1,
+            keywords: ['half-rapid'],
+            flags: { isHalfRapid: true },
+        });
+
+        // Ability A (catalog) hits the creature — recorded under its own slug.
+        const first = resolveLyrianAbility({
+            ability: 'Offbeat Recovery',
+            caster: CASTER,
+            rp: 1,
+            targetId: 'ally-1',
+        });
+        expect(first.valid).toBe(true);
+        const record = first.cooldown!.usedHalfRapidTargets;
+        expect(record['offbeat-recovery']).toEqual(['ally-1']);
+
+        // Ability B (distinct ability id) hits the SAME creature — its own
+        // pool, so the round's earlier hit by ability A does not block it.
+        const second = resolveLyrianAbility({
+            ability: 'Test Half Rapid Surge',
+            caster: CASTER,
+            ap: 1,
+            targetId: 'ally-1',
+            halfRapidUsedTargetsThisRound: record,
+        });
+        expect(second.valid).toBe(true);
+        expect(second.cooldown!.usedHalfRapidTargets['test-half-rapid-surge']).toEqual(['ally-1']);
+        expect(second.cooldown!.usedHalfRapidTargets['offbeat-recovery']).toEqual(['ally-1']);
+
+        // Reusing EITHER ability on that creature is blocked by its own entry.
+        const reuseA = resolveLyrianAbility({
+            ability: 'Offbeat Recovery',
+            caster: CASTER,
+            rp: 1,
+            targetId: 'ally-1',
+            halfRapidUsedTargetsThisRound: second.cooldown!.usedHalfRapidTargets,
+        });
+        expect(reuseA.valid).toBe(false);
+        expect(codes(reuseA)).toContain('HALF_RAPID_TARGET_USED');
+
+        const reuseB = resolveLyrianAbility({
+            ability: 'Test Half Rapid Surge',
+            caster: CASTER,
+            ap: 1,
+            targetId: 'ally-1',
+            halfRapidUsedTargetsThisRound: second.cooldown!.usedHalfRapidTargets,
+        });
+        expect(reuseB.valid).toBe(false);
+        expect(codes(reuseB)).toContain('HALF_RAPID_TARGET_USED');
+    });
+
+    it('flips the shared Secret Art / Esoteric Art encounter pool', () => {
         const fresh = resolveLyrianAbility({
             ability: 'Secret Art: Meteor',
             caster: CASTER,
@@ -326,20 +380,20 @@ describe('resolveLyrianAbility validation & resource deduction', () => {
             mana: 4,
         });
         expect(fresh.valid).toBe(true);
-        expect(fresh.cooldown!.usedSecretArtThisEncounter).toBe(1);
+        expect(fresh.cooldown!.usedSecretArtThisEncounter).toBe(true);
 
         const spent = resolveLyrianAbility({
             ability: 'Secret Art: Meteor',
             caster: CASTER,
             ap: 2,
             mana: 4,
-            usedSecretArtThisEncounter: 1,
+            usedSecretArtThisEncounter: true,
         });
         expect(spent.valid).toBe(false);
         expect(codes(spent)).toContain('SECRET_ART_ENCOUNTER_LIMIT');
     });
 
-    it('increments the Miracle encounter cap', () => {
+    it('flips the Miracle encounter cap', () => {
         const fresh = resolveLyrianAbility({
             ability: 'Miracle: Sanctuary',
             caster: CASTER,
@@ -347,14 +401,14 @@ describe('resolveLyrianAbility validation & resource deduction', () => {
             mana: 2,
         });
         expect(fresh.valid).toBe(true);
-        expect(fresh.cooldown!.usedMiracleThisEncounter).toBe(1);
+        expect(fresh.cooldown!.usedMiracleThisEncounter).toBe(true);
 
         const spent = resolveLyrianAbility({
             ability: 'Miracle: Sanctuary',
             caster: CASTER,
             ap: 2,
             mana: 2,
-            usedMiracleThisEncounter: 1,
+            usedMiracleThisEncounter: true,
         });
         expect(spent.valid).toBe(false);
         expect(codes(spent)).toContain('MIRACLE_ENCOUNTER_LIMIT');
