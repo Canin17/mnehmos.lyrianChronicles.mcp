@@ -417,3 +417,34 @@ describe('unchanged helpers (regression)', () => {
     expect(isDeafened(char('d'))).toBe(false);
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — the opposed social roll forwards the
+// injected [0,1) roller to the P5.1 resolver. rollD20 > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('the opposed roll replays deterministically from the same raw roller seed', () => {
+    const run = () => rollStealthVsPerception(lyrianSpeaker(), lyrianListener(), 0, { random: seedrandom('social-rng') });
+    const a = run();
+    const b = run();
+    expect(a.speakerRoll).toBe(b.speakerRoll);
+    expect(a.listenerRoll).toBe(b.listenerRoll);
+  });
+
+  it('social checks ride the injected roller, never Math.random, and outrank seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 20) + 1 = 11 for both opposed checks.
+    const fixed = rollStealthVsPerception(lyrianSpeaker(), lyrianListener(), 0, { random: () => 0.5 });
+    expect(fixed.speakerRoll).toBe(11);
+    expect(fixed.listenerRoll).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('rollD20 outranks the injected roller', () => {
+    const forced = rollStealthVsPerception(lyrianSpeaker(), lyrianListener(), 0, { rollD20: seq(14, 9), random: () => 0.5 });
+    expect(forced.speakerRoll).toBe(14);
+    expect(forced.listenerRoll).toBe(9);
+  });
+});

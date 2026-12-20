@@ -130,6 +130,10 @@ export interface LyrianSaveInput {
     effectOnSuccess?: LyrianSaveEffectScaling;
     /** Injectable d10 roller (1-10). */
     rollD10?: () => number;
+    /** Injectable raw [0,1) roller (CombatRNG shape) — wrapped to d10 faces.
+     *  Takes precedence over `seed`; lets combat callers pass
+     *  engine.random() directly so the save rides the seeded stream. */
+    random?: () => number;
     /** Deterministic seed (seedrandom) when the roller is not injected. */
     seed?: string;
 }
@@ -152,7 +156,10 @@ export interface LyrianSaveResult {
     effect: 'full' | 'half' | 'none';
 }
 
-function createD10Roller(seed?: string): () => number {
+function createD10Roller(random?: () => number, seed?: string): () => number {
+    if (random) {
+        return () => Math.floor(random() * 10) + 1;
+    }
     if (seed) {
         const rng = seedrandom(seed);
         return () => Math.floor(rng() * 10) + 1;
@@ -162,7 +169,7 @@ function createD10Roller(seed?: string): () => number {
 
 export function resolveLyrianSave(input: LyrianSaveInput): LyrianSaveResult {
     const potency = 11 + input.casterFocus + (input.potencyBonus ?? 0);
-    const rollD10 = input.rollD10 ?? createD10Roller(input.seed);
+    const rollD10 = input.rollD10 ?? createD10Roller(input.random, input.seed);
     const dice: [number, number] = [rollD10(), rollD10()];
     const diceTotal = dice[0] + dice[1];
     const targetBonus = input.targetToughness + (input.saveBonus ?? 0);
@@ -249,6 +256,9 @@ export interface LyrianAbilityResolverInput extends AbilityUseInput {
     activeConcentration?: string;
     /** Injectable d10 roller for saves. */
     rollD10?: () => number;
+    /** Injectable raw [0,1) roller (CombatRNG shape) for saves — used when
+     *  rollD10 is not injected; takes precedence over `seed`. */
+    random?: () => number;
     /** Injectable d20 roller for accuracy. */
     rollD20?: () => number;
     /** Injectable single-die roller for damage dice. */
@@ -690,6 +700,7 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
                 saveBonus: target.saveBonus,
                 effectOnSuccess: input.save?.effectOnSuccess,
                 rollD10: roller,
+                random: input.random,
                 seed: input.seed,
             });
             if (mode === 'blanketing' && capturedDice === null) capturedDice = save.dice;
@@ -748,6 +759,7 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
                         }
                         : input.rollDie,
                     seed: replay ? undefined : input.seed,
+                    random: replay ? undefined : input.random,
                 });
                 if (mode === 'blanketing') {
                     captured = { roll: resolution.accuracy.roll, dice: resolution.diceRolls };

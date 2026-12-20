@@ -39,6 +39,7 @@ import {
     getAbility,
 } from '../../../src/engine/magic/ability-database';
 import { findLyrianKeyword, getLyrianCatalog } from '../../../src/content/lyrian-catalog';
+import seedrandom from 'seedrandom';
 import type { LyrianAttackDefenderInput } from '../../../src/engine/combat/lyrian-attack-resolver';
 import {
     aggregateConditionModifiers,
@@ -142,6 +143,39 @@ describe('resolveLyrianSave (Potency & 2d10 saves)', () => {
         expect(a.dice).toEqual(b.dice);
         const c = resolveLyrianSave({ casterFocus: 3, targetToughness: 2, seed: 'other-seed' });
         expect(c.dice.some((d) => a.dice.includes(d))).toBe(true);
+    });
+
+    it('accepts a raw [0,1) random roller (CombatRNG shape) and never Math.random', () => {
+        const spy = vi.spyOn(Math, 'random');
+        const a = resolveLyrianSave({ casterFocus: 3, targetToughness: 2, random: seedrandom('lyrian-save-rng') });
+        const b = resolveLyrianSave({ casterFocus: 3, targetToughness: 2, random: seedrandom('lyrian-save-rng') });
+        expect(a.dice).toEqual(b.dice);
+        // Fixed roller: 0.5 -> each d10 face = floor(0.5*10)+1 = 6.
+        const fixed = resolveLyrianSave({ casterFocus: 3, targetToughness: 2, random: () => 0.5 });
+        expect(fixed.dice).toEqual([6, 6]);
+        expect(fixed.diceTotal).toBe(12);
+        expect(fixed.saveTotal).toBe(14); // 12 + Toughness 2
+        expect(fixed.margin).toBe(0); // potency 14 — meets-or-beats
+        expect(fixed.succeeded).toBe(true);
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+    });
+
+    it('prefers rollD10 over random, and random over seed', () => {
+        const withBoth = resolveLyrianSave({
+            casterFocus: 3,
+            targetToughness: 0,
+            rollD10: seqRoller(5, 6),
+            random: () => 0.5,
+        });
+        expect(withBoth.dice).toEqual([5, 6]);
+        const randomBeatsSeed = resolveLyrianSave({
+            casterFocus: 3,
+            targetToughness: 0,
+            random: () => 0.5,
+            seed: 'lyrian-ignored',
+        });
+        expect(randomBeatsSeed.dice).toEqual([6, 6]);
     });
 
     it('pins the canon Potency/Save texts (rulebook lore)', () => {
@@ -512,6 +546,26 @@ describe('resolveLyrianAbility saves', () => {
         expect(result.saves).toHaveLength(2);
         expect(result.saves![0]!.save.dice).toEqual([5, 6]);
         expect(result.saves![1]!.save.dice).toEqual([5, 6]);
+    });
+
+    it('forwards a raw random roller into save resolution (engine.random shape)', () => {
+        const spy = vi.spyOn(Math, 'random');
+        const result = resolveLyrianAbility({
+            ability: 'Anathema',
+            caster: CASTER,
+            ap: 2,
+            mana: 2,
+            targets: [{ id: 't1', toughness: 3 }],
+            random: () => 0.5,
+        });
+        expect(result.valid).toBe(true);
+        const save = result.saves![0]!.save;
+        expect(save.dice).toEqual([6, 6]);
+        expect(save.saveTotal).toBe(15); // 12 + Toughness 3
+        expect(save.margin).toBe(1); // potency 14
+        expect(save.succeeded).toBe(true);
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
     });
 });
 
@@ -917,4 +971,38 @@ describe('P6.9 condition modifiers forwarded into attack resolution (H3-09)', ()
         expect(result.valid).toBe(true);
         expect(result.attacks![0]!.attack.accuracy.targetEvasion).toBe(7); // 12 - 5
     });
+});
+
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — attack-based abilities forward the injected
+// [0,1) roller into resolveLyrianAttack (the save path already rode it, af37b41).
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — attack rolls ride the injected roller (fix(rng))', () => {
+  const arcaneBlast = (random: () => number) =>
+    resolveLyrianAbility({
+      ability: 'Arcane Blast',
+      caster: CASTER,
+      ap: 1,
+      mana: 5,
+      targets: [{ id: 't1', defender: defender() }],
+      random,
+    });
+
+  it('attack-based abilities replay deterministically from the same raw roller seed', () => {
+    const a = arcaneBlast(seedrandom('ability-atk-rng'));
+    const b = arcaneBlast(seedrandom('ability-atk-rng'));
+    expect(a.attacks![0]!.attack.accuracy.roll).toBe(b.attacks![0]!.attack.accuracy.roll);
+    expect(a.attacks![0]!.attack.diceRolls).toEqual(b.attacks![0]!.attack.diceRolls);
+  });
+
+  it('the attack loop rides the injected roller and never Math.random', () => {
+    const spy = vi.spyOn(Math, 'random');
+    const result = arcaneBlast(() => 0.5);
+    // floor(0.5 * 20) + 1 = 11; Arcane Blast 4d6 -> floor(0.5 * 6) + 1 = 4 per die.
+    expect(result.attacks![0]!.attack.accuracy.roll).toBe(11);
+    expect(result.attacks![0]!.attack.diceRolls).toEqual([4, 4, 4, 4]);
+    expect(result.attacks![0]!.attack.rolledDamage).toBe(24); // 4x4 dice + 2 x Power 4
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
 });

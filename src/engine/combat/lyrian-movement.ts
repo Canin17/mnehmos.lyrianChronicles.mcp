@@ -629,6 +629,8 @@ export interface LyrianFallInput {
   /** d6 roller + seed (delegated to the P6.10 fall-damage calculator). */
   rollDie?: () => number;
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+  random?: () => number;
 }
 
 export interface LyrianFallResult {
@@ -659,6 +661,7 @@ export function resolveLyrianFall(input: LyrianFallInput): LyrianFallResult {
   const damage = computeLyrianFallDamage({
     fallFt: effectiveFallFt,
     rollDie: input.rollDie,
+    random: input.random,
     seed: input.seed,
   });
   return {
@@ -686,6 +689,8 @@ export interface LyrianWallSlamInput {
   /** d6 roller + seed for the collision fall damage. */
   rollDie?: () => number;
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+  random?: () => number;
 }
 
 export interface LyrianWallSlamResult {
@@ -726,6 +731,7 @@ export function resolveLyrianWallSlam(
     ? computeLyrianFallDamage({
         fallFt: blockedFt,
         rollDie: input.rollDie,
+        random: input.random,
         seed: input.seed,
       })
     : null;

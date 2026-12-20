@@ -323,6 +323,8 @@ export interface LyrianFallDamageInput {
   rollDie?: () => number;
   /** Deterministic RNG seed (seedrandom); ignored when rollDie is given. */
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+  random?: () => number;
 }
 
 export interface LyrianFallDamageResult {
@@ -344,8 +346,12 @@ export interface LyrianFallDamageResult {
 // Fall damage
 // ---------------------------------------------------------------------------
 
-function fallDiceRoller(input: { rollDie?: () => number; seed?: string }): () => number {
+function fallDiceRoller(input: { rollDie?: () => number; random?: () => number; seed?: string }): () => number {
   if (input.rollDie) return input.rollDie;
+  if (input.random) {
+    const random = input.random;
+    return () => Math.floor(random() * LYRIAN_FALL_DAMAGE_DIE_SIDES) + 1;
+  }
   if (input.seed) {
     const rng = seedrandom(input.seed);
     return () => Math.floor(rng() * LYRIAN_FALL_DAMAGE_DIE_SIDES) + 1;
@@ -576,6 +582,8 @@ export interface LyrianMountedTurnEndInput {
   /** d6 roller + seed for the fall damage of a flying throw. */
   rollDie?: () => number;
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed for the fall. */
+  random?: () => number;
 }
 
 export interface LyrianMountedTurnEndResult {
@@ -640,6 +648,7 @@ export function resolveMountedTurnEnd(
     fall = computeLyrianFallDamage({
       fallFt: input.altitudeFt,
       rollDie: input.rollDie,
+      random: input.random,
       seed: input.seed,
     });
   }
@@ -858,6 +867,8 @@ export interface LyrianMountDefeatInput {
   /** d6 roller + seed for the fall damage. */
   rollDie?: () => number;
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed for the fall. */
+  random?: () => number;
 }
 
 export interface LyrianMountDefeatResult {
@@ -909,6 +920,7 @@ export function onMountDefeated(input: LyrianMountDefeatInput): LyrianMountDefea
     fall = computeLyrianFallDamage({
       fallFt: input.altitudeFt,
       rollDie: input.rollDie,
+      random: input.random,
       seed: input.seed,
     });
     rpFallStopAvailable = true;

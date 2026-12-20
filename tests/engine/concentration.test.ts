@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
 import { ConcentrationRepository } from '../../src/storage/repos/concentration.repo.js';
 import { migrate } from '../../src/storage/migrations.js';
+import seedrandom from 'seedrandom';
 import {
     calculateConcentrationDC,
     rollConcentrationSave,
@@ -497,6 +498,57 @@ describe('Concentration System', () => {
             // Verify concentration ended
             concentration = getConcentration(testCharacter.id, concentrationRepo);
             expect(concentration).toBeNull();
+        });
+    });
+
+    // =========================================================================
+    // Seeded RNG threading — the CON save rides an injected [0,1) roller
+    // (CombatRNG shape) so combat concentration checks rewind with
+    // snapshot()/restore(); the default Math.random path is unchanged.
+    // =========================================================================
+    describe('Seeded RNG threading', () => {
+        beforeEach(() => {
+            startConcentration(
+                testCharacter.id,
+                'Haste',
+                3,
+                1,
+                10,
+                ['target-1'],
+                concentrationRepo,
+                characterRepo
+            );
+        });
+
+        it('rollConcentrationSave uses the injected roller and never Math.random', () => {
+            const spy = vi.spyOn(Math, 'random');
+            const a = rollConcentrationSave(3, seedrandom('conc-save'));
+            const b = rollConcentrationSave(3, seedrandom('conc-save'));
+            expect(a).toEqual(b);
+            // Fixed roller: 0.5 -> d20 face 11 + CON 3 = 14.
+            expect(rollConcentrationSave(3, () => 0.5)).toEqual({ roll: 11, total: 14 });
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
+        });
+
+        it('checkConcentration threads the roller through the CON save', () => {
+            const spy = vi.spyOn(Math, 'random');
+            const run = () =>
+                checkConcentration(testCharacter, 20, concentrationRepo, {
+                    random: seedrandom('conc-check'),
+                });
+            const first = run();
+            const second = run();
+            expect(second.saveRoll).toBe(first.saveRoll);
+            expect(second.saveTotal).toBe(first.saveTotal);
+            expect(second.broken).toBe(first.broken);
+            // Fixed roller: 0.5 -> face 11 + CON 3 = 14 >= DC 10 -> maintained.
+            const fixed = checkConcentration(testCharacter, 20, concentrationRepo, { random: () => 0.5 });
+            expect(fixed.saveRoll).toBe(11);
+            expect(fixed.saveTotal).toBe(14);
+            expect(fixed.broken).toBe(false);
+            expect(spy).not.toHaveBeenCalled();
+            spy.mockRestore();
         });
     });
 });

@@ -241,6 +241,9 @@ export interface LyrianAttackResolverInput {
     rollDie?: (sides: number) => number;
     /** Deterministic seed (seedrandom) when rollers are not injected. */
     seed?: string;
+    /** Injectable raw [0,1) roller (CombatRNG shape); one shared stream feeds
+     *  accuracy + damage. Beats seed. */
+    random?: () => number;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,17 +382,22 @@ export function getLyrianAttackDamageProfile(
 // ---------------------------------------------------------------------------
 
 function createRollers(input: LyrianAttackResolverInput) {
+    const random = input.random;
     const seeded = input.seed ? seedrandom(input.seed) : null;
     const rollD20 =
         input.rollD20 ??
-        (seeded
-            ? () => Math.floor(seeded() * 20) + 1
-            : () => Math.floor(Math.random() * 20) + 1);
+        (random
+            ? () => Math.floor(random() * 20) + 1
+            : seeded
+              ? () => Math.floor(seeded() * 20) + 1
+              : () => Math.floor(Math.random() * 20) + 1);
     const rollDie =
         input.rollDie ??
-        (seeded
-            ? (sides: number) => Math.floor(seeded() * sides) + 1
-            : (sides: number) => Math.floor(Math.random() * sides) + 1);
+        (random
+            ? (sides: number) => Math.floor(random() * sides) + 1
+            : seeded
+              ? (sides: number) => Math.floor(seeded() * sides) + 1
+              : (sides: number) => Math.floor(Math.random() * sides) + 1);
     return { rollD20, rollDie };
 }
 

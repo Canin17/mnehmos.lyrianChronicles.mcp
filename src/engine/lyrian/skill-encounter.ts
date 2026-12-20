@@ -221,6 +221,8 @@ export interface LyrianSkillEncounterInput {
   rollD4?: () => number;
   /** seedrandom seed; one stream rolled per participant (input order), then events. */
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed for initiative. */
+  random?: () => number;
 }
 
 export interface LyrianSkillEncounterState {
@@ -258,9 +260,11 @@ export interface LyrianSkillEncounterSkillRollInput {
   situationalModifiers?: number;
   seed?: string;
   rollD20?: () => number;
-}
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed for the check roll. */
+  random?: () => number;
+  }
 
-export interface LyrianSkillEncounterCheckInput extends LyrianSkillEncounterSkillRollInput {
+  export interface LyrianSkillEncounterCheckInput extends LyrianSkillEncounterSkillRollInput {
   actorId: string;
   eventId: string;
   /** V2-11: per-check DC override; omitted = the Event's base DC. */
@@ -349,9 +353,14 @@ export interface LyrianSkillEncounterTurnResult {
 
 function makeInitiativeRng(input: {
   rollD4?: () => number;
+  random?: () => number;
   seed?: string;
 }): () => number {
   if (input.rollD4) return input.rollD4;
+  if (input.random) {
+    const random = input.random;
+    return () => Math.floor(random() * LYRIAN_SKILL_ENCOUNTER_INITIATIVE_DIE_SIDES) + 1;
+  }
   if (input.seed) {
     // One stream per encounter: participants roll in input order, then events.
     const rng = seedrandom(input.seed);
@@ -665,6 +674,7 @@ export function executeSkillEncounterCheck(
     situationalModifiers: input.situationalModifiers,
     seed: input.seed,
     rollD20: input.rollD20,
+    random: input.random,
   });
 
   const resolution = resolveEventEffects(event, {

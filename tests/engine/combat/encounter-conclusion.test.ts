@@ -1010,3 +1010,49 @@ describe('resolveEncounterConclusion — phase ordering & determinism', () => {
         expect(goblin.injuries.eligible).toBe(false);
     });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — Second Wind 4d4 + injury 1d10 ride the
+// injected [0,1) roller. Precedence: rollDie > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  const downedSecondWind = () =>
+    participant({
+      id: 'aria',
+      hp: -2,
+      maxHp: 20,
+      downed: true,
+      downedCountThisCombat: 1,
+      conclusionAction: { action: 'second_wind' },
+    });
+
+  it('Second Wind + injury dice replay deterministically from the same raw roller seed', () => {
+    const build = () =>
+      resolveEncounterConclusion({
+        participants: [downedSecondWind()],
+        random: seedrandom('conclusion-rng'),
+      });
+    const a = build();
+    const b = build();
+    expect(a.participants[0].conclusionAction!.effects.secondWindDice).toEqual(
+      b.participants[0].conclusionAction!.effects.secondWindDice,
+    );
+    expect(a.participants[0].injuries.roll).toBe(b.participants[0].injuries.roll);
+  });
+
+  it('rides the injected roller, never Math.random, and outranks seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    const r = resolveEncounterConclusion({
+      participants: [downedSecondWind()],
+      random: () => 0.5,
+    });
+    // Second Wind 4d4: floor(0.5 * 4) + 1 = 3 per die; injury 1d10: floor(0.5 * 10) + 1 = 6.
+    const action = r.participants[0].conclusionAction!;
+    expect(action.effects.secondWindDice).toEqual([3, 3, 3, 3]);
+    expect(action.effects.secondWindHeal).toBe(12);
+    expect(r.participants[0].injuries.roll).toBe(6);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

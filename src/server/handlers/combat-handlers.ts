@@ -1533,7 +1533,10 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
             const targetChar = charRepo.findById(parsed.targetId);
 
             if (targetChar && concentrationRepo.isConcentrating(parsed.targetId)) {
-                const concentrationCheck = checkConcentration(targetChar, result.damage, concentrationRepo);
+                // Concentration saves ride the encounter's seeded dice.
+                const concentrationCheck = checkConcentration(targetChar, result.damage, concentrationRepo, {
+                    random: () => engine.random(),
+                });
                 if (concentrationCheck.broken) {
                     // Break concentration
                     breakConcentration(
@@ -2034,7 +2037,9 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
                 // Check concentration if target is concentrating
                 const targetChar = charRepo.findById(tid);
                 if (targetChar && concentrationRepo.isConcentrating(tid) && damageDealt > 0) {
-                    const concentrationCheck = checkConcentration(targetChar, damageDealt, concentrationRepo);
+                    const concentrationCheck = checkConcentration(targetChar, damageDealt, concentrationRepo, {
+                        random: spellRandom,
+                    });
                     if (concentrationCheck.broken) {
                         breakConcentration(
                             { characterId: tid, reason: 'damage', damageAmount: damageDealt },
@@ -3420,7 +3425,7 @@ export async function handleGenerateTerrainPatch(args: unknown, ctx: SessionCont
         // Add props
         for (const prop of result.props) {
             state.props!.push({
-                id: `prop-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+                id: `prop-${engine.random().toString(36).slice(2)}`,
                 label: prop.label,
                 position: prop.position,
                 heightFeet: prop.heightFeet,
@@ -3713,7 +3718,7 @@ export async function handleGenerateTerrainPattern(args: unknown, ctx: SessionCo
     // Add props
     for (const prop of result.props) {
         state.props.push({
-            id: `prop-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+            id: `prop-${engine.random().toString(36).slice(2)}`,
             label: prop.label,
             position: prop.position,
             heightFeet: prop.heightFeet,

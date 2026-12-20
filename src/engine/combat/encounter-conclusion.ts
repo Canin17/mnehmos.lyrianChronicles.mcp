@@ -701,6 +701,9 @@ export interface EncounterConclusionInput {
     rollDie?: (sides: number) => number;
     /** Deterministic seed (seedrandom) when the roller is not injected. */
     seed?: string;
+    /** Injectable raw [0,1) roller (CombatRNG shape); beats seed so the
+     *  conclusion dice ride the encounter stream. */
+    random?: () => number;
 }
 
 export interface EncounterConclusionResult {
@@ -711,14 +714,18 @@ export interface EncounterConclusionResult {
 
 function createRollDie(input: {
     rollDie?: (sides: number) => number;
+    random?: () => number;
     seed?: string;
 }): (sides: number) => number {
+    const random = input.random;
     const seeded = input.seed ? seedrandom(input.seed) : null;
     return (
         input.rollDie ??
-        (seeded
-            ? (sides: number) => Math.floor(seeded() * sides) + 1
-            : (sides: number) => Math.floor(Math.random() * sides) + 1)
+        (random
+            ? (sides: number) => Math.floor(random() * sides) + 1
+            : seeded
+              ? (sides: number) => Math.floor(seeded() * sides) + 1
+              : (sides: number) => Math.floor(Math.random() * sides) + 1)
     );
 }
 
