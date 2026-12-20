@@ -255,7 +255,10 @@ describe('seedAGraveMistake', () => {
         const skillRepo = new SkillEncounterRepository(db());
         const chaseRec = skillRepo.getSkillEncounter('gargoyle-chase')!;
         expect(chaseRec.name).toBe(scene3.skill_encounter.name);
-        expect(chaseRec.status).toBe('active');
+        // Seeded as paused scene templates (Turn-0 guard): the first engine
+        // write re-derives status from the Events.
+        expect(chaseRec.status).toBe('paused');
+        expect(chaseRec.state.description).toContain('do not start until its scene is reached');
         expect(chaseRec.state.events[0].name).toBe(scene3.skill_encounter.event.name);
         expect(chaseRec.state.events[0].hp).toBe(gargoyleChaseEventHp(4));
         expect(chaseRec.state.events[0].hazardCounter).toBe(scene3.skill_encounter.event.hazard_counter);
@@ -314,6 +317,22 @@ describe('seedAGraveMistake', () => {
 
         // ── Catalog cross-check ──────────────────────────────────────────────
         expect(getLyrianCatalog().provenance.rulesVersion).toBe('0.13.3');
+    });
+
+    it('orders listRecent() Scene 1 first and keeps the previousSceneId chain (Turn-0 fix)', async () => {
+        const boot = loadBootstrap();
+        await seedAGraveMistake(undefined, { log: false });
+        const sceneRepo = new SceneRepository(db());
+        // listRecent() is ORDER BY created_at DESC. The seeder stamps Scene 1
+        // as the NEWEST scene so the Turn-0 AI DM context window surfaces the
+        // opening scene first instead of the climax.
+        const ordered = [...boot.scenes].sort((a: any, b: any) => a.order - b.order);
+        const recent = sceneRepo.listRecent(WORLD_ID, ordered.length);
+        expect(recent.map(s => s.id)).toEqual(ordered.map((s: any) => s.id));
+        // The timestamp flip must not disturb the chain: 1 -> 2 -> ... -> N.
+        for (let i = 1; i < ordered.length; i++) {
+            expect(sceneRepo.findById(ordered[i].id)!.previousSceneId).toBe(ordered[i - 1].id);
+        }
     });
 
     it('scales the skill encounter event HPs with party size', () => {

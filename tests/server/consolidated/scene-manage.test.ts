@@ -278,4 +278,226 @@ describe('scene_manage consolidated tool', () => {
             expect(payload.scenes[1].narration).toBe('first');
         });
     });
+
+    // ── Progressive disclosure (scene-disclosure-api P1) ─────────────────
+    // The DM sees the LIVE scene in full (sealed loot/chests as teaser
+    // stubs), the ROADMAP (1 line/scene, no rosters/loot/rewards/DM notes)
+    // for the world, and unlocks scenes/entries via reveal_scene /
+    // reveal_secret when the players trigger the event. Reveal state is
+    // persisted in engineState.disclosure — no migration.
+    describe('progressive disclosure', () => {
+        const BASE_TS = Date.now() - 30 * 60_000;
+
+        const mkFutureScene = (order: number, id: string, engineState: Record<string, unknown>, narration: string) => {
+            new SceneRepository(db).create({
+                id,
+                worldId,
+                title: `Scene ${order}`,
+                placeLabel: `Place ${order}`,
+                narration,
+                engineState,
+                participants: [coleId],
+                createdAt: new Date(BASE_TS + order * 60_000).toISOString()
+            });
+            return id;
+        };
+
+        /** Future scenes 2–3 (unrevealed, earlier timestamps) + the live scene 1 via set (latest). */
+        const seedWorld = async (): Promise<string> => {
+            mkFutureScene(3, 'scene-3', {
+                order: 3,
+                rewards: { interlude_points: 1 },
+                branchingOutcomes: { pacifist: 'Hooge talks his way out.' },
+                sealed: [{ id: 'trap-3', label: 'Pit trap', teaser: 'A tripwire glints.', contents: { damage: '2d6' } }]
+            }, 'Scene 3 narration.\n\nDM notes:\n- Hooge parleys.');
+            mkFutureScene(2, 'scene-2', {
+                order: 2,
+                combat: { roster: ['hooge-farker x1', 'hobgoblin-fighter x5'], encounter_start: 'Stratagem: Lightning.' },
+                rewards: { exp: 100, clim: 300 },
+                dmNotes: ['Boss monologue: Hooge mocks the party.']
+            }, 'Scene 2 narration.\n\nDM notes:\n- Hooge enters monologuing.');
+            const setRes = await handleSceneManage({
+                action: 'set',
+                worldId,
+                title: 'Bread and Beer Briefing',
+                placeLabel: 'Bread and Beer Tavern',
+                narration: 'Mickey introduces himself over warm bread.\n\nDM notes:\n- Subvert the menace perception.',
+                engineState: {
+                    order: 1,
+                    hook: 'The briefing that starts everything.',
+                    loot: [{ item: 'Healing Potion', amount: 2 }],
+                    combat: { roster: ['hobgoblin-fighter x2'] },
+                    dmNotes: ['Subvert the menace perception.'],
+                    sealed: [{ id: 'chest-1', label: 'Locked chest under the table', teaser: 'Something glints beneath the oilskin.', contents: { items: ['Silver key', '50 Clim'], note: 'Mickey forgot the key.' } }]
+                },
+                participants: [coleId]
+            }, ctx) as any;
+            return JSON.parse(setRes.content[0].text).sceneId as string;
+        };
+
+        it('outline returns the 1-line roadmap and hides rosters, loot, rewards, and DM notes', async () => {
+            const scene1 = await seedWorld();
+            const result = await handleSceneManage({ action: 'outline', worldId }, ctx) as any;
+            const payload = JSON.parse(result.content[0].text);
+            expect(payload.success).toBe(true);
+            expect(payload.count).toBe(3);
+            expect(payload.scenes.map((s: any) => s.order)).toEqual([1, 2, 3]);
+            for (const row of payload.scenes) {
+                expect(Object.keys(row).sort()).toEqual(['hook', 'id', 'order', 'placeLabel', 'revealed', 'title']);
+            }
+            expect(payload.scenes.find((s: any) => s.id === scene1).revealed).toBe(true);
+            expect(payload.scenes.find((s: any) => s.order === 2).revealed).toBe(false);
+            expect(payload.scenes.find((s: any) => s.order === 3).revealed).toBe(false);
+            // hook: engineState.hook when authored, else the first narration line.
+            expect(payload.scenes.find((s: any) => s.order === 1).hook).toBe('The briefing that starts everything.');
+            expect(payload.scenes.find((s: any) => s.order === 2).hook).toBe('Scene 2 narration.');
+            const text = result.content[0].text;
+            expect(text).not.toContain('hooge-farker');
+            expect(text).not.toContain('Healing Potion');
+            expect(text).not.toContain('interlude_points');
+            expect(text).not.toContain('Hooge mocks');
+            expect(text).not.toContain('Silver key');
+        });
+
+        it('current returns the live scene in full but keeps sealed loot/chest teaser-only', async () => {
+            await seedWorld();
+            const result = await handleSceneManage({ action: 'current', worldId, characterId: coleId }, ctx) as any;
+            const payload = JSON.parse(result.content[0].text);
+            expect(payload.scene.narration).toContain('Mickey introduces himself');
+            expect(payload.scene.revealed).toBe(true);
+            expect(payload.scene.hook).toBe('The briefing that starts everything.');
+            expect(payload.scene.engineState.order).toBe(1);
+            expect(payload.scene.engineState.loot).toEqual({ sealed: true, name: 'loot', teaser: expect.any(String) });
+            expect(payload.scene.engineState.combat).toEqual({ sealed: true, name: 'combat', teaser: expect.any(String) });
+            expect(payload.scene.engineState.dmNotes).toEqual({ sealed: true, name: 'dmNotes', teaser: expect.any(String) });
+            expect(payload.scene.engineState.sealed).toEqual([{ id: 'chest-1', label: 'Locked chest under the table', teaser: 'Something glints beneath the oilskin.', sealed: true }]);
+            expect(payload.scene.engineState.disclosure).toBeUndefined();
+            const text = result.content[0].text;
+            expect(text).not.toContain('Healing Potion');
+            expect(text).not.toContain('Silver key');
+            expect(text).not.toContain('Mickey forgot');
+            expect(text).not.toContain('hobgoblin-fighter x2');
+        });
+
+        it('reveal_secret returns exact contents and persists across reads', async () => {
+            const scene1 = await seedWorld();
+            const rev = await handleSceneManage({ action: 'reveal_secret', worldId, sceneId: scene1, secretId: 'chest-1' }, ctx) as any;
+            const payload = JSON.parse(rev.content[0].text);
+            expect(payload.success).toBe(true);
+            expect(payload.contents).toEqual({ items: ['Silver key', '50 Clim'], note: 'Mickey forgot the key.' });
+            expect(payload.scene.engineState.sealed[0].contents).toEqual({ items: ['Silver key', '50 Clim'], note: 'Mickey forgot the key.' });
+
+            // Conventional spoiler keys reveal by name too.
+            const rev2 = await handleSceneManage({ action: 'reveal_secret', worldId, sceneId: scene1, secretId: 'loot' }, ctx) as any;
+            expect(JSON.parse(rev2.content[0].text).contents).toEqual([{ item: 'Healing Potion', amount: 2 }]);
+
+            // Persists across reads (current + the persisted row).
+            const cur = JSON.parse((await handleSceneManage({ action: 'current', worldId, characterId: coleId }, ctx) as any).content[0].text);
+            expect(cur.scene.engineState.sealed[0].contents).toEqual({ items: ['Silver key', '50 Clim'], note: 'Mickey forgot the key.' });
+            expect(cur.scene.engineState.loot).toEqual([{ item: 'Healing Potion', amount: 2 }]);
+            const persisted = new SceneRepository(db).findById(scene1)!;
+            expect(persisted.engineState.disclosure).toEqual({ revealed: true, revealedSecrets: ['chest-1', 'loot'] });
+
+            // Unknown entry / unknown scene.
+            const bad = JSON.parse((await handleSceneManage({ action: 'reveal_secret', worldId, sceneId: scene1, secretId: 'nope' }, ctx) as any).content[0].text);
+            expect(bad.error).toBe(true);
+            expect(bad.code).toBe('SECRET_NOT_FOUND');
+            expect(bad.suggestion).toContain('chest-1');
+            const missing = JSON.parse((await handleSceneManage({ action: 'reveal_secret', worldId, sceneId: 'ghost', secretId: 'chest-1' }, ctx) as any).content[0].text);
+            expect(missing.error).toBe(true);
+            expect(missing.code).toBe('NOT_FOUND');
+        });
+
+        it('reveal_scene unlocks a future scene (sealed entries stay masked) and persists', async () => {
+            await seedWorld();
+            const rev = await handleSceneManage({ action: 'reveal_scene', worldId, sceneId: 'scene-2' }, ctx) as any;
+            const payload = JSON.parse(rev.content[0].text);
+            expect(payload.success).toBe(true);
+            expect(payload.scene.revealed).toBe(true);
+            expect(payload.scene.narration).toContain('Scene 2 narration.');
+            // Individually sealed entries stay masked until reveal_secret.
+            expect(payload.scene.engineState.combat).toEqual({ sealed: true, name: 'combat', teaser: expect.any(String) });
+            expect(payload.scene.engineState.rewards).toEqual({ sealed: true, name: 'rewards', teaser: expect.any(String) });
+            const text = rev.content[0].text;
+            expect(text).not.toContain('hooge-farker');
+            expect(text).not.toContain('Boss monologue');
+            // Persists: outline + list (revealed scenes get the full view) + the row.
+            const outline = JSON.parse((await handleSceneManage({ action: 'outline', worldId }, ctx) as any).content[0].text);
+            expect(outline.scenes.find((s: any) => s.id === 'scene-2').revealed).toBe(true);
+            const list = JSON.parse((await handleSceneManage({ action: 'list', worldId }, ctx) as any).content[0].text);
+            const row2 = list.scenes.find((s: any) => s.id === 'scene-2');
+            expect(row2.narration).toContain('Scene 2 narration.');
+            expect(row2.revealed).toBe(true);
+            expect(new SceneRepository(db).findById('scene-2')!.engineState.disclosure).toEqual({ revealed: true, revealedSecrets: [] });
+            const missing = JSON.parse((await handleSceneManage({ action: 'reveal_scene', worldId, sceneId: 'ghost' }, ctx) as any).content[0].text);
+            expect(missing.error).toBe(true);
+            expect(missing.code).toBe('NOT_FOUND');
+        });
+
+        it('list defaults to spoiler-safe summaries; includeSpoilers exposes raw rows', async () => {
+            const scene1 = await seedWorld();
+            const def = JSON.parse((await handleSceneManage({ action: 'list', worldId }, ctx) as any).content[0].text);
+            expect(def.count).toBe(3);
+            // Revealed scene → full disclosed view (narration + masked engineState).
+            const row1 = def.scenes.find((s: any) => s.id === scene1);
+            expect(row1.narration).toContain('Mickey introduces');
+            expect(row1.revealed).toBe(true);
+            expect(row1.engineState.loot).toEqual({ sealed: true, name: 'loot', teaser: expect.any(String) });
+            // Unrevealed scenes → roadmap rows (no narration, no engineState).
+            const row2 = def.scenes.find((s: any) => s.id === 'scene-2');
+            expect(row2.narration).toBeUndefined();
+            expect(row2.engineState).toBeUndefined();
+            expect(row2.revealed).toBe(false);
+            expect(row2.hook).toBe('Scene 2 narration.');
+            const row3 = def.scenes.find((s: any) => s.id === 'scene-3');
+            expect(row3.revealed).toBe(false);
+            expect(JSON.stringify(def)).not.toContain('hooge-farker');
+            expect(JSON.stringify(def)).not.toContain('Pit trap');
+            // includeSpoilers → raw rows (exact contents + bookkeeping).
+            const raw = JSON.parse((await handleSceneManage({ action: 'list', worldId, includeSpoilers: true }, ctx) as any).content[0].text);
+            expect(raw.count).toBe(3);
+            const raw1 = raw.scenes.find((s: any) => s.id === scene1);
+            expect(raw1.engineState.loot).toEqual([{ item: 'Healing Potion', amount: 2 }]);
+            expect(raw1.engineState.sealed[0].contents.items).toContain('Silver key');
+            expect(raw1.engineState.disclosure.revealed).toBe(true);
+        });
+
+        it('get stays raw (backward compat) and aliases route the new actions', async () => {
+            const scene1 = await seedWorld();
+            const got = JSON.parse((await handleSceneManage({ action: 'get', sceneId: scene1 }, ctx) as any).content[0].text);
+            expect(got.scene.engineState.loot).toEqual([{ item: 'Healing Potion', amount: 2 }]);
+            expect(got.scene.engineState.sealed[0].contents.items).toContain('Silver key');
+            expect(got.scene.hook).toBeUndefined();
+            expect(got.scene.revealed).toBeUndefined();
+            // Aliases: roadmap → outline, reveal-scene → reveal_scene, open_chest → reveal_secret.
+            const roadmap = JSON.parse((await handleSceneManage({ action: 'roadmap', worldId }, ctx) as any).content[0].text);
+            expect(roadmap.actionType).toBe('outline');
+            const reveal = JSON.parse((await handleSceneManage({ action: 'reveal-scene', worldId, sceneId: 'scene-2' }, ctx) as any).content[0].text);
+            expect(reveal.actionType).toBe('reveal_scene');
+            const openChest = JSON.parse((await handleSceneManage({ action: 'open_chest', worldId, sceneId: scene1, secretId: 'chest-1' }, ctx) as any).content[0].text);
+            expect(openChest.actionType).toBe('reveal_secret');
+            expect(openChest.contents.items).toContain('Silver key');
+        });
+
+        it('outline on a world with no scenes returns an empty roadmap', async () => {
+            const res = JSON.parse((await handleSceneManage({ action: 'outline', worldId: 'nope' }, ctx) as any).content[0].text);
+            expect(res.count).toBe(0);
+            expect(res.scenes).toEqual([]);
+        });
+
+        it('set marks the committed scene revealed; the agent slice hides disclosure bookkeeping', async () => {
+            const setRes = await handleSceneManage({
+                action: 'set',
+                worldId,
+                narration: 'Live scene.',
+                participants: [coleId],
+                engineState: { vas: '6412/15468', disclosure: { revealed: false } }
+            }, ctx) as any;
+            const payload = JSON.parse(setRes.content[0].text);
+            expect(payload.scene.engineState.disclosure.revealed).toBe(true);
+            const slice = buildSceneSlice(coleId, new SceneRepository(db), new CharacterRepository(db));
+            expect(slice).toContain('vas: 6412/15468');
+            expect(slice).not.toContain('disclosure');
+        });
+    });
 });

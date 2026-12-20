@@ -17,7 +17,8 @@
  *   - Gargoyle Chase + Door Transcription  → skill_manage + SkillEncounterRepository
  *     skill encounters                     (paused-combat pattern per fort-caen)
  *   - Quests (2, Clim/EXP/Interlude)       → QuestRepository
- *   - Scenes 1–8                           → SceneRepository (chained previous_scene_id)
+ *   - Scenes 1–8                           → SceneRepository (chained previous_scene_id;
+ *     Scene 1 revealed, later scenes sealed — spoiler-free hooks + teaser-only loot/rewards)
  *
  * Idempotency: every surface uses deterministic ids (or tag/prefix scans
  * for handler-generated rows) and an existence check before create —
@@ -284,6 +285,7 @@ interface BootstrapScene {
     skill_checks?: BootstrapSkillCheck[];
     combat?: Record<string, unknown>;
     rewards?: Record<string, unknown>;
+    loot?: unknown;
     branching_outcomes?: unknown;
     skill_encounter?: BootstrapSkillEncounter;
     npcs: string[];
@@ -491,6 +493,22 @@ function loadAndValidateBootstrap(
     for (const [name, actual, expected] of counts) {
         if (actual !== expected) {
             throw new Error(`Bootstrap ${name}: ${actual} entries — expected ${expected}`);
+        }
+    }
+
+    // P2: every scene carries an authored Turn-0 hook, and every loot/rewards
+    // cache carries a sealed-entry label + teaser (buildSceneEngineState
+    // reads SCENE_DISCLOSURE without fallbacks).
+    for (const scene of boot.scenes) {
+        const disc = SCENE_DISCLOSURE[scene.id];
+        if (!disc?.hook) {
+            throw new Error(`Scene "${scene.id}" has no authored disclosure hook`);
+        }
+        if (scene.loot && !disc.sealed?.loot) {
+            throw new Error(`Scene "${scene.id}" has loot but no sealed loot metadata`);
+        }
+        if (scene.rewards && !disc.sealed?.rewards) {
+            throw new Error(`Scene "${scene.id}" has rewards but no sealed rewards metadata`);
         }
     }
 
@@ -1101,7 +1119,7 @@ async function seedSkillEncounters(
     for (const sceneId of SKILL_ENCOUNTER_SCENE_IDS) {
         const scene = boot.scenes.find(s => s.id === sceneId);
         const se = scene?.skill_encounter;
-        if (!se) throw new Error(`Scene "${sceneId}" carries no skill_encounter block`);
+        if (!scene || !se) throw new Error(`Scene "${sceneId}" carries no skill_encounter block`);
         skillEncounterIds.push(se.id);
         if (skillRepo.getSkillEncounter(se.id)) {
             log(`skill encounter ${se.id}: skipped`);
@@ -1112,7 +1130,10 @@ async function seedSkillEncounters(
             encounterId: se.id,
             name: se.name,
             worldId,
-            description: buildSkillEncounterDescription(se, partySize),
+            description: `${buildSkillEncounterDescription(se, partySize)}\n\n` +
+                // Turn-0 guard: the GM must not run the encounter before its scene.
+                `Scene-specific template: do not start until its scene is reached ` +
+                `(Scene ${scene.order}: ${scene.name}).`,
             participants: partySlots(se.id, partySize),
             events: [{
                 id: se.id,
@@ -1134,7 +1155,11 @@ async function seedSkillEncounters(
         if (!skillRepo.getSkillEncounter(se.id)) {
             throw new Error(`skill_manage encounter_create produced no record "${se.id}"`);
         }
-        log(`skill encounter ${se.id}: created (HP ${skillEncounterEventHp(se, partySize)}, hazard ${se.event.hazard_counter})`);
+        // Turn-0 guard: keep the template paused until the GM reaches its
+        // scene (mirrors the combat-encounter pause); the first engine write
+        // re-derives status from the Events.
+        skillRepo.pauseSkillEncounter(se.id);
+        log(`skill encounter ${se.id}: created (paused; HP ${skillEncounterEventHp(se, partySize)}, hazard ${se.event.hazard_counter})`);
     }
     return skillEncounterIds;
 }
@@ -1263,17 +1288,82 @@ function buildSceneNarration(scene: BootstrapScene): string {
     return parts.join('\n\n');
 }
 
+interface SealedMeta {
+    id: string;
+    label: string;
+    teaser: string;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// TURN-0 PROGRESSIVE DISCLOSURE (P2)
+//
+// Authored per-scene disclosure: a spoiler-free hook (title + place +
+// high-level prompt — no rosters, twists, stats, or monologues) for the
+// scene_manage outline/list roadmap, and label/teaser metadata for the
+// scene's loot/rewards caches. buildSceneEngineState turns these into
+// engineState.hook + engineState.sealed entries (P1 format); Scene 1 seeds
+// revealed (the starting scene), later scenes stay sealed until the DM
+// calls reveal_scene / reveal_secret.
+// ═══════════════════════════════════════════════════════════════════════════
+
+export const SCENE_DISCLOSURE: Record<string, {
+    hook: string;
+    sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
+}> = {
+    'scene-1-arrival-strange-hauntings': {
+        hook: "The woodcutter's house: Eldric and Liliana swear the rumors are imagination — the party arrives at noon.",
+    },
+    'scene-2-continuing-the-investigation': {
+        hook: 'The house grounds and the cliffside: fresh tracks, a steep descent, and a path to a decrepit cemetery.',
+    },
+    'scene-3-the-kidnapping': {
+        hook: "The woodcutter's house: a winged figure carries Liliana off down the cliff — the chase begins.",
+    },
+    'scene-4-the-forgotten-cemetery': {
+        hook: 'The forgotten cemetery: mist, whispers, and a sealed crypt door — search the remains nearby.',
+    },
+    'scene-5-the-crypt-door': {
+        hook: 'The crypt door: the Locking Seal and an ancient script — open it, and the graves answer.',
+    },
+    'scene-6-the-underground-crypt': {
+        hook: 'The underground crypt: three levels down, a ritual site, and chanting that stops mid-sentence.',
+    },
+    'scene-7-the-necromancer': {
+        hook: "The ritual site: the necromancer's Grave Guard blocks the way — the ritual timer is running.",
+    },
+    'scene-8-episode-end': {
+        hook: 'Back at the woodcutter\'s house: wrap the episode — endings, reward tables, and story awards.',
+        sealed: {
+            rewards: {
+                id: 'episode-rewards',
+                label: 'Episode rewards',
+                teaser: 'Advancement for the finishing characters, the Clim conversion table, and story awards.',
+            },
+        },
+    },
+};
+
 function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string, string>): Record<string, unknown> {
     const state: Record<string, unknown> = {
         order: scene.order,
         locationId: scene.location,
         npcs: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
     };
+    // Progressive disclosure (P2): hook = the Turn-0 roadmap line; Scene 1 is
+    // the live starting scene, later scenes stay sealed until reveal_scene.
+    const disc = SCENE_DISCLOSURE[scene.id];
+    state.hook = disc.hook;
+    state.disclosure = { revealed: scene.order === 1, revealedSecrets: [] };
     // Verbatim module data (fort-caen pattern): per-check DCs (Lyrian skill +
-    // Sub Stat + DC), combat rosters, rewards, branching outcomes.
+    // Sub Stat + DC), combat rosters, branching outcomes — conventional
+    // sealed keys, masked until revealed by name. Loot + rewards ride P1
+    // sealed entries instead: teaser now, exact payload on reveal_secret.
     if (scene.skill_checks) state.skillChecks = scene.skill_checks;
     if (scene.combat) state.combat = scene.combat;
-    if (scene.rewards) state.rewards = scene.rewards;
+    const sealed: Array<SealedMeta & { contents: unknown }> = [];
+    if (scene.loot && disc.sealed?.loot) sealed.push({ ...disc.sealed.loot, contents: scene.loot });
+    if (scene.rewards && disc.sealed?.rewards) sealed.push({ ...disc.sealed.rewards, contents: scene.rewards });
+    if (sealed.length > 0) state.sealed = sealed;
     if (scene.branching_outcomes) state.branchingOutcomes = scene.branching_outcomes;
     if (scene.skill_encounter) {
         const se = scene.skill_encounter;
@@ -1324,8 +1414,10 @@ function seedScenes(
             engineState: buildSceneEngineState(scene, npcIdToCharId),
             participants: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
             previousSceneId,
-            // Staggered deterministic timestamps keep listRecent ordering.
-            createdAt: new Date(Date.parse(ts) + scene.order * 60_000).toISOString(),
+            // Staggered deterministic timestamps: Scene 1 gets the NEWEST
+            // created_at so listRecent() (ORDER BY created_at DESC) surfaces
+            // the opening scene first on Turn 0 instead of the climax.
+            createdAt: new Date(Date.parse(ts) - scene.order * 60_000).toISOString(),
         });
         previousSceneId = scene.id;
         log(`scene ${scene.name}: created (${scene.id})`);

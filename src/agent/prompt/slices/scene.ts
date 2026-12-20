@@ -43,7 +43,7 @@ function formatRoster(participants: string[], characterRepo: CharacterRepository
 }
 
 function formatEngineState(state: Record<string, unknown>): string {
-    const entries = Object.entries(state);
+    const entries = Object.entries(state).filter(([k]) => k !== 'disclosure');
     if (entries.length === 0) return '';
     const lines = entries.map(([k, v]) => {
         if (v === null || v === undefined) return null;

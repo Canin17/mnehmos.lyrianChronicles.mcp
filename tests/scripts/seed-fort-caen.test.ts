@@ -218,7 +218,10 @@ describe('seedFortCaen', () => {
         const scene4 = boot.scenes.find((s: any) => s.order === 4);
         const skillRec = new SkillEncounterRepository(db()).getSkillEncounter('goblin-chase')!;
         expect(skillRec.name).toBe(scene4.skill_encounter.name);
-        expect(skillRec.status).toBe('active');
+        // Seeded as a paused scene template (Turn-0 guard): the first engine
+        // write re-derives status from the Events.
+        expect(skillRec.status).toBe('paused');
+        expect(skillRec.state.description).toContain('do not start until its scene is reached');
         expect(skillRec.state.events[0].name).toBe(scene4.skill_encounter.event.name);
         expect(skillRec.state.events[0].hp).toBe(goblinChaseEventHp(4));
         expect(skillRec.state.events[0].hazardCounter).toBe(scene4.skill_encounter.event.hazard_counter);
@@ -256,6 +259,22 @@ describe('seedFortCaen', () => {
 
         // ── Catalog cross-check ──────────────────────────────────────────────
         expect(getLyrianCatalog().provenance.rulesVersion).toBe('0.13.3');
+    });
+
+    it('orders listRecent() Scene 1 first and keeps the previousSceneId chain (Turn-0 fix)', async () => {
+        const boot = loadBootstrap();
+        await seedFortCaen(undefined, { log: false });
+        const sceneRepo = new SceneRepository(db());
+        // listRecent() is ORDER BY created_at DESC. The seeder stamps Scene 1
+        // as the NEWEST scene so the Turn-0 AI DM context window surfaces the
+        // opening scene first instead of the climax.
+        const ordered = [...boot.scenes].sort((a: any, b: any) => a.order - b.order);
+        const recent = sceneRepo.listRecent(WORLD_ID, ordered.length);
+        expect(recent.map(s => s.id)).toEqual(ordered.map((s: any) => s.id));
+        // The timestamp flip must not disturb the chain: 1 -> 2 -> ... -> N.
+        for (let i = 1; i < ordered.length; i++) {
+            expect(sceneRepo.findById(ordered[i].id)!.previousSceneId).toBe(ordered[i - 1].id);
+        }
     });
 
     it('scales the Goblin Chase event HP with party size', () => {
