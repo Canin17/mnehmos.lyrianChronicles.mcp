@@ -13,6 +13,7 @@ import { lyrianActionExtraFields } from '../handlers/combat-lyrian-actions.js';
 import { getCombatManager } from '../state/combat-manager.js';
 import { getDomainServices } from '../domain-services.js';
 import { CombatEngine } from '../../engine/combat/engine.js';
+import { extractResultData } from './response-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -512,53 +513,6 @@ const definitions: Record<CombatAction, ActionDefinition> = {
     // ── P6.7: the Lyrian-only actions (factory-generated) ───────────────────
     ...lyrianPlainDefinitions()
 };
-
-// ═══════════════════════════════════════════════════════════════════════════
-// HELPER FUNCTIONS
-// ═══════════════════════════════════════════════════════════════════════════
-
-function extractResultData(result: McpResponse, actionType: string): Record<string, unknown> {
-    const fullText = result.content[0].text;
-
-    // P6.7: the Lyrian executor embeds a dedicated action report (AP/RP spent,
-    // hit/damage, trick attack, ...). Merge it into the result and strip the
-    // block from the raw text.
-    let lyrianData: Record<string, unknown> = {};
-    let text = fullText;
-    const lyrianMatch = text.match(/<!-- LYRIAN_ACTION_JSON\n([\s\S]*?)\nLYRIAN_ACTION_JSON -->/);
-    if (lyrianMatch) {
-        try {
-            lyrianData = JSON.parse(lyrianMatch[1]) as Record<string, unknown>;
-        } catch {
-            // Keep the report empty on malformed JSON.
-        }
-        text = text.replace(lyrianMatch[0], '');
-    }
-
-    // Try to extract STATE_JSON
-    const stateMatch = text.match(/<!-- STATE_JSON\n([\s\S]*?)\nSTATE_JSON -->/);
-    if (stateMatch) {
-        try {
-            const stateData = JSON.parse(stateMatch[1]);
-            return {
-                success: true,
-                actionType,
-                ...stateData,
-                ...lyrianData,
-                rawText: text.replace(/<!-- STATE_JSON[\s\S]*?STATE_JSON -->/, '').trim()
-            };
-        } catch {
-            // Fall through
-        }
-    }
-
-    return {
-        success: true,
-        actionType,
-        ...lyrianData,
-        message: text.trim()
-    };
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ROUTER & TOOL DEFINITION

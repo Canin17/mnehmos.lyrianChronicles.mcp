@@ -20,6 +20,7 @@ import {
     handleGetNodeNetwork,
     handleListNodeNetworks
 } from '../handlers/spatial-handlers.js';
+import { extractResultData } from './response-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -147,7 +148,7 @@ const NetworkListSchema = z.object({
 async function handleLook(args: z.infer<typeof LookSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleLookAtSurroundings({ observerId: args.observerId }, ctx);
-    return extractResultData(result, 'look');
+    return extractResultData(result, 'look', { plainTextIsError: true });
 }
 
 async function handleGenerate(args: z.infer<typeof GenerateSchema>, ctx?: SessionContext): Promise<object> {
@@ -163,7 +164,7 @@ async function handleGenerate(args: z.infer<typeof GenerateSchema>, ctx?: Sessio
         localX: args.localX,
         localY: args.localY
     }, ctx);
-    return extractResultData(result, 'generate');
+    return extractResultData(result, 'generate', { plainTextIsError: true });
 }
 
 async function handleUpdate(args: z.infer<typeof UpdateSchema>, ctx?: SessionContext): Promise<object> {
@@ -175,13 +176,13 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>, ctx?: SessionCon
         biomeContext: args.biomeContext,
         atmospherics: args.atmospherics
     }, ctx);
-    return extractResultData(result, 'update');
+    return extractResultData(result, 'update', { plainTextIsError: true });
 }
 
 async function handleGetExits(args: z.infer<typeof GetExitsSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleGetRoomExits({ roomId: args.roomId }, ctx);
-    return extractResultData(result, 'get_exits');
+    return extractResultData(result, 'get_exits', { plainTextIsError: true });
 }
 
 async function handleMove(args: z.infer<typeof MoveSchema>, ctx?: SessionContext): Promise<object> {
@@ -194,13 +195,13 @@ async function handleMove(args: z.infer<typeof MoveSchema>, ctx?: SessionContext
         localX: args.localX,
         localY: args.localY
     }, ctx);
-    return extractResultData(result, 'move');
+    return extractResultData(result, 'move', { plainTextIsError: true });
 }
 
 async function handleList(args: z.infer<typeof ListSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleListRooms({ biome: args.biome }, ctx);
-    return extractResultData(result, 'list');
+    return extractResultData(result, 'list', { plainTextIsError: true });
 }
 
 async function handleNetworkCreate(args: z.infer<typeof NetworkCreateSchema>, ctx?: SessionContext): Promise<object> {
@@ -213,28 +214,19 @@ async function handleNetworkCreate(args: z.infer<typeof NetworkCreateSchema>, ct
         centerY: args.centerY,
         boundingBox: args.boundingBox
     }, ctx);
-    return extractResultData(result, 'network_create');
+    return extractResultData(result, 'network_create', { plainTextIsError: true });
 }
 
 async function handleNetworkGet(args: z.infer<typeof NetworkGetSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleGetNodeNetwork({ networkId: args.networkId }, ctx);
-    return extractResultData(result, 'network_get');
+    return extractResultData(result, 'network_get', { plainTextIsError: true });
 }
 
 async function handleNetworkList(args: z.infer<typeof NetworkListSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleListNodeNetworks({ worldId: args.worldId }, ctx);
-    return extractResultData(result, 'network_list');
-}
-
-function extractResultData(result: McpResponse, actionType: string): Record<string, unknown> {
-    try {
-        const data = JSON.parse(result.content[0].text);
-        return { actionType, ...data };
-    } catch {
-        return { success: false, actionType, rawData: result.content[0].text };
-    }
+    return extractResultData(result, 'network_list', { plainTextIsError: true });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

@@ -18,6 +18,7 @@ import {
     handleGenerateTerrainPatch,
     handleGenerateTerrainPattern
 } from '../handlers/combat-handlers.js';
+import { extractResultData } from './response-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -202,37 +203,6 @@ const definitions: Record<CombatMapAction, ActionDefinition> = {
         aliases: ['pattern', 'gen_pattern', 'maze', 'arena']
     }
 };
-
-// ═══════════════════════════════════════════════════════════════════════════
-// HELPER FUNCTIONS
-// ═══════════════════════════════════════════════════════════════════════════
-
-function extractResultData(result: McpResponse, actionType: string): Record<string, unknown> {
-    const text = result.content[0].text;
-
-    // Try to extract JSON from various formats
-    const jsonMatch = text.match(/<!-- (\w+_JSON)\n([\s\S]*?)\n\1 -->/);
-    if (jsonMatch) {
-        try {
-            const data = JSON.parse(jsonMatch[2]);
-            return {
-                success: true,
-                actionType,
-                ...data,
-                rawText: text.replace(/<!-- \w+_JSON[\s\S]*?\w+_JSON -->/, '').trim()
-            };
-        } catch {
-            // Fall through
-        }
-    }
-
-    // Return as success with text
-    return {
-        success: true,
-        actionType,
-        message: text
-    };
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ROUTER & TOOL DEFINITION

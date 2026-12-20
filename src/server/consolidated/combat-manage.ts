@@ -44,6 +44,7 @@ import { getDb } from '../../storage/index.js';
 import { getAgentRuntime, buildAgentRuntime } from '../../agent/runtime/deps.js';
 import { invokeAgent } from '../../agent/runtime/invoke.js';
 import { ProviderFactory } from '../../agent/provider/factory.js';
+import { extractResultData } from './response-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -1020,37 +1021,6 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
         aliases: ['extinguish', 'clear_burning_action']
     }
 };
-
-// ═══════════════════════════════════════════════════════════════════════════
-// HELPER FUNCTIONS
-// ═══════════════════════════════════════════════════════════════════════════
-
-function extractResultData(result: McpResponse, actionType: string): Record<string, unknown> {
-    const text = result.content[0].text;
-
-    // Try to extract STATE_JSON
-    const stateMatch = text.match(/<!-- STATE_JSON\n([\s\S]*?)\nSTATE_JSON -->/);
-    if (stateMatch) {
-        try {
-            const stateData = JSON.parse(stateMatch[1]);
-            return {
-                success: true,
-                actionType,
-                ...stateData,
-                rawText: text.replace(/<!-- STATE_JSON[\s\S]*?STATE_JSON -->/, '').trim()
-            };
-        } catch {
-            // Fall through to text parsing
-        }
-    }
-
-    // Return as raw text
-    return {
-        success: true,
-        actionType,
-        message: text
-    };
-}
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ROUTER & TOOL DEFINITION

@@ -18,6 +18,7 @@ import {
     handleFindValidPoiLocation,
     handleSuggestPoiLocations
 } from '../tools.js';
+import { extractResultData } from './response-utils.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -92,7 +93,7 @@ const SuggestPoiSchema = z.object({
 async function handleOverview(args: z.infer<typeof OverviewSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleGetWorldMapOverview({ worldId: args.worldId }, ctx);
-    return extractResultData(result, 'overview');
+    return extractResultData(result, 'overview', { plainTextIsError: true });
 }
 
 async function handleRegion(args: z.infer<typeof RegionSchema>, ctx?: SessionContext): Promise<object> {
@@ -101,13 +102,13 @@ async function handleRegion(args: z.infer<typeof RegionSchema>, ctx?: SessionCon
         worldId: args.worldId,
         regionId: args.regionId
     }, ctx);
-    return extractResultData(result, 'region');
+    return extractResultData(result, 'region', { plainTextIsError: true });
 }
 
 async function handleTiles(args: z.infer<typeof TilesSchema>, ctx?: SessionContext): Promise<object> {
     if (!ctx) throw new Error('No session context');
     const result = await handleGetWorldTiles({ worldId: args.worldId }, ctx);
-    return extractResultData(result, 'tiles');
+    return extractResultData(result, 'tiles', { plainTextIsError: true });
 }
 
 async function handlePatch(args: z.infer<typeof PatchSchema>, ctx?: SessionContext): Promise<object> {
@@ -116,7 +117,7 @@ async function handlePatch(args: z.infer<typeof PatchSchema>, ctx?: SessionConte
         worldId: args.worldId,
         script: args.script
     }, ctx);
-    return extractResultData(result, 'patch');
+    return extractResultData(result, 'patch', { plainTextIsError: true });
 }
 
 async function handlePreview(args: z.infer<typeof PreviewSchema>, ctx?: SessionContext): Promise<object> {
@@ -125,7 +126,7 @@ async function handlePreview(args: z.infer<typeof PreviewSchema>, ctx?: SessionC
         worldId: args.worldId,
         script: args.script
     }, ctx);
-    return extractResultData(result, 'preview');
+    return extractResultData(result, 'preview', { plainTextIsError: true });
 }
 
 async function handleFindPoi(args: z.infer<typeof FindPoiSchema>, ctx?: SessionContext): Promise<object> {
@@ -140,7 +141,7 @@ async function handleFindPoi(args: z.infer<typeof FindPoiSchema>, ctx?: SessionC
         regionId: args.regionId,
         count: args.count
     }, ctx);
-    return extractResultData(result, 'find_poi');
+    return extractResultData(result, 'find_poi', { plainTextIsError: true });
 }
 
 async function handleSuggestPoi(args: z.infer<typeof SuggestPoiSchema>, ctx?: SessionContext): Promise<object> {
@@ -149,20 +150,7 @@ async function handleSuggestPoi(args: z.infer<typeof SuggestPoiSchema>, ctx?: Se
         worldId: args.worldId,
         requests: args.requests
     }, ctx);
-    return extractResultData(result, 'suggest_poi');
-}
-
-function extractResultData(result: McpResponse, actionType: string): Record<string, unknown> {
-    try {
-        const data = JSON.parse(result.content[0].text);
-        return {
-            ...data,
-            actionType,
-            success: data.success !== false && !data.error
-        };
-    } catch {
-        return { success: false, actionType, rawData: result.content[0].text };
-    }
+    return extractResultData(result, 'suggest_poi', { plainTextIsError: true });
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
