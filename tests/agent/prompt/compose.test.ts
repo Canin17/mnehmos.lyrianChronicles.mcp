@@ -31,6 +31,7 @@ function makeChar(id: string, overrides: Partial<Character> = {}): Character {
         characterType: 'pc',
         characterClass: 'fighter',
         race: 'Human',
+        mainStats: { power: 4, focus: 3, agility: 3, toughness: 3 },
         createdAt: FIXED_TIMESTAMP,
         updatedAt: FIXED_TIMESTAMP,
         ...overrides

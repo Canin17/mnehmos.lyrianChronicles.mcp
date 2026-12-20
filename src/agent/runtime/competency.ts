@@ -137,20 +137,18 @@ export function resolveCompetency(
 /** A character (PC or NPC) as the competency resolver sees it. */
 export interface CompetencySubject {
     subStats?: { reason?: number } | null;
-    /** @deprecated 5e INT — read only while subStats is absent. Remove in Phase 12.4. */
-    stats?: { int?: number } | null;
     spiritCore?: number | null;
 }
 
 /**
- * Resolve competency from a character: Lyrian subStats.reason is primary.
- * The legacy 5e stats.int fallback fires only when subStats is absent, so
- * unmigrated fixtures keep working. @deprecated Remove in Phase 12.4.
+ * Resolve competency from a character: Lyrian subStats.reason is the only
+ * ladder input (the legacy 5e stats.int fallback was cut in Phase 12.4),
+ * with the Spirit Core tier modifier layered on top.
  */
 export function resolveCharacterCompetency(
     subject: CompetencySubject,
     override?: CompetencyOverride | null
 ): ResolvedCompetency {
-    const reason = subject.subStats?.reason ?? subject.stats?.int ?? 0;
+    const reason = subject.subStats?.reason ?? 0;
     return resolveCompetency(reason, override, subject.spiritCore ?? 0);
 }

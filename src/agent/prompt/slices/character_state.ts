@@ -14,7 +14,7 @@
  * tracks & breakthroughs come from ClassProgressionRepo (P4.1/P4.4).
  *
  * Rows without `mainStats` are legacy 5e rows (unmigrated Phase 5-11 callers)
- * and keep the old sheet behind the @deprecated branch until Phase 12.4.
+ * and render NO sheet (null) — the 5e fallback branch was cut in Phase 12.4.
  *
  * Position / action economy (per-turn state) is deliberately NOT included here —
  * the DM passes that via the `situation` string at invoke time. This slice covers
@@ -37,8 +37,6 @@ import {
 } from '../../../content/lyrian-catalog.js';
 
 const HEADER = '--- YOUR CHARACTER ---';
-const INV_LIMIT = 10; // notable items shown
-const SPELLS_LIMIT = 20;
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN CHRONICLES v0.13.3 SHEET (P12.1)
@@ -249,210 +247,6 @@ function buildLyrianCharacterStateSlice(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// LEGACY 5e SHEET — @deprecated Remove in Phase 12.4
-// ═══════════════════════════════════════════════════════════════════════════
-
-function modifier(score: number): string {
-    const mod = Math.floor((score - 10) / 2);
-    return mod >= 0 ? `+${mod}` : `${mod}`;
-}
-
-function bloodied(hp: number, maxHp: number): string {
-    if (hp <= 0) return 'DOWN';
-    if (hp <= maxHp / 2) return 'BLOODIED';
-    return '';
-}
-
-function formatConditions(character: Character | NPC): string {
-    if (!character.conditions || character.conditions.length === 0) return 'none';
-    return character.conditions.map(c => {
-        const dur = c.duration ? ` (${c.duration}r)` : '';
-        const src = c.source ? ` ← ${c.source}` : '';
-        return `${c.name}${dur}${src}`;
-    }).join(', ');
-}
-
-function formatSpellSlots(character: Character | NPC): string | null {
-    const slots = character.spellSlots as Record<string, { current: number; max: number }> | undefined;
-    if (!slots) return null;
-
-    const parts: string[] = [];
-    for (let i = 1; i <= 9; i++) {
-        const key = `level${i}`;
-        const slot = slots[key];
-        if (!slot || !slot.max) continue;
-        parts.push(`L${i}[${slot.current}/${slot.max}]`);
-    }
-    if (parts.length === 0) return null;
-    return parts.join('  ');
-}
-
-function formatPactMagic(character: Character | NPC): string | null {
-    const pact = character.pactMagicSlots;
-    if (!pact || !pact.max) return null;
-    return `Pact L${pact.slotLevel}[${pact.current}/${pact.max}]`;
-}
-
-function formatStats(character: Character | NPC): string {
-    const s = character.stats ?? { str: 0, dex: 0, con: 0, int: 0, wis: 0, cha: 0 };
-    return [
-        `STR ${s.str} (${modifier(s.str)})`,
-        `DEX ${s.dex} (${modifier(s.dex)})`,
-        `CON ${s.con} (${modifier(s.con)})`,
-        `INT ${s.int} (${modifier(s.int)})`,
-        `WIS ${s.wis} (${modifier(s.wis)})`,
-        `CHA ${s.cha} (${modifier(s.cha)})`
-    ].join('  ');
-}
-
-function formatSaves(character: Character | NPC): string | null {
-    const saves = character.saveProficiencies;
-    if (!saves || saves.length === 0) return null;
-    return saves.map(s => s.toUpperCase()).join(', ');
-}
-
-function formatSkills(character: Character | NPC): string | null {
-    const skills = character.skillProficiencies;
-    if (!skills || skills.length === 0) return null;
-    const formatted = skills.map(s => s.replace(/_/g, ' '));
-    return formatted.join(', ');
-}
-
-function formatInventory(items: ReturnType<InventoryRepository['getInventoryWithDetails']>['items']): { equipped: string; carried: string } {
-    const equipped = items
-        .filter(i => i.equipped)
-        .map(i => i.item.name)
-        .join(', ') || 'nothing';
-
-    const carriedRaw = items
-        .filter(i => !i.equipped)
-        .slice(0, INV_LIMIT);
-    const carried = carriedRaw.length === 0
-        ? 'nothing notable'
-        : carriedRaw.map(i => i.quantity > 1 ? `${i.item.name} x${i.quantity}` : i.item.name).join(', ');
-
-    return { equipped, carried };
-}
-
-/**
- * The legacy D&D 5e sheet (AC / STR-CHA ability scores / spell slots /
- * legendary actions / gold-currency inventory).
- *
- * @deprecated Remove in Phase 12.4 — Lyrian characters (mainStats present)
- * render via the Lyrian branch above.
- */
-function buildLegacy5eCharacterStateSlice(
-    character: Character | NPC,
-    deps: CharacterStateSliceDeps
-): string {
-    const lines: string[] = [HEADER];
-
-    // Identity line
-    const subclass = character.subclass && character.subclass !== 'none' ? ` ${character.subclass.replace(/_/g, ' ')}` : '';
-    lines.push(`${character.name} — ${character.race ?? 'Human'} ${character.characterClass ?? 'fighter'}${subclass}, level ${character.level}`);
-
-    // Vital stats line
-    const bloodTag = bloodied(character.hp, character.maxHp);
-    const blood = bloodTag ? `  [${bloodTag}]` : '';
-    lines.push(`HP: ${character.hp}/${character.maxHp}    AC: ${character.ac}${blood}`);
-
-    // Conditions
-    lines.push(`Conditions: ${formatConditions(character)}`);
-
-    // Resistances / immunities (only if present)
-    if (character.resistances && character.resistances.length > 0) {
-        lines.push(`Resistant to: ${character.resistances.join(', ')}`);
-    }
-    if (character.immunities && character.immunities.length > 0) {
-        lines.push(`Immune to: ${character.immunities.join(', ')}`);
-    }
-    if (character.vulnerabilities && character.vulnerabilities.length > 0) {
-        lines.push(`Vulnerable to: ${character.vulnerabilities.join(', ')}`);
-    }
-
-    // Ability scores
-    lines.push(`Stats: ${formatStats(character)}`);
-
-    // Saves + skills (only if proficient)
-    const saves = formatSaves(character);
-    if (saves) lines.push(`Save proficiencies: ${saves}`);
-    const skills = formatSkills(character);
-    if (skills) lines.push(`Skill proficiencies: ${skills}`);
-    if (character.expertise && character.expertise.length > 0) {
-        lines.push(`Expertise: ${character.expertise.join(', ')}`);
-    }
-
-    // Spellcasting section (only if spellcaster)
-    const slots = formatSpellSlots(character);
-    const pact = formatPactMagic(character);
-    if (slots || pact || (character.knownSpells && character.knownSpells.length > 0)) {
-        lines.push('');
-        lines.push('Spellcasting:');
-        if (character.spellcastingAbility) {
-            const dc = character.spellSaveDC ?? '?';
-            const atk = character.spellAttackBonus !== undefined
-                ? (character.spellAttackBonus >= 0 ? `+${character.spellAttackBonus}` : `${character.spellAttackBonus}`)
-                : '?';
-            // Schema stores full names ('wisdom'); display as 3-letter abbreviation
-            const abilShort = character.spellcastingAbility.slice(0, 3).toUpperCase();
-            lines.push(`  Ability: ${abilShort}    Save DC: ${dc}    Attack: ${atk}`);
-        }
-        if (slots) lines.push(`  Slots: ${slots}`);
-        if (pact) lines.push(`  ${pact}`);
-
-        const known = character.knownSpells ?? [];
-        const prepared = character.preparedSpells ?? [];
-        const cantrips = character.cantripsKnown ?? [];
-
-        if (cantrips.length > 0) {
-            lines.push(`  Cantrips: ${cantrips.join(', ')}`);
-        }
-        if (prepared.length > 0) {
-            const shown = prepared.slice(0, SPELLS_LIMIT).join(', ');
-            const extra = prepared.length > SPELLS_LIMIT ? ` (+${prepared.length - SPELLS_LIMIT} more)` : '';
-            lines.push(`  Prepared: ${shown}${extra}`);
-        } else if (known.length > 0) {
-            const shown = known.slice(0, SPELLS_LIMIT).join(', ');
-            const extra = known.length > SPELLS_LIMIT ? ` (+${known.length - SPELLS_LIMIT} more)` : '';
-            lines.push(`  Known: ${shown}${extra}`);
-        }
-
-        const concentration = deps.concentrationRepo.findByCharacterId(character.id);
-        if (concentration) {
-            lines.push(`  Concentrating on: ${concentration.activeSpell} (L${concentration.spellLevel})`);
-        }
-    }
-
-    // Inventory (only if any items)
-    try {
-        const inv = deps.inventoryRepo.getInventoryWithDetails(character.id);
-        if (inv.items.length > 0) {
-            const { equipped, carried } = formatInventory(inv.items);
-            lines.push('');
-            lines.push('Inventory:');
-            lines.push(`  Equipped: ${equipped}`);
-            lines.push(`  Carried: ${carried}`);
-            if (inv.currency.clim) {
-                lines.push(`  Currency: ${inv.currency.clim} clim`);
-            }
-        }
-    } catch {
-        // Inventory queries can fail on minimal test fixtures — silently skip
-    }
-
-    // Legendary creatures
-    if (character.legendaryActions && character.legendaryActions > 0) {
-        lines.push('');
-        lines.push(`Legendary actions: ${character.legendaryActionsRemaining ?? character.legendaryActions}/${character.legendaryActions} per round`);
-        if (character.legendaryResistances && character.legendaryResistances > 0) {
-            lines.push(`Legendary resistances: ${character.legendaryResistancesRemaining ?? character.legendaryResistances}/${character.legendaryResistances} per day`);
-        }
-    }
-
-    return lines.join('\n');
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // ENTRY POINT
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -473,9 +267,8 @@ export function buildCharacterStateSlice(
 
     // Lyrian detection on a persisted row: mainStats present (P3.6 sentinels
     // map absent 5e stats/ac/level back to undefined, so this is exact).
-    if (!character.mainStats) {
-        // Legacy 5e row — @deprecated Remove in Phase 12.4.
-        return buildLegacy5eCharacterStateSlice(character, deps);
-    }
+    // Pure Lyrian sheet only (P12.4 cut the 5e fallback): legacy 5e rows
+    // render no slice.
+    if (!character.mainStats) return null;
     return buildLyrianCharacterStateSlice(character, character.mainStats, deps);
 }

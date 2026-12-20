@@ -487,6 +487,13 @@ describe('npc_manage unification — create + get_full_context', () => {
 
         it('includes the buildCharacterStateSlice output in prompt.sheet', async () => {
             const npcId = await createTestNpc();
+            // P12.4: the slice is pure Lyrian — only rows with mainStats
+            // render a sheet (the 5e fallback branch was cut).
+            const charRepo = new CharacterRepository(getDb(':memory:'));
+            charRepo.update(npcId, {
+                mainStats: { power: 4, focus: 4, agility: 3, toughness: 3 },
+                subStats: { fitness: 3, cunning: 3, reason: 3, awareness: 3, presence: 3 }
+            });
 
             const result = await handleNpcManage({
                 action: 'get_full_context',
@@ -498,7 +505,7 @@ describe('npc_manage unification — create + get_full_context', () => {
             expect(typeof data.prompt.sheet).toBe('string');
             expect(data.prompt.sheet).toContain('YOUR CHARACTER');
             expect(data.prompt.sheet).toContain('HP:');
-            expect(data.prompt.sheet).toContain('AC:');
+            expect(data.prompt.sheet).toContain('Evasion:');
             expect(data.prompt.combined).toContain(data.prompt.sheet);
         });
 

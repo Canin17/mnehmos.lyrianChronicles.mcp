@@ -111,7 +111,7 @@ function resolveAgent(deps: AgentRuntimeDeps, input: InvokeInput): Agent | null 
 
 function resolveInvocationCompetency(agent: Agent, character: Character | NPC | null): ResolvedCompetency | null {
     if (!character) return null;
-    // Lyrian subStats.reason is primary; legacy 5e stats.int only while subStats is absent.
+    // Lyrian subStats.reason drives the ladder (P12.4 cut the legacy 5e stats.int fallback).
     return resolveCharacterCompetency(character, agent.competencyOverride);
 }
 

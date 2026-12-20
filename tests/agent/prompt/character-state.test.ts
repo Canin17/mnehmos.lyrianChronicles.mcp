@@ -11,8 +11,8 @@ import { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 // P12.1 — the Lyrian Chronicles v0.13.3 character sheet branch of
-// buildCharacterStateSlice. The legacy 5e branch keeps its own coverage in
-// tests/agent/prompt/character_state.test.ts (Remove in Phase 12.4).
+// buildCharacterStateSlice. P12.4 cut the legacy 5e fallback branch:
+// unmigrated rows render no sheet (pinned below).
 
 const TEST_DB = 'test-char-state-lyrian.db';
 
@@ -64,7 +64,7 @@ function lyrianChar(id: string, overrides: Partial<Character> = {}): Character {
     } as Character;
 }
 
-/** A legacy 5e row (no mainStats) — the @deprecated fallback branch. */
+/** A legacy 5e row (no mainStats) — renders no sheet since P12.4. */
 function legacyChar(id: string, overrides: Partial<Character> = {}): Character {
     return {
         id,
@@ -286,15 +286,9 @@ describe('buildCharacterStateSlice — Lyrian Chronicles v0.13.3 sheet', () => {
         expect(slice).toContain('Burden: 6/10');
     });
 
-    it('falls back to the legacy 5e sheet when the character has no mainStats', () => {
+    it('renders no sheet for a legacy 5e row (no mainStats)', () => {
         deps.characterRepo.create(legacyChar('c1'));
-        const slice = buildCharacterStateSlice('c1', deps)!;
-        // @deprecated Remove in Phase 12.4 — pure 5e rows keep the old sheet.
-        expect(slice).toContain('HP: 32/45');
-        expect(slice).toContain('AC: 16');
-        expect(slice).toContain('STR 12 (+1)');
-        expect(slice).toContain('level 5');
-        expect(slice).not.toContain('Evasion:');
-        expect(slice).not.toContain('Spirit Core:');
+        // P12.4 cut the 5e fallback branch — unmigrated rows get null.
+        expect(buildCharacterStateSlice('c1', deps)).toBeNull();
     });
 });

@@ -5,15 +5,17 @@
  * An LLM can spawn a full encounter with just: { preset: "goblin_ambush" }
  *
  * Usage:
- *   getEncounterPreset('goblin_ambush') -> full encounter config
+ *   ENCOUNTER_PRESETS['goblin_ambush'] -> full encounter config
  *   scaleEncounter(preset, partyLevel, partySize) -> adjusted for difficulty
  *
  * Lyrian Chronicles v0.13.3 (P11.2): the Lyrian section below adds the
  * party-balance budget calculator (RB "Making Enemies": 1 PC = 1 Heroic =
  * 4 Grunts; 1 Boss = 4 PCs), the canonical LYRIAN_ENCOUNTER_PRESETS
  * roster (Fort Caen module verbatim + staples across Danger F-C) and the
- * lookup/evaluation helpers. The legacy 5e section above stays intact
- * (@deprecated, Remove in Phase 12.4) until the 5e surface is cut.
+ * lookup/evaluation helpers. P12.4 audit: the legacy 5e section's
+ * zero-caller helpers (getEncounterPreset, getEncountersByDifficulty,
+ * getRandomEncounter) were removed; the rest stays until spawn-manage.ts's
+ * 5e spawn path migrates.
  *
  * @module data/encounter-presets
  */
@@ -30,7 +32,8 @@ import {
 
 /**
  * Participant in an encounter preset
- * @deprecated Remove in Phase 12.4 — superseded by LyrianEncounterParticipant (P11.2).
+ * @deprecated Superseded by LyrianEncounterParticipant (P11.2). Kept at P12.4:
+ * EncounterPreset.participants shape (spawn-manage.ts).
  */
 export interface EncounterParticipant {
     template: string;       // Creature template (e.g., "goblin:archer")
@@ -41,7 +44,8 @@ export interface EncounterParticipant {
 
 /**
  * Terrain configuration for an encounter
- * @deprecated Remove in Phase 12.4 — legacy 5e terrain shape (P11.2).
+ * @deprecated Legacy 5e terrain shape (P11.2). Kept at P12.4:
+ * EncounterPreset.terrain shape (spawn-manage.ts).
  */
 export interface EncounterTerrain {
     obstacles?: string[];           // Blocking terrain "x,y"
@@ -52,7 +56,8 @@ export interface EncounterTerrain {
 
 /**
  * Complete encounter preset
- * @deprecated Remove in Phase 12.4 — superseded by LyrianEncounterPreset (P11.2).
+ * @deprecated Superseded by LyrianEncounterPreset (P11.2). Kept at P12.4:
+ * spawn-manage.ts spawn_encounter 5e path.
  */
 export interface EncounterPreset {
     id: string;
@@ -73,7 +78,8 @@ export interface EncounterPreset {
 
 /**
  * D&D 5e SRD encounter presets.
- * @deprecated Remove in Phase 12.4 — superseded by LYRIAN_ENCOUNTER_PRESETS (P11.2).
+ * @deprecated Superseded by LYRIAN_ENCOUNTER_PRESETS (P11.2). Kept at P12.4:
+ * spawn-manage.ts spawn_encounter 5e path.
  */
 export const ENCOUNTER_PRESETS: Record<string, EncounterPreset> = {
     goblin_ambush: {
@@ -579,33 +585,18 @@ export const ENCOUNTER_PRESETS: Record<string, EncounterPreset> = {
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Get an encounter preset by ID
- * @deprecated Remove in Phase 12.4 — superseded by getLyrianEncounterPreset (P11.2).
- */
-export function getEncounterPreset(id: string): EncounterPreset | null {
-    const normalized = id.toLowerCase().replace(/[\s-]/g, '_');
-    return ENCOUNTER_PRESETS[normalized] || null;
-}
-
-/**
  * List all encounter presets
- * @deprecated Remove in Phase 12.4 — superseded by listLyrianEncounterPresets (P11.2).
+ * @deprecated Superseded by listLyrianEncounterPresets (P11.2). Kept at P12.4:
+ * spawn-manage.ts list_presets.
  */
 export function listEncounterPresets(): string[] {
     return Object.keys(ENCOUNTER_PRESETS);
 }
 
 /**
- * Get encounters by difficulty
- * @deprecated Remove in Phase 12.4 — legacy 5e surface (P11.2).
- */
-export function getEncountersByDifficulty(difficulty: EncounterPreset['difficulty']): EncounterPreset[] {
-    return Object.values(ENCOUNTER_PRESETS).filter(e => e.difficulty === difficulty);
-}
-
-/**
  * Get encounters by tag
- * @deprecated Remove in Phase 12.4 — legacy 5e surface (P11.2).
+ * @deprecated Legacy 5e surface (P11.2). Kept at P12.4:
+ * spawn-manage.ts encounter selection by tag.
  */
 export function getEncountersByTag(tag: string): EncounterPreset[] {
     const normalizedTag = tag.toLowerCase();
@@ -616,8 +607,8 @@ export function getEncountersByTag(tag: string): EncounterPreset[] {
 
 /**
  * Get encounters suitable for a party level
- * @deprecated Remove in Phase 12.4 — Lyrian encounters scale by party
- * Spirit Core, not 5e level (P11.2).
+ * @deprecated Lyrian encounters scale by party Spirit Core, not 5e level
+ * (P11.2). Kept at P12.4: spawn-manage.ts encounter selection by level.
  */
 export function getEncountersForLevel(level: number): EncounterPreset[] {
     return Object.values(ENCOUNTER_PRESETS).filter(e =>
@@ -628,8 +619,9 @@ export function getEncountersForLevel(level: number): EncounterPreset[] {
 /**
  * Scale an encounter for party size/level
  * Returns a modified copy with adjusted creature counts
- * @deprecated Remove in Phase 12.4 — Lyrian encounters scale through
- * calculateLyrianEncounterBudget (P11.2).
+ * @deprecated Lyrian encounters scale through
+ * calculateLyrianEncounterBudget (P11.2). Kept at P12.4:
+ * spawn-manage.ts 5e encounter scaling.
  */
 export function scaleEncounter(
     preset: EncounterPreset,
@@ -662,41 +654,6 @@ export function scaleEncounter(
     }
 
     return scaledPreset;
-}
-
-/**
- * Get a random encounter for the given criteria
- * @deprecated Remove in Phase 12.4 — legacy 5e surface (P11.2).
- */
-export function getRandomEncounter(options?: {
-    difficulty?: EncounterPreset['difficulty'];
-    level?: number;
-    tags?: string[];
-}): EncounterPreset | null {
-    let candidates = Object.values(ENCOUNTER_PRESETS);
-
-    if (options?.difficulty) {
-        candidates = candidates.filter(e => e.difficulty === options.difficulty);
-    }
-
-    if (options?.level) {
-        candidates = candidates.filter(e =>
-            options.level! >= e.recommendedLevel.min &&
-            options.level! <= e.recommendedLevel.max
-        );
-    }
-
-    if (options?.tags && options.tags.length > 0) {
-        candidates = candidates.filter(e =>
-            options.tags!.some(tag =>
-                e.tags.some(t => t.toLowerCase() === tag.toLowerCase())
-            )
-        );
-    }
-
-    if (candidates.length === 0) return null;
-
-    return candidates[Math.floor(Math.random() * candidates.length)];
 }
 
 // ═══════════════════════════════════════════════════════════════════════════

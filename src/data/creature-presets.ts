@@ -4,8 +4,10 @@
  *
  * Legacy 5e section: pre-configured creature stat blocks for common
  * monsters; reduce token overhead by ~90% vs manual specification.
- * @deprecated Remove in Phase 12.4 — encounter-presets.ts, spawn-manage.ts
- * and combat-handlers.ts keep compiling until P11.2 / P12.4.
+ * P12.4 audit: listCreatureVariants removed (zero callers). The rest stays
+ * until the 5e surfaces migrate — combat-handlers.ts reads CREATURE_PRESETS,
+ * combat-manage.ts / spawn-manage.ts read expandCreatureTemplate,
+ * listAllTemplates and listCreaturePresets.
  *
  * Lyrian section: LYRIAN_ENEMY_PRESETS (Fort Caen module verbatim + staples),
  * lookup helpers, and generateLyrianEnemy (Party Spirit Core scaling).
@@ -31,7 +33,8 @@ import { normalizeInput, similarity } from '../utils/fuzzy-enum.js';
 
 /**
  * Partial character data for presets - id, createdAt, updatedAt generated on use
- * @deprecated Remove in Phase 12.4 — superseded by the Lyrian enemy template API (P11.1).
+ * @deprecated Superseded by the Lyrian enemy template API (P11.1). Kept at P12.4:
+ * types CREATURE_PRESETS / expandCreatureTemplate (combat-manage, spawn-manage).
  */
 export interface CreaturePreset {
     name: string;
@@ -92,7 +95,8 @@ interface CreatureVariant {
 
 /**
  * D&D 5e SRD creature presets.
- * @deprecated Remove in Phase 12.4 — superseded by LYRIAN_ENEMY_PRESETS / generateLyrianEnemy (P11.1).
+ * @deprecated Superseded by LYRIAN_ENEMY_PRESETS / generateLyrianEnemy (P11.1).
+ * Kept at P12.4: combat-handlers.ts quick-spawn still reads it.
  */
 export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     // ─────────────────────────────────────────────────────────────────────────
@@ -848,7 +852,8 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
 
 /**
  * D&D 5e SRD creature variants.
- * @deprecated Remove in Phase 12.4 — Lyrian templates carry no variant layer (P11.1).
+ * @deprecated Lyrian templates carry no variant layer (P11.1). Kept at P12.4:
+ * expandCreatureTemplate / listAllTemplates variant layer.
  */
 export const CREATURE_VARIANTS: Record<string, Record<string, CreatureVariant>> = {
     goblin: {
@@ -1019,7 +1024,8 @@ export const CREATURE_VARIANTS: Record<string, Record<string, CreatureVariant>> 
 
 /**
  * Get a raw creature preset by name
- * @deprecated Remove in Phase 12.4 — superseded by getLyrianEnemyPreset (P11.1).
+ * @deprecated Superseded by getLyrianEnemyPreset (P11.1). Kept at P12.4:
+ * expandCreatureTemplate base lookup.
  */
 export function getCreaturePreset(name: string): CreaturePreset | null {
     const normalized = name.toLowerCase().replace(/[\s-]/g, '_');
@@ -1028,7 +1034,8 @@ export function getCreaturePreset(name: string): CreaturePreset | null {
 
 /**
  * Parse a creature template string like "goblin:archer" or just "goblin"
- * @deprecated Remove in Phase 12.4 — superseded by the Lyrian template API (P11.1).
+ * @deprecated Superseded by the Lyrian template API (P11.1). Kept at P12.4:
+ * expandCreatureTemplate template parsing.
  */
 export function parseCreatureTemplate(template: string): { base: string; variant?: string } {
     const [base, variant] = template.toLowerCase().split(':');
@@ -1037,7 +1044,8 @@ export function parseCreatureTemplate(template: string): { base: string; variant
 
 /**
  * Expand a creature template into a full preset with variant applied
- * @deprecated Remove in Phase 12.4 — superseded by generateLyrianEnemy (P11.1).
+ * @deprecated Superseded by generateLyrianEnemy (P11.1). Kept at P12.4:
+ * combat-manage.ts + spawn-manage.ts 5e spawn paths.
  */
 export function expandCreatureTemplate(template: string, nameOverride?: string): CreaturePreset | null {
     const { base, variant } = parseCreatureTemplate(template);
@@ -1097,25 +1105,17 @@ export function expandCreatureTemplate(template: string, nameOverride?: string):
 
 /**
  * List all available creature presets
- * @deprecated Remove in Phase 12.4 — superseded by listLyrianEnemyPresets (P11.1).
+ * @deprecated Superseded by listLyrianEnemyPresets (P11.1). Kept at P12.4:
+ * spawn-manage.ts list_presets.
  */
 export function listCreaturePresets(): string[] {
     return Object.keys(CREATURE_PRESETS);
 }
 
 /**
- * List all variants for a creature
- * @deprecated Remove in Phase 12.4 — Lyrian templates carry no variant layer (P11.1).
- */
-export function listCreatureVariants(creatureName: string): string[] {
-    const normalized = creatureName.toLowerCase().replace(/[\s-]/g, '_');
-    const variants = CREATURE_VARIANTS[normalized];
-    return variants ? Object.keys(variants) : [];
-}
-
-/**
  * Get all available templates (base and variants) as strings
- * @deprecated Remove in Phase 12.4 — superseded by searchLyrianEnemyPresets (P11.1).
+ * @deprecated Superseded by searchLyrianEnemyPresets (P11.1). Kept at P12.4:
+ * combat-manage.ts quick-spawn template list.
  */
 export function listAllTemplates(): string[] {
     const templates: string[] = [];
@@ -1153,9 +1153,10 @@ export function listAllTemplates(): string[] {
 //     two-value Dodge/Guard notation, "Fooker's" ability names, and the
 //     Tactician's printed Guard 7/14 are all preserved as printed).
 //
-// The legacy 5e section above stays intact (@deprecated, Remove in Phase
-// 12.4) so encounter-presets.ts / spawn-manage.ts / combat-handlers.ts and
-// their tests keep compiling and passing until P11.2 / P12.4.
+// The legacy 5e section above survives the P12.4 strip (only
+// listCreatureVariants was removed) so spawn-manage.ts / combat-manage.ts /
+// combat-handlers.ts and their tests keep compiling until the 5e surfaces
+// migrate.
 // ═══════════════════════════════════════════════════════════════════════════
 
 // ─────────────────────────────────────────────────────────────────────────────

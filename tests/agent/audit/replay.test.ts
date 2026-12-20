@@ -23,7 +23,7 @@ function char(id: string): Character {
     return {
         id,
         name: 'Kara',
-        stats: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+        subStats: { fitness: 3, cunning: 3, reason: 10, awareness: 3, presence: 3 },
         hp: 20,
         maxHp: 20,
         ac: 15,

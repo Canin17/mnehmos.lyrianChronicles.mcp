@@ -3,6 +3,7 @@ import { resolve } from 'path';
 import {
     resolveCompetency,
     resolveCharacterCompetency,
+    type CompetencySubject,
     loadCompetencyLadder,
     spiritCoreTier,
     SPIRIT_CORE_ASCENDANT_THRESHOLD,
@@ -110,10 +111,9 @@ describe('Spirit Core tier modifier', () => {
 });
 
 describe('character-based competency resolution', () => {
-    it('uses Lyrian subStats.reason and ignores legacy stats.int', () => {
+    it('uses Lyrian subStats.reason as the sole ladder input', () => {
         expect(resolveCharacterCompetency({
-            subStats: { reason: 9 },
-            stats: { int: 3 }
+            subStats: { reason: 9 }
         })).toMatchObject({
             reason: 9,
             model: 'o3',
@@ -133,18 +133,20 @@ describe('character-based competency resolution', () => {
         });
     });
 
-    it('falls back to legacy 5e stats.int only when subStats is absent', () => {
-        expect(resolveCharacterCompetency({ stats: { int: 7 } })).toMatchObject({
-            reason: 7,
-            model: 'gpt-4.1-mini',
-            source: 'stat_derived'
+    it('ignores legacy 5e stats.int — the P12.4 fallback is gone', () => {
+        // A stats-only (unmigrated) row no longer lifts the rung.
+        const legacyRow: CompetencySubject & { stats?: { int?: number } } = { stats: { int: 7 } };
+        expect(resolveCharacterCompetency(legacyRow)).toMatchObject({
+            reason: 0,
+            tier: 'reasonless',
+            model: 'babbage-002'
         });
-        // A Lyrian character with subStats present never reads stats.int,
-        // even when the legacy INT is higher.
-        expect(resolveCharacterCompetency({
+        // subStats still wins outright, even against a higher legacy INT.
+        const mixedRow: CompetencySubject & { stats?: { int?: number } } = {
             subStats: { reason: 4 },
             stats: { int: 20 }
-        })).toMatchObject({
+        };
+        expect(resolveCharacterCompetency(mixedRow)).toMatchObject({
             reason: 4,
             model: 'gpt-oss-20b'
         });

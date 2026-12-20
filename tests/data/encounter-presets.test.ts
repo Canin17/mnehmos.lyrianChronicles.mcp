@@ -1,14 +1,11 @@
 import {
     ENCOUNTER_PRESETS,
-    getEncounterPreset,
     listEncounterPresets,
-    getEncountersByDifficulty,
     getEncountersByTag,
     getEncountersForLevel,
     scaleEncounter,
-    getRandomEncounter,
 } from '../../src/data/encounter-presets';
-import { getCreaturePreset, expandCreatureTemplate } from '../../src/data/creature-presets';
+import { expandCreatureTemplate } from '../../src/data/creature-presets';
 
 describe('encounter-presets', () => {
     describe('ENCOUNTER_PRESETS', () => {
@@ -64,47 +61,12 @@ describe('encounter-presets', () => {
         });
     });
 
-    describe('getEncounterPreset', () => {
-        it('should return preset by exact ID', () => {
-            const preset = getEncounterPreset('goblin_ambush');
-            expect(preset).not.toBeNull();
-            expect(preset?.name).toBe('Goblin Ambush');
-        });
-
-        it('should normalize spaces and hyphens', () => {
-            const preset1 = getEncounterPreset('goblin-ambush');
-            const preset2 = getEncounterPreset('goblin ambush');
-            expect(preset1).not.toBeNull();
-            expect(preset2).not.toBeNull();
-            expect(preset1?.id).toBe(preset2?.id);
-        });
-
-        it('should return null for unknown preset', () => {
-            const preset = getEncounterPreset('nonexistent_encounter');
-            expect(preset).toBeNull();
-        });
-    });
-
     describe('listEncounterPresets', () => {
         it('should return array of preset IDs', () => {
             const presets = listEncounterPresets();
             expect(presets).toContain('goblin_ambush');
             expect(presets).toContain('tavern_brawl');
             expect(presets).toContain('dragon_wyrmling_lair');
-        });
-    });
-
-    describe('getEncountersByDifficulty', () => {
-        it('should filter by easy difficulty', () => {
-            const easy = getEncountersByDifficulty('easy');
-            expect(easy.length).toBeGreaterThan(0);
-            expect(easy.every(e => e.difficulty === 'easy')).toBe(true);
-        });
-
-        it('should filter by deadly difficulty', () => {
-            const deadly = getEncountersByDifficulty('deadly');
-            expect(deadly.length).toBeGreaterThan(0);
-            expect(deadly.every(e => e.difficulty === 'deadly')).toBe(true);
         });
     });
 
@@ -149,7 +111,7 @@ describe('encounter-presets', () => {
 
     describe('scaleEncounter', () => {
         it('should not modify original preset', () => {
-            const original = getEncounterPreset('goblin_ambush')!;
+            const original = ENCOUNTER_PRESETS['goblin_ambush'];
             const originalCount = original.participants.length;
 
             const scaled = scaleEncounter(original, 3, 6);
@@ -159,21 +121,21 @@ describe('encounter-presets', () => {
         });
 
         it('should add minions for larger parties', () => {
-            const preset = getEncounterPreset('goblin_ambush')!;
+            const preset = ENCOUNTER_PRESETS['goblin_ambush'];
             const scaled = scaleEncounter(preset, 3, 6); // 6 players instead of 4
 
             expect(scaled.participants.length).toBeGreaterThan(preset.participants.length);
         });
 
         it('should not add minions for 4-player party', () => {
-            const preset = getEncounterPreset('goblin_ambush')!;
+            const preset = ENCOUNTER_PRESETS['goblin_ambush'];
             const scaled = scaleEncounter(preset, 3, 4);
 
             expect(scaled.participants.length).toBe(preset.participants.length);
         });
 
         it('should not scale boss creatures', () => {
-            const preset = getEncounterPreset('goblin_lair')!;
+            const preset = ENCOUNTER_PRESETS['goblin_lair'];
             const bossCount = preset.participants.filter(p => p.template.includes('boss')).length;
 
             const scaled = scaleEncounter(preset, 3, 8);
@@ -183,46 +145,9 @@ describe('encounter-presets', () => {
         });
     });
 
-    describe('getRandomEncounter', () => {
-        it('should return a preset when no options provided', () => {
-            const encounter = getRandomEncounter();
-            expect(encounter).not.toBeNull();
-        });
-
-        it('should filter by difficulty', () => {
-            const encounter = getRandomEncounter({ difficulty: 'easy' });
-            expect(encounter).not.toBeNull();
-            expect(encounter?.difficulty).toBe('easy');
-        });
-
-        it('should filter by level', () => {
-            const encounter = getRandomEncounter({ level: 1 });
-            expect(encounter).not.toBeNull();
-            if (encounter) {
-                expect(encounter.recommendedLevel.min).toBeLessThanOrEqual(1);
-                expect(encounter.recommendedLevel.max).toBeGreaterThanOrEqual(1);
-            }
-        });
-
-        it('should filter by tag', () => {
-            const encounter = getRandomEncounter({ tags: ['undead'] });
-            expect(encounter).not.toBeNull();
-            expect(encounter?.tags.some(t => t.toLowerCase() === 'undead')).toBe(true);
-        });
-
-        it('should return null when no matches', () => {
-            const encounter = getRandomEncounter({
-                difficulty: 'deadly',
-                level: 20,
-                tags: ['nonexistent-tag-12345']
-            });
-            expect(encounter).toBeNull();
-        });
-    });
-
     describe('specific encounters', () => {
         it('goblin_ambush should have archers in back', () => {
-            const preset = getEncounterPreset('goblin_ambush')!;
+            const preset = ENCOUNTER_PRESETS['goblin_ambush'];
             const archers = preset.participants.filter(p => p.template.includes('archer'));
             const warriors = preset.participants.filter(p => p.template.includes('warrior'));
 
@@ -237,19 +162,19 @@ describe('encounter-presets', () => {
         });
 
         it('tavern_brawl should have tables as obstacles', () => {
-            const preset = getEncounterPreset('tavern_brawl')!;
+            const preset = ENCOUNTER_PRESETS['tavern_brawl'];
             expect(preset.terrain?.obstacles?.length).toBeGreaterThan(0);
             expect(preset.tags).toContain('tavern');
         });
 
         it('troll_bridge should have water terrain', () => {
-            const preset = getEncounterPreset('troll_bridge')!;
+            const preset = ENCOUNTER_PRESETS['troll_bridge'];
             expect(preset.terrain?.water?.length).toBeGreaterThan(0);
             expect(preset.participants.length).toBe(1); // Solo troll
         });
 
         it('dragon_wyrmling_lair should be deadly difficulty', () => {
-            const preset = getEncounterPreset('dragon_wyrmling_lair')!;
+            const preset = ENCOUNTER_PRESETS['dragon_wyrmling_lair'];
             expect(preset.difficulty).toBe('deadly');
             expect(preset.tags).toContain('dragon');
         });

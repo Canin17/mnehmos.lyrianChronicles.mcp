@@ -6,7 +6,6 @@ import {
     expandCreatureTemplate,
     parseCreatureTemplate,
     listCreaturePresets,
-    listCreatureVariants,
     listAllTemplates,
     CREATURE_PRESETS
 } from '../../src/data/creature-presets.js';
@@ -109,21 +108,6 @@ describe('Creature Presets', () => {
             expect(creatures).toContain('goblin');
             expect(creatures).toContain('skeleton');
             expect(creatures).toContain('wolf');
-        });
-    });
-
-    describe('listCreatureVariants', () => {
-        it('lists variants for goblin', () => {
-            const variants = listCreatureVariants('goblin');
-            expect(variants).toContain('warrior');
-            expect(variants).toContain('archer');
-            expect(variants).toContain('boss');
-            expect(variants).toContain('shaman');
-        });
-
-        it('returns empty array for creature without variants', () => {
-            const variants = listCreatureVariants('ogre');
-            expect(variants).toEqual([]);
         });
     });
 
