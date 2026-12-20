@@ -348,10 +348,10 @@ describe('improvisation_manage — Lyrian stunting (P7.6)', () => {
         expect(data.targets[1].damageModifiers).toEqual([{ kind: 'resistance', detail: 'acid' }]);
         expect(data.targets[2].damage).toBe(data.damage * 2);
         expect(data.targets[2].damageModifiers).toEqual([{ kind: 'vulnerability', detail: 'acid' }]);
-        // HP commits follow the modified damage.
+        // HP commits follow the modified damage; the engine clamps committed HP at 0.
         expect(data.targets[0].hpAfter).toBe(20);
         expect(data.targets[1].hpAfter).toBe(20 - Math.floor(data.damage / 2));
-        expect(data.targets[2].hpAfter).toBe(20 - data.damage * 2);
+        expect(data.targets[2].hpAfter).toBe(Math.max(0, 20 - data.damage * 2));
     });
 
     it('lets true damage bypass non-true modifiers', async () => {
@@ -596,7 +596,8 @@ describe('improvisation_manage — Lyrian stunting (P7.6)', () => {
         expect(first.roll).toBe(second.roll);
         expect(first.total).toBe(second.total);
         expect(first.damage).toBe(second.damage);
-        // The second commit stacks on the first (same deterministic damage).
-        expect(second.targets[0].hpAfter).toBe(first.targets[0].hpAfter - first.damage);
+        // The second commit stacks on the first (same deterministic damage);
+        // hpAfter is clamped at 0 like the engine.
+        expect(second.targets[0].hpAfter).toBe(Math.max(0, first.targets[0].hpAfter - first.damage));
     });
 });
