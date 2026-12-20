@@ -787,4 +787,106 @@ describe('inventory_manage consolidated tool', () => {
             expect(text).toContain('<!-- INVENTORY_MANAGE_JSON');
         });
     });
+
+    describe('Lyrian PC capacity and armor/shield slots (BUG-02, BUG-04)', () => {
+        let lyrianCharId: string;
+
+        beforeEach(() => {
+            const db = getDb(':memory:');
+            const charRepo = new CharacterRepository(db);
+            lyrianCharId = randomUUID();
+            const now = new Date().toISOString();
+            charRepo.create({
+                id: lyrianCharId,
+                name: 'Garrick Vance',
+                characterType: 'pc',
+                hp: 70,
+                maxHp: 70,
+                mana: 12,
+                maxMana: 12,
+                mainStats: { power: 6, focus: 3, agility: 4, toughness: 5 },
+                subStats: { fitness: 5, cunning: 2, reason: 2, awareness: 4, presence: 3 },
+                unitTier: 'pc',
+                spiritCore: 400,
+                createdAt: now,
+                updatedAt: now
+            } as any);
+        });
+
+        it('allows giving items to pure Lyrian PCs without hitting a 0/0 weight-capacity wall', async () => {
+            const res = parseResult(await handleInventoryManage({
+                action: 'give',
+                characterId: lyrianCharId,
+                itemId: testItemId,
+                quantity: 1
+            }, ctx));
+            expect(res.success).toBe(true);
+
+            const detailed = parseResult(await handleInventoryManage({
+                action: 'get_detailed',
+                characterId: lyrianCharId
+            }, ctx));
+            expect(detailed.capacity).toBe(100);
+        });
+
+        it('equips Lyrian Medium Armor and Shield simultaneously without stamping legacy AC', async () => {
+            const armorRes = parseItemResult(await handleItemManage({
+                action: 'materialize',
+                sourceKey: 'armor--medium-'
+            }, ctx));
+            const shieldRes = parseItemResult(await handleItemManage({
+                action: 'materialize',
+                sourceKey: 'shield'
+            }, ctx));
+            const armorId = armorRes.item.id;
+            const shieldId = shieldRes.item.id;
+
+            await handleInventoryManage({ action: 'give', characterId: lyrianCharId, itemId: armorId, quantity: 1 }, ctx);
+            await handleInventoryManage({ action: 'give', characterId: lyrianCharId, itemId: shieldId, quantity: 1 }, ctx);
+
+            const equipArmor = parseResult(await handleInventoryManage({
+                action: 'equip',
+                characterId: lyrianCharId,
+                itemId: armorId,
+                slot: 'armor'
+            }, ctx));
+            expect(equipArmor.success).toBe(true);
+            expect(equipArmor.acChange).toBeNull();
+
+            // Shield must reject armor slot and equip cleanly in offhand.
+            const badShield = parseResult(await handleInventoryManage({
+                action: 'equip',
+                characterId: lyrianCharId,
+                itemId: shieldId,
+                slot: 'armor'
+            }, ctx));
+            expect(badShield.error).toBeDefined();
+            expect(badShield.message).toContain('offhand');
+
+            const equipShield = parseResult(await handleInventoryManage({
+                action: 'equip',
+                characterId: lyrianCharId,
+                itemId: shieldId,
+                slot: 'offhand'
+            }, ctx));
+            expect(equipShield.success).toBe(true);
+            expect(equipShield.slot).toBe('offhand');
+            expect(equipShield.acChange).toBeNull();
+
+            const detailed = parseResult(await handleInventoryManage({
+                action: 'get_detailed',
+                characterId: lyrianCharId
+            }, ctx));
+            const equippedSlots = detailed.inventory
+                .filter((i: any) => i.equipped)
+                .map((i: any) => ({ id: i.item.id, slot: i.slot }));
+            expect(equippedSlots).toEqual(expect.arrayContaining([
+                { id: armorId, slot: 'armor' },
+                { id: shieldId, slot: 'offhand' }
+            ]));
+
+            const stored = new CharacterRepository(getDb(':memory:')).findById(lyrianCharId);
+            expect(stored?.ac).toBeUndefined();
+        });
+    });
 });

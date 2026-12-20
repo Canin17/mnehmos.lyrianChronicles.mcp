@@ -1,4 +1,4 @@
-import { handleLoadToolSchema } from '../../src/server/meta-tools';
+import { handleLoadToolSchema, handleLoadToolSchemaMcp } from '../../src/server/meta-tools';
 import { buildConsolidatedRegistry } from '../../src/server/consolidated-registry';
 
 describe('meta-tools schema surfaces', () => {
@@ -150,5 +150,19 @@ describe('load_tool_schema summary format', () => {
         for (const internal of ['pipe', 'transform', 'default', 'prefault', 'optional', 'nullable', 'int', 'custom']) {
             expect(kinds.has(internal), `summary exposes zod internal kind "${internal}"`).toBe(false);
         }
+    });
+
+    it('wraps load_tool_schema responses in MCP content blocks (BUG-10)', async () => {
+        const ok = await handleLoadToolSchemaMcp({ toolName: 'character_manage' });
+        expect(ok.isError).toBeUndefined();
+        expect(ok.content).toHaveLength(1);
+        expect(ok.content[0].type).toBe('text');
+        const parsed = JSON.parse(ok.content[0].text);
+        expect(parsed.toolName).toBe('character_manage');
+        expect(parsed.actionSchemas.create.required).toEqual(expect.arrayContaining(['action', 'name']));
+
+        const err = await handleLoadToolSchemaMcp({ toolName: 'not_a_real_tool' });
+        expect(err.isError).toBe(true);
+        expect(JSON.parse(err.content[0].text).error).toContain('Unknown tool');
     });
 });

@@ -7,6 +7,7 @@ import {
     searchLyrianCatalog,
 } from '../content/lyrian-catalog.js';
 import type { LyrianItem } from '../content/lyrian-catalog.schema.js';
+import { classifyLyrianArmorItem } from '../engine/lyrian/armor.js';
 
 /**
  * Lyrian Chronicles v0.13.3 item service (P8.1) — search, lookup, and
@@ -73,6 +74,14 @@ export function lyrianItemId(slug: string): string {
 export function toEngineLyrianItem(sourceItem: LyrianItem, timestamp = new Date().toISOString()): Item {
     const provenance = getLyrianItemProvenance();
     const type = lyrianEngineItemType(sourceItem);
+    const armorClassification = type === 'armor'
+        ? classifyLyrianArmorItem({ name: sourceItem.name, type })
+        : null;
+    const armorProps: Record<string, unknown> = armorClassification?.kind === 'shield'
+        ? { armorType: armorClassification.armorType, equipSlots: ['offhand'] }
+        : armorClassification?.kind === 'armor'
+            ? { armorType: armorClassification.armorType }
+            : {};
     return {
         id: lyrianItemId(sourceItem.slug),
         name: sourceItem.name,
@@ -97,6 +106,7 @@ export function toEngineLyrianItem(sourceItem: LyrianItem, timestamp = new Date(
             provider: provenance.provider,
             rulesVersion: provenance.rulesVersion,
             packHash: provenance.packHash,
+            ...armorProps,
         },
         createdAt: timestamp,
         updatedAt: timestamp,

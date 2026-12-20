@@ -14,12 +14,16 @@ export interface McpResponse {
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { PartyRepository } from '../../storage/repos/party.repo.js';
 import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
 import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { PoiRepository } from '../../storage/repos/poi.repo.js';
 import { SessionContext } from '../types.js';
 import { CombatEngine, CombatParticipant } from '../../engine/combat/engine.js';
+import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
+import { extractEquippedArmorLoadout } from '../../engine/lyrian/armor.js';
+import { getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
 import { getCombatManager } from '../state/combat-manager.js';
 // generateEncounterMap removed - using local simple renderer
 import {
@@ -1556,17 +1560,96 @@ async function handleSpawnLyrianEncounter(input: SpawnManageInput, ctx: SessionC
         }
     }
 
-    // Add party members if provided (Lyrian PCs keep their own sheets; the
-    // party query does not join main_stats_json, so initiative falls back to
-    // the legacy DEX modifier when no 5e stats exist).
+    // Add party members if provided. Pure Lyrian PCs derive initiative,
+    // defenses, and AP/RP/speed from main_stats_json + equipped armor/shield;
+    // legacy 5e PCs fall back to their DEX modifier.
     if (input.partyId) {
         const party = partyRepo.getPartyWithMembers(input.partyId);
         if (party && party.members) {
+            const inventoryRepo = new InventoryRepository(getDb());
             const positions = input.partyPositions || [];
             for (let i = 0; i < party.members.length; i++) {
                 const member = party.members[i];
                 const char = member.character;
                 const pos = positions[i] ? parsePosition(positions[i]) : { x: 8 + i * 2, y: 11 };
+                const fullChar = charRepo.findById(char.id);
+                const mainStats = fullChar?.mainStats ?? char.mainStats;
+
+                if (mainStats) {
+                    const equippedItems = inventoryRepo.getInventoryWithDetails(char.id).items;
+                    const loadout = extractEquippedArmorLoadout(equippedItems);
+                    const astra = getAstraCorruptionEffects(fullChar?.astraCorruptionLevel ?? 0);
+                    const injuryTypes = new Set((fullChar?.injuries ?? []).map((injury) => injury.type));
+                    const conditionNames = new Set(
+                        (fullChar?.conditions ?? []).map((condition) => condition.name.trim().toLowerCase()),
+                    );
+                    const primaryPenalty = astra.primaryStatPenalty;
+                    const derived = computeLyrianDerivedStats({
+                        ...mainStats,
+                        ...(fullChar?.subStats ?? { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 }),
+                        unitTier: fullChar?.unitTier,
+                        spiritCore: fullChar?.spiritCore ?? 0,
+                        starvationLevel: fullChar?.starvationLevel ?? 0,
+                        astraCorruptionLevel: fullChar?.astraCorruptionLevel ?? 0,
+                        equipmentGuard: loadout.equipmentGuard,
+                        armorEvasionPenalty: loadout.armorEvasionPenalty,
+                        armorInitPenalty: loadout.armorInitPenalty,
+                        armorBlockValue: loadout.armorBlockValue,
+                        shieldBlockBonus: loadout.shieldBlockBonus,
+                        armorProficient: loadout.armorProficient,
+                        headInjury: injuryTypes.has('head'),
+                        muscleInjury: injuryTypes.has('muscle'),
+                        legInjury: injuryTypes.has('leg'),
+                        footInjury: injuryTypes.has('foot'),
+                        woundInjury: injuryTypes.has('wound'),
+                        eyeInjury: injuryTypes.has('eye'),
+                        mainHandInjury: injuryTypes.has('main_hand'),
+                        offHandInjury: injuryTypes.has('off_hand'),
+                        shaken: conditionNames.has('shaken'),
+                        weakened: conditionNames.has('weakened') || astra.weakened,
+                        isRooted: conditionNames.has('rooted') || conditionNames.has('root'),
+                        isSlowed: conditionNames.has('slow') || conditionNames.has('slowed'),
+                        statModifiers: primaryPenalty !== 0 ? {
+                            power: [{ kind: 'flat', value: primaryPenalty }],
+                            focus: [{ kind: 'flat', value: primaryPenalty }],
+                            agility: [{ kind: 'flat', value: primaryPenalty }],
+                            toughness: [{ kind: 'flat', value: primaryPenalty }],
+                        } : undefined,
+                    });
+
+                    participants.push({
+                        id: char.id,
+                        name: char.name,
+                        hp: fullChar?.hp ?? char.hp,
+                        maxHp: fullChar?.maxHp ?? char.maxHp,
+                        initiativeBonus: derived.initiativeBonus,
+                        isEnemy: false,
+                        conditions: [],
+                        position: pos,
+                        size: 'medium',
+                        movementSpeed: derived.speed,
+                        movementRemaining: derived.speed,
+                        unitTier: fullChar?.unitTier ?? 'pc',
+                        mainStats,
+                        ap: derived.maxAp,
+                        maxAp: derived.maxAp,
+                        rp: derived.maxRp,
+                        maxRp: derived.maxRp,
+                        mana: fullChar?.mana ?? derived.maxMana,
+                        maxMana: fullChar?.maxMana || derived.maxMana,
+                        evasion: derived.evasion,
+                        dodgeEvasion: derived.dodgeEvasion,
+                        guard: derived.guard,
+                        blockGuard: derived.blockGuard,
+                        potency: derived.potency,
+                        speed: derived.speed,
+                        resistances: fullChar?.resistances ?? [],
+                        vulnerabilities: fullChar?.vulnerabilities ?? [],
+                        immunities: fullChar?.immunities ?? []
+                    });
+                    continue;
+                }
+
                 const dexMod = typeof char.stats?.dex === 'number'
                     ? Math.floor((char.stats.dex - 10) / 2)
                     : 0;

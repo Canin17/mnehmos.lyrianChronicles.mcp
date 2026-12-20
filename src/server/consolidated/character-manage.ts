@@ -18,6 +18,7 @@ import { randomUUID } from 'crypto';
 import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import {
     SkillProficiencySchema,
     SaveProficiencySchema,
@@ -52,6 +53,7 @@ import {
     type LyrianStatBonuses,
 } from '../../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
+import { extractEquippedArmorLoadout } from '../../engine/lyrian/armor.js';
 import { evaluateAstraExposure, getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
 import { validateSkillAllocation } from '../../engine/lyrian/skill-caps.js';
 import {
@@ -1522,6 +1524,8 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
         (character.conditions ?? []).map((condition) => condition.name.trim().toLowerCase()),
     );
     const primaryPenalty = astra.primaryStatPenalty;
+    const equippedItems = new InventoryRepository(getDb()).getInventoryWithDetails(character.id).items;
+    const loadout = extractEquippedArmorLoadout(equippedItems);
 
     return computeLyrianDerivedStats({
         ...(character.mainStats ?? { power: 0, focus: 0, agility: 0, toughness: 0 }),
@@ -1530,6 +1534,12 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
         spiritCore: character.spiritCore ?? 0,
         starvationLevel: character.starvationLevel ?? 0,
         astraCorruptionLevel: character.astraCorruptionLevel ?? 0,
+        equipmentGuard: loadout.equipmentGuard,
+        armorEvasionPenalty: loadout.armorEvasionPenalty,
+        armorInitPenalty: loadout.armorInitPenalty,
+        armorBlockValue: loadout.armorBlockValue,
+        shieldBlockBonus: loadout.shieldBlockBonus,
+        armorProficient: loadout.armorProficient,
         headInjury: injuryTypes.has('head'),
         muscleInjury: injuryTypes.has('muscle'),
         legInjury: injuryTypes.has('leg'),

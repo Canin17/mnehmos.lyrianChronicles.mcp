@@ -1,5 +1,5 @@
 import Database from 'better-sqlite3';
-import { Inventory, InventoryItem, InventorySchema, LyrianStorageZone } from '../../schema/inventory.js';
+import { INVENTORY_LIMITS, Inventory, InventoryItem, InventorySchema, LyrianStorageZone } from '../../schema/inventory.js';
 import { CharacterRepository } from './character.repo.js';
 import {
     getLyrianBurdenLimit,
@@ -237,15 +237,21 @@ export class InventoryRepository {
 
     /** D&D 5e carrying capacity: Strength score multiplied by 15 pounds. @deprecated Remove in Phase 12.4 — Lyrian burden replaces 5e weight capacity. */
     private getCapacity(characterId: string): number {
-        const row = this.db.prepare('SELECT stats FROM characters WHERE id = ?').get(characterId) as { stats: string } | undefined;
-        if (!row?.stats) return 0;
+        const row = this.db.prepare('SELECT stats, main_stats_json FROM characters WHERE id = ?').get(characterId) as { stats: string; main_stats_json: string | null } | undefined;
+        if (!row) return 0;
 
-        try {
-            const stats = JSON.parse(row.stats) as { str?: number };
-            return Math.max(0, Math.trunc(stats.str ?? 0) * 15);
-        } catch {
-            return 0;
+        if (row.stats) {
+            try {
+                const stats = JSON.parse(row.stats) as { str?: number };
+                if (typeof stats.str === 'number') {
+                    return Math.max(0, Math.trunc(stats.str) * 15);
+                }
+            } catch {
+                // Fall through to Lyrian default if main_stats_json is present.
+            }
         }
+
+        return row.main_stats_json ? INVENTORY_LIMITS.DEFAULT_WEIGHT_CAPACITY : 0;
     }
 
     /**

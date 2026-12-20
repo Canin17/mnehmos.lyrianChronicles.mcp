@@ -159,6 +159,15 @@ export class EncounterRepository {
         return result.changes > 0;
     }
 
+    pause(encounterId: string): boolean {
+        const result = this.db.prepare(`
+            UPDATE encounters
+            SET status = 'paused', active_token_id = NULL, updated_at = ?
+            WHERE id = ?
+        `).run(new Date().toISOString(), encounterId);
+        return result.changes > 0;
+    }
+
     /**
      * Load combat state from database
      * PHASE 1: Now restores positions, terrain, and grid bounds
@@ -245,7 +254,9 @@ export class EncounterRepository {
             // Start phase and its declaration ledger are in-memory state —
             // persisting them is handler-wiring work, P6.8b/P12.4).
             ruleset,
-            phase: ruleset === 'lyrian' ? 'active' : undefined
+            phase: ruleset === 'lyrian'
+                ? (row.status === 'completed' ? 'concluded' : 'active')
+                : undefined
         };
     }
 

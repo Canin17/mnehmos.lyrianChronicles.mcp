@@ -31,10 +31,10 @@
  * ride along in the behavior text.
  *
  * Run:
- *   npx tsx scripts/seed-fort-caen.ts [--db-path <path>] [--party-size <n>] [--bootstrap <path>]
+ *   npx tsx scripts/seed-fort-caen.ts [--db-path <path> | --db <path>] [--party-size <n>] [--bootstrap <path>]
  *
  * The DB path resolves through getDb()/useSingleUserDatabase() —
- * RPG_MCP_DB_PATH, --db-path, or the platform AppData default.
+ * --db-path / --db, RPG_MCP_DB_PATH, or the platform AppData default.
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -50,7 +50,9 @@ import { CharacterRepository } from '../src/storage/repos/character.repo.js';
 import { AgentRepository } from '../src/storage/repos/agent.repo.js';
 import { QuestRepository } from '../src/storage/repos/quest.repo.js';
 import { SceneRepository } from '../src/storage/repos/scene.repo.js';
+import { EncounterRepository } from '../src/storage/repos/encounter.repo.js';
 import { SkillEncounterRepository } from '../src/storage/repos/skill-encounter.repo.js';
+import { getCombatManager } from '../src/server/state/combat-manager.js';
 import { findLyrianAbility, findLyrianKeyword, getLyrianCatalog } from '../src/content/lyrian-catalog.js';
 import { generateLyrianEnemy, getLyrianEnemyPreset } from '../src/data/creature-presets.js';
 import type { LyrianEnemyPreset } from '../src/data/creature-presets.js';
@@ -953,7 +955,11 @@ async function seedEncounters(
             if (!encounterId) {
                 throw new Error(`spawn_lyrian_encounter produced no encounter row for "${presetId}"`);
             }
-            log(`encounter ${presetId}: created (${encounterId})`);
+            // Keep pre-seeded encounter templates paused until the GM starts them
+            // at the table, so they do not block rest_manage or pollute get_context.
+            new EncounterRepository(db).pause(encounterId);
+            getCombatManager().delete(`${ctx.sessionId}:${encounterId}`);
+            log(`encounter ${presetId}: created (${encounterId}, paused)`);
         }
         encounterIds.push(encounterId);
     }
@@ -1137,15 +1143,27 @@ function seedQuests(
             // engine status enum is lifecycle. Both seed 'available'
             // (pre-campaign); the GM assigns via quest_manage at the table.
             status: 'available',
-            objectives: (quest.objectives ?? []).map((description, i) => ({
-                id: `${quest.id}-obj-${i + 1}`,
-                description,
-                type: MAIN_QUEST_OBJECTIVE_TYPES[i] ?? 'custom',
-                target: MAIN_QUEST_OBJECTIVE_TARGETS[i] ?? '',
-                required: 1,
-                current: 0,
-                completed: false,
-            })),
+            objectives: quest.objectives?.length
+                ? quest.objectives.map((description, i) => ({
+                    id: `${quest.id}-obj-${i + 1}`,
+                    description,
+                    type: MAIN_QUEST_OBJECTIVE_TYPES[i] ?? 'custom',
+                    target: MAIN_QUEST_OBJECTIVE_TARGETS[i] ?? '',
+                    required: 1,
+                    current: 0,
+                    completed: false,
+                }))
+                : quest.id === 'quest-hooge-bounty'
+                    ? [{
+                        id: 'quest-hooge-bounty-obj-1',
+                        description: 'Bring Hooge Farker ("The Elusive Bandit") to justice — eliminate or capture him alive.',
+                        type: 'custom' as const,
+                        target: 'hooge-farker',
+                        required: 1,
+                        current: 0,
+                        completed: false,
+                    }]
+                    : [],
             rewards: {
                 experience: r.exp_climax?.hooge_eliminated ?? 0,
                 clim: (r.locate_caravan?.clim_per_pc ?? 0) + (r.resolve_threat?.clim ?? 0),
@@ -1242,8 +1260,18 @@ function seedScenes(
 // ═══════════════════════════════════════════════════════════════════════════
 
 function readStringArg(args: string[], flag: string): string | undefined {
-    const i = args.indexOf(flag);
-    return i !== -1 && args[i + 1] ? args[i + 1] : undefined;
+    const prefix = `${flag}=`;
+    for (let i = 0; i < args.length; i++) {
+        const arg = args[i];
+        if (arg === flag) {
+            return args[i + 1] ? args[i + 1] : undefined;
+        }
+        if (arg.startsWith(prefix)) {
+            const value = arg.slice(prefix.length);
+            return value || undefined;
+        }
+    }
+    return undefined;
 }
 
 function readIntArg(args: string[], flag: string): number | undefined {
@@ -1253,11 +1281,25 @@ function readIntArg(args: string[], flag: string): number | undefined {
     return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-async function main(): Promise<void> {
-    const args = process.argv.slice(2);
-    const summary = await seedFortCaen(undefined, {
+export interface ParsedSeedFortCaenArgs {
+    dbPath?: string;
+    partySize?: number;
+    bootstrapPath?: string;
+}
+
+export function parseSeedFortCaenArgs(args: string[]): ParsedSeedFortCaenArgs {
+    return {
+        dbPath: readStringArg(args, '--db-path') ?? readStringArg(args, '--db'),
         partySize: readIntArg(args, '--party-size'),
         bootstrapPath: readStringArg(args, '--bootstrap'),
+    };
+}
+
+async function main(): Promise<void> {
+    const parsed = parseSeedFortCaenArgs(process.argv.slice(2));
+    const summary = await seedFortCaen(parsed.dbPath, {
+        partySize: parsed.partySize,
+        bootstrapPath: parsed.bootstrapPath,
     });
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
 }

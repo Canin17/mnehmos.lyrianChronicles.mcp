@@ -391,6 +391,21 @@ export async function handleLoadToolSchema(args: LoadToolSchemaArgs): Promise<{
   };
 }
 
+/**
+ * MCP transport wrapper for load_tool_schema. The SDK expects `{ content: [...] }`
+ * and silently drops plain-object returns to an empty content array.
+ */
+export async function handleLoadToolSchemaMcp(args: LoadToolSchemaArgs): Promise<{
+  content: Array<{ type: 'text'; text: string }>;
+  isError?: boolean;
+}> {
+  const result = await handleLoadToolSchema(args);
+  return {
+    content: [{ type: 'text', text: JSON.stringify(result, null, 2) }],
+    ...('error' in result ? { isError: true } : {}),
+  };
+}
+
 // === META TOOL DEFINITIONS ===
 
 export const MetaTools = {

@@ -89,6 +89,14 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
     }
 
     const repo = new SceneRepository(db);
+    if (args.sceneId && repo.findById(args.sceneId)) {
+        return {
+            error: true,
+            code: 'SCENE_ALREADY_EXISTS',
+            message: `Scene "${args.sceneId}" already exists. Scenes are append-only; use a new sceneId to advance the narrative.`,
+            suggestion: 'Omit sceneId to auto-generate a UUID, or provide a new unique sceneId.'
+        };
+    }
     const scene = repo.create({
         id: args.sceneId ?? randomUUID(),
         worldId: args.worldId,

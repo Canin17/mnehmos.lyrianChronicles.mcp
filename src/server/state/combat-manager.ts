@@ -63,6 +63,7 @@ export class CombatManager {
     isCharacterInCombat(characterId: string): boolean {
         for (const engine of this.encounters.values()) {
             const state = engine.getState();
+            if (state?.phase === 'concluded') continue;
             if (state?.participants.some(p => p.id === characterId)) {
                 return true;
             }
@@ -78,6 +79,7 @@ export class CombatManager {
         const encounterIds: string[] = [];
         for (const [id, engine] of this.encounters.entries()) {
             const state = engine.getState();
+            if (state?.phase === 'concluded') continue;
             if (state?.participants.some(p => p.id === characterId)) {
                 encounterIds.push(id);
             }

@@ -809,9 +809,12 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                 }
             }
 
-            // The encounter enters the Encounter Conclusion phase.
+            // The encounter enters the Encounter Conclusion phase and leaves
+            // active status so resting/session queries see it as finished while
+            // the in-memory engine stays concluded for inspection or `end`.
             state.phase = 'concluded';
             getDomainServices().encounter.saveState(params.encounterId, state);
+            getDomainServices().encounter.end(params.encounterId);
 
             return {
                 success: true,

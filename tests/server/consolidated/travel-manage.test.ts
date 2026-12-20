@@ -226,6 +226,27 @@ describe('travel_manage consolidated tool', () => {
             expect(data.discovered).toBe(true);
         });
 
+        it('should promote rumored POI to discovered upon arrival (BUG-12)', async () => {
+            const db = getDb(':memory:');
+            db.prepare('UPDATE pois SET discoveryState = ? WHERE id = ?')
+                .run('rumored', testPoiId);
+
+            const result = await handleTravelManage({
+                action: 'travel_stealthily',
+                partyId: testPartyId,
+                poiId: testPoiId,
+                autoDiscover: true
+            }, ctx);
+
+            const data = parseResult(result);
+            expect(data.success).toBe(true);
+            expect(data.discovered).toBe(true);
+
+            const row = db.prepare('SELECT discoveryState FROM pois WHERE id = ?')
+                .get(testPoiId) as { discoveryState: string };
+            expect(row.discoveryState).toBe('discovered');
+        });
+
         it('should return error for missing partyId', async () => {
             const result = await handleTravelManage({
                 action: 'travel',

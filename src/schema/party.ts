@@ -210,6 +210,12 @@ export const PartyMemberWithCharacterSchema = PartyMemberSchema.extend({
         }),
         behavior: z.string().optional(),
         characterType: CharacterTypeSchema.optional(),
+        mainStats: z.object({
+            power: z.number(),
+            focus: z.number(),
+            agility: z.number(),
+            toughness: z.number(),
+        }).optional(),
     }),
 });
 

@@ -23,9 +23,11 @@ import type Database from 'better-sqlite3';
 import { closeDb, getDb } from '../../src/storage/index.js';
 import {
     goblinChaseEventHp,
+    parseSeedFortCaenArgs,
     seedFortCaen,
     type SeedFortCaenSummary,
 } from '../../scripts/seed-fort-caen.js';
+import { getCombatManager } from '../../src/server/state/combat-manager.js';
 import { AgentRepository } from '../../src/storage/repos/agent.repo.js';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
 import { PoiRepository } from '../../src/storage/repos/poi.repo.js';
@@ -203,6 +205,13 @@ describe('seedFortCaen', () => {
         const ambushRow = db().prepare('SELECT ruleset, status FROM encounters WHERE id = ?')
             .get(summary.encounterIds[0]) as { ruleset: string; status: string };
         expect(ambushRow.ruleset).toBe('lyrian');
+        for (const encId of summary.encounterIds) {
+            const row = db().prepare('SELECT status, active_token_id FROM encounters WHERE id = ?')
+                .get(encId) as { status: string; active_token_id: string | null };
+            expect(row.status).toBe('paused');
+            expect(row.active_token_id).toBeNull();
+            expect(getCombatManager().get(`fort-caen-seeder:${encId}`)).toBeNull();
+        }
 
         // ── Goblin Chase skill encounter ─────────────────────────────────────
         expect(summary.skillEncounterId).toBe('goblin-chase');
@@ -227,6 +236,8 @@ describe('seedFortCaen', () => {
         expect(mainQuest.giver).toBe(summary.npcIds[0]);
         const bounty = questRepo.findById('quest-hooge-bounty')!;
         expect(bounty.prerequisites).toEqual(['quest-missing-caravans']);
+        expect(bounty.objectives).toHaveLength(1);
+        expect(bounty.objectives[0].target).toBe('hooge-farker');
 
         // ── Scenes 1–6 — chained, engineState carries the module data ───────
         const sceneRepo = new SceneRepository(db());
@@ -279,5 +290,14 @@ describe('seedFortCaen', () => {
         await expect(seedFortCaen(undefined, { bootstrapPath: path, log: false }))
             .rejects.toThrow(/ruleset/i);
         rmSync(dir, { recursive: true, force: true });
+    });
+
+    it('parses both --db-path and --db CLI flags (BUG-11)', () => {
+        expect(parseSeedFortCaenArgs(['--db-path', '/tmp/a.db', '--party-size', '3']))
+            .toEqual({ dbPath: '/tmp/a.db', partySize: 3, bootstrapPath: undefined });
+        expect(parseSeedFortCaenArgs(['--db', '/tmp/b.db']))
+            .toEqual({ dbPath: '/tmp/b.db', partySize: undefined, bootstrapPath: undefined });
+        expect(parseSeedFortCaenArgs(['--db=/tmp/c.db', '--bootstrap=/tmp/boot.json']))
+            .toEqual({ dbPath: '/tmp/c.db', partySize: undefined, bootstrapPath: '/tmp/boot.json' });
     });
 });

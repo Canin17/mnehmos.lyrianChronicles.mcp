@@ -393,6 +393,69 @@ describe('quest_manage consolidated tool', () => {
             expect(data.actionType).toBe('complete');
             expect(data.rewards.xp).toBe(500);
             expect(data.rewards.clim).toBe(100);
+
+            const charRepo = new CharacterRepository(getDb(':memory:'));
+            const updated = charRepo.findById(testCharacterId)!;
+            expect(updated.xp).toBe(500);
+            expect(updated.clim).toBe(100);
+            expect(updated.currency?.clim).toBe(100);
+        });
+
+        it('persists Lyrian EXP and Clim without overwriting IP/EP (BUG-05)', async () => {
+            const db = getDb(':memory:');
+            const charRepo = new CharacterRepository(db);
+            const lyrianId = randomUUID();
+            const now = new Date().toISOString();
+            charRepo.create({
+                id: lyrianId,
+                name: 'Sera Vane',
+                characterType: 'pc',
+                hp: 50,
+                maxHp: 50,
+                mana: 10,
+                maxMana: 10,
+                mainStats: { power: 4, focus: 6, agility: 5, toughness: 3 },
+                subStats: { fitness: 2, cunning: 4, reason: 5, awareness: 5, presence: 3 },
+                unitTier: 'pc',
+                spiritCore: 800,
+                exp: 425,
+                clim: 300,
+                currency: { clim: 300 },
+                interludePoints: 2,
+                errandPoints: 3,
+                createdAt: now,
+                updatedAt: now
+            } as any);
+
+            const createRes = await handleQuestManage({
+                action: 'create',
+                name: 'Missing Caravans',
+                description: 'Test Lyrian reward persistence',
+                worldId: testWorldId,
+                objectives: [{ description: 'Finish', type: 'custom', target: 'done', required: 1 }],
+                rewards: { experience: 100, clim: 2000, items: [], interludePoints: 1 }
+            }, ctx);
+            const created = parseResult(createRes);
+            await handleQuestManage({ action: 'assign', characterId: lyrianId, questId: created.questId }, ctx);
+            await handleQuestManage({
+                action: 'complete_objective',
+                questId: created.questId,
+                objectiveId: created.objectives[0].id
+            }, ctx);
+
+            const completeRes = parseResult(await handleQuestManage({
+                action: 'complete',
+                characterId: lyrianId,
+                questId: created.questId
+            }, ctx));
+            expect(completeRes.success).toBe(true);
+
+            const updated = charRepo.findById(lyrianId)!;
+            expect(updated.exp).toBe(525);
+            expect(updated.clim).toBe(2300);
+            expect(updated.currency?.clim).toBe(2300);
+            expect(updated.interludePoints).toBe(2);
+            expect(updated.errandPoints).toBe(3);
         });
 
         it('should accept "finish" alias', async () => {

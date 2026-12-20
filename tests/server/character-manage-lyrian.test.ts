@@ -820,4 +820,36 @@ describe('character_manage:get / update — Lyrian sheet (P3.8)', () => {
         // Legacy rendering stays on the 5e sheet.
         expect(result.content[0].text).toContain('AC');
     });
+
+    it('get applies equipped Lyrian armor and shield modifiers to derivedStats (BUG-03)', async () => {
+        const { handleItemManage } = await import('../../src/server/consolidated/item-manage.js');
+        const { handleInventoryManage } = await import('../../src/server/consolidated/inventory-manage.js');
+
+        const created = await createTestPc();
+        const before = extractJson((await handleCharacterManage({
+            action: 'get', characterId: created.id,
+        }, ctx)).content[0].text).derivedStats;
+
+        const armorId = extractJson((await handleItemManage({
+            action: 'materialize', sourceKey: 'armor--medium-',
+        }, ctx)).content[0].text).item.id;
+        const shieldId = extractJson((await handleItemManage({
+            action: 'materialize', sourceKey: 'shield',
+        }, ctx)).content[0].text).item.id;
+
+        await handleInventoryManage({ action: 'give', characterId: created.id, itemId: armorId, quantity: 1 }, ctx);
+        await handleInventoryManage({ action: 'give', characterId: created.id, itemId: shieldId, quantity: 1 }, ctx);
+        await handleInventoryManage({ action: 'equip', characterId: created.id, itemId: armorId, slot: 'armor' }, ctx);
+        await handleInventoryManage({ action: 'equip', characterId: created.id, itemId: shieldId, slot: 'offhand' }, ctx);
+
+        const after = extractJson((await handleCharacterManage({
+            action: 'get', characterId: created.id,
+        }, ctx)).content[0].text).derivedStats;
+
+        expect(after.guard).toBe(before.guard + 2);
+        expect(after.initiativeBonus).toBe(before.initiativeBonus - 2);
+        expect(after.evasion).toBe(before.evasion - 4);
+        expect(after.dodgeEvasion).toBe(before.dodgeEvasion - 4);
+        expect(after.blockGuard).toBe(before.blockGuard + 8 + 4);
+    });
 });

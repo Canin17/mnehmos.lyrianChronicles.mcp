@@ -53,6 +53,7 @@ interface PartyMemberWithCharacterRow extends PartyMemberRow {
     character_type: string | null;
     race: string | null;
     character_class: string | null;
+    main_stats_json: string | null;
 }
 
 export class PartyRepository {
@@ -322,7 +323,8 @@ export class PartyRepository {
                 pm.id, pm.party_id, pm.character_id, pm.role, pm.lyrian_role, pm.is_active, 
                 pm.position, pm.share_percentage, pm.joined_at, pm.notes,
                 c.id as char_id, c.name as char_name, c.stats, c.hp, c.max_hp, 
-                c.ac, c.level, c.behavior, c.character_type, c.race, c.character_class
+                c.ac, c.level, c.behavior, c.character_type, c.race, c.character_class,
+                c.main_stats_json
             FROM party_members pm
             INNER JOIN characters c ON pm.character_id = c.id
             WHERE pm.party_id = ?
@@ -357,6 +359,7 @@ export class PartyRepository {
                 characterType: (row.character_type as any) ?? undefined,
                 race: row.race ?? undefined,
                 class: row.character_class ?? undefined,
+                mainStats: row.main_stats_json ? JSON.parse(row.main_stats_json) : undefined,
             }
         }));
 

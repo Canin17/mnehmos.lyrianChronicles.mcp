@@ -52,7 +52,7 @@ if (existsSync(envFromFile)) {
 }
 
 // Meta-tools and registry
-import { MetaTools, handleSearchTools, handleLoadToolSchema } from './meta-tools.js';
+import { MetaTools, handleSearchTools, handleLoadToolSchemaMcp } from './meta-tools.js';
 import { buildConsolidatedRegistry } from './consolidated-registry.js';
 import { atomicHandler, serializedHandler } from './types.js';
 // MINIMAL_SCHEMA removed - must pass actual schema for MCP SDK to pass arguments
@@ -137,7 +137,7 @@ function buildServer(
     MetaTools.LOAD_TOOL_SCHEMA.name,
     MetaTools.LOAD_TOOL_SCHEMA.description,
     MetaTools.LOAD_TOOL_SCHEMA.inputSchema.extend({ sessionId: z.string().optional() }).shape,
-    auditLogger.wrapHandler(MetaTools.LOAD_TOOL_SCHEMA.name, withSession(MetaTools.LOAD_TOOL_SCHEMA.inputSchema, handleLoadToolSchema))
+    auditLogger.wrapHandler(MetaTools.LOAD_TOOL_SCHEMA.name, withSession(MetaTools.LOAD_TOOL_SCHEMA.inputSchema, handleLoadToolSchemaMcp))
   );
 
   const registry = buildConsolidatedRegistry();

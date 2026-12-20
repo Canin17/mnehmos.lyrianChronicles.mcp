@@ -15,6 +15,7 @@ import {
     LYRIAN_PACK_RETRIEVE_AP_COST,
     type LyrianBurdenSummary,
 } from '../../engine/lyrian/burden.js';
+import { classifyLyrianArmorItem } from '../../engine/lyrian/armor.js';
 import { getDomainServices } from '../domain-services.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
@@ -82,6 +83,7 @@ function equippedArmorClass(
 }
 
 function allowedEquipSlots(item: {
+    name?: string;
     type: string;
     properties?: Record<string, unknown>;
 }): string[] {
@@ -94,7 +96,9 @@ function allowedEquipSlots(item: {
 
     if (item.type === 'weapon') return ['mainhand', 'offhand'];
     if (item.type === 'armor') {
-        return typeof properties.acBonus === 'number' ? ['offhand'] : ['armor'];
+        const isShield = typeof properties.acBonus === 'number'
+            || classifyLyrianArmorItem(item)?.kind === 'shield';
+        return isShield ? ['offhand'] : ['armor'];
     }
     return [];
 }
@@ -264,12 +268,16 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 }
             }
 
-            // Check weight capacity
+            // Check weight capacity (legacy 5e characters only; pure Lyrian PCs
+            // are governed by Combat Burden / Rooted + the 1000-unit material cap).
+            const { charRepo } = ensureDb();
+            const recipient = charRepo.findById(params.characterId);
+            const isPureLyrian = Boolean(recipient?.mainStats && recipient.stats?.str === undefined);
             const currentInventory = inventoryRepo.getInventoryWithDetails(params.characterId);
             const addedWeight = item.weight * params.quantity;
             const newTotalWeight = currentInventory.totalWeight + addedWeight;
 
-            if (newTotalWeight > currentInventory.capacity) {
+            if (!isPureLyrian && newTotalWeight > currentInventory.capacity) {
                 throw new Error(
                     `Cannot add items: would exceed weight capacity. ` +
                     `Current: ${currentInventory.totalWeight.toFixed(1)}/${currentInventory.capacity}, ` +
@@ -590,8 +598,8 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
             const character = charRepo.findById(params.characterId);
             let acChange: string | null = null;
 
-            if (character) {
-                const newAc = equippedArmorClass(character.stats?.dex ?? 0, inventoryRepo.getInventoryWithDetails(params.characterId).items);
+            if (character && character.stats?.dex !== undefined) {
+                const newAc = equippedArmorClass(character.stats.dex, inventoryRepo.getInventoryWithDetails(params.characterId).items);
                 if (newAc !== character.ac) charRepo.update(params.characterId, { ac: newAc });
                 acChange = `AC recalculated from equipped armor (now ${newAc})`;
             }
@@ -624,8 +632,8 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
             const character = charRepo.findById(params.characterId);
             let acChange: string | null = null;
 
-            if (character) {
-                const newAc = equippedArmorClass(character.stats?.dex ?? 0, inventoryRepo.getInventoryWithDetails(params.characterId).items);
+            if (character && character.stats?.dex !== undefined) {
+                const newAc = equippedArmorClass(character.stats.dex, inventoryRepo.getInventoryWithDetails(params.characterId).items);
                 if (newAc !== character.ac) charRepo.update(params.characterId, { ac: newAc });
                 acChange = `AC recalculated from equipped armor (now ${newAc})`;
             }

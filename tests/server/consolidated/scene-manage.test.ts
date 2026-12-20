@@ -116,6 +116,29 @@ describe('scene_manage consolidated tool', () => {
             expect(payload.error).toBe(true);
             expect(payload.code).toBe('PARTICIPANT_NOT_FOUND');
         });
+
+        it('returns a friendly conflict error instead of raw SQLite UNIQUE failure on duplicate sceneId (BUG-13)', async () => {
+            const first = await handleSceneManage({
+                action: 'set',
+                worldId,
+                sceneId: 'scene-dup-1',
+                narration: 'initial frame',
+                participants: [coleId]
+            }, ctx) as any;
+            expect(JSON.parse(first.content[0].text).success).toBe(true);
+
+            const second = await handleSceneManage({
+                action: 'set',
+                worldId,
+                sceneId: 'scene-dup-1',
+                narration: 'duplicate frame',
+                participants: [coleId]
+            }, ctx) as any;
+            const payload = JSON.parse(second.content[0].text);
+            expect(payload.error).toBe(true);
+            expect(payload.code).toBe('SCENE_ALREADY_EXISTS');
+            expect(payload.message).not.toContain('UNIQUE constraint');
+        });
     });
 
     describe('action: current — auto-injection lookup', () => {

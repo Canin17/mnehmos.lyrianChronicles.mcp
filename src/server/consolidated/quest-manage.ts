@@ -15,6 +15,7 @@ import { QuestRepository } from '../../storage/repos/quest.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ItemRepository } from '../../storage/repos/item.repo.js';
+import { LyrianProgressionService } from '../../services/lyrian-progression.service.js';
 // Quest types from schema: kill, collect, deliver, explore, interact, custom
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -31,6 +32,7 @@ type QuestManageAction = typeof ACTIONS[number];
 function ensureDb() {
     const db = getDb();
     return {
+        db,
         questRepo: new QuestRepository(db),
         characterRepo: new CharacterRepository(db),
         inventoryRepo: new InventoryRepository(db),
@@ -353,7 +355,7 @@ async function handleCompleteObjective(args: z.infer<typeof CompleteObjectiveSch
 }
 
 async function handleComplete(args: z.infer<typeof CompleteSchema>): Promise<object> {
-    const { questRepo, characterRepo, inventoryRepo, itemRepo } = ensureDb();
+    const { db, questRepo, characterRepo, inventoryRepo, itemRepo } = ensureDb();
 
     const character = characterRepo.findById(args.characterId);
     if (!character) {
@@ -384,11 +386,27 @@ async function handleComplete(args: z.infer<typeof CompleteSchema>): Promise<obj
     const rewardsGranted: { xp: number; clim: number; interludePoints: number; items: string[] } = {
         xp: quest.rewards.experience || 0,
         clim: quest.rewards.clim || 0,
-        // Report-only like xp/clim: character-level granting stays with the
-        // existing progression surfaces (add_xp / interlude actions).
+        // Report-only: Interlude Points are granted at interlude start
+        // (interlude_manage:start replaces the pool with no carryover, L982).
         interludePoints: quest.rewards.interludePoints || 0,
         items: []
     };
+
+    // Persist Clim before XP so progression updates re-read the updated balance.
+    if (rewardsGranted.clim > 0) {
+        const currentClim = character.currency?.clim ?? character.clim ?? 0;
+        characterRepo.updateCurrency(args.characterId, { clim: currentClim + rewardsGranted.clim });
+    }
+
+    // Persist XP (Lyrian characters route through LyrianProgressionService.addExp
+    // to obey the Spirit Core cap/overflow; legacy 5e updates characters.xp).
+    if (rewardsGranted.xp > 0) {
+        if (character.mainStats) {
+            new LyrianProgressionService(db).addExp(args.characterId, rewardsGranted.xp);
+        } else {
+            characterRepo.update(args.characterId, { xp: (character.xp ?? 0) + rewardsGranted.xp });
+        }
+    }
 
     // Grant items
     for (const itemId of quest.rewards.items) {

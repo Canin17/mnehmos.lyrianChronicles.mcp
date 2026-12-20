@@ -420,7 +420,7 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext, acti
     }
 
     // Update POI discovery state
-    if (poi.discoveryState === 'unknown') {
+    if (poi.discoveryState === 'unknown' || poi.discoveryState === 'rumored') {
         poiRepo.markDiscovered(input.poiId);
     }
 

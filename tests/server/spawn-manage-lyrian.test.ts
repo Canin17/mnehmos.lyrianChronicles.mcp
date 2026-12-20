@@ -622,4 +622,109 @@ describe('spawn_manage Lyrian actions (P11.2)', () => {
             expect(SpawnManageTool.description).toContain('spawn_encounter');
         });
     });
+
+    describe('Lyrian PC initiative and derived state in spawn_lyrian_encounter (BUG-08)', () => {
+        it('uses main_stats_json agility and equipped armor penalties instead of legacy DEX', async () => {
+            const { CharacterRepository } = await import('../../src/storage/repos/character.repo.js');
+            const { PartyRepository } = await import('../../src/storage/repos/party.repo.js');
+            const { InventoryRepository } = await import('../../src/storage/repos/inventory.repo.js');
+            const { ItemRepository } = await import('../../src/storage/repos/item.repo.js');
+            const { materializeLyrianItem } = await import('../../src/services/lyrian-item.service.js');
+            const { randomUUID } = await import('crypto');
+
+            const db = getDb(':memory:');
+            const charRepo = new CharacterRepository(db);
+            const partyRepo = new PartyRepository(db);
+            const inventoryRepo = new InventoryRepository(db);
+            const itemRepo = new ItemRepository(db);
+            const now = new Date().toISOString();
+
+            const garrickId = randomUUID();
+            charRepo.create({
+                id: garrickId,
+                name: 'Garrick Vance',
+                characterType: 'pc',
+                hp: 70,
+                maxHp: 70,
+                mana: 12,
+                maxMana: 12,
+                mainStats: { power: 6, focus: 3, agility: 4, toughness: 5 },
+                subStats: { fitness: 5, cunning: 2, reason: 2, awareness: 4, presence: 3 },
+                unitTier: 'pc',
+                spiritCore: 400,
+                createdAt: now,
+                updatedAt: now
+            } as any);
+            const seraId = randomUUID();
+            charRepo.create({
+                id: seraId,
+                name: 'Sera Vane',
+                characterType: 'pc',
+                hp: 50,
+                maxHp: 50,
+                mana: 10,
+                maxMana: 10,
+                mainStats: { power: 4, focus: 6, agility: 5, toughness: 3 },
+                subStats: { fitness: 2, cunning: 4, reason: 5, awareness: 5, presence: 3 },
+                unitTier: 'pc',
+                spiritCore: 800,
+                createdAt: now,
+                updatedAt: now
+            } as any);
+
+            const armor = materializeLyrianItem(itemRepo, 'armor--medium-');
+            inventoryRepo.addItem(garrickId, armor.item.id, 1);
+            inventoryRepo.equipItem(garrickId, armor.item.id, 'armor');
+
+            const partyId = randomUUID();
+            partyRepo.create({
+                id: partyId,
+                name: 'Fort Caen Party',
+                status: 'active',
+                formation: 'standard',
+                createdAt: now,
+                updatedAt: now
+            });
+            partyRepo.addMember({
+                id: randomUUID(),
+                partyId,
+                characterId: garrickId,
+                role: 'leader',
+                isActive: true,
+                sharePercentage: 50,
+                joinedAt: now
+            });
+            partyRepo.addMember({
+                id: randomUUID(),
+                partyId,
+                characterId: seraId,
+                role: 'member',
+                isActive: false,
+                sharePercentage: 50,
+                joinedAt: now
+            });
+
+            const res = parseResult(await handleSpawnManage({
+                action: 'spawn_lyrian_encounter',
+                preset: 'goblin_ambush',
+                partyId,
+                partySize: 2,
+                seed: 'bug-08-init-test'
+            }, { sessionId: 'bug-08-session' }));
+
+            expect(res.success).toBe(true);
+            const row = db.prepare('SELECT tokens FROM encounters WHERE id = ?')
+                .get(res.encounterId) as { tokens: string };
+            const tokens = JSON.parse(row.tokens) as Array<any>;
+            const garrick = tokens.find(t => t.id === garrickId);
+            const sera = tokens.find(t => t.id === seraId);
+
+            // Garrick: Agility 4 - Medium Armor init penalty 2 = +2.
+            expect(garrick.initiativeBonus).toBe(2);
+            expect(garrick.guard).toBe(7); // Toughness 5 + Medium Armor 2
+            expect(garrick.mainStats).toEqual({ power: 6, focus: 3, agility: 4, toughness: 5 });
+            // Sera: Agility 5, unarmored = +5.
+            expect(sera.initiativeBonus).toBe(5);
+        });
+    });
 });

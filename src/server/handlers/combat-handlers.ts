@@ -2276,14 +2276,20 @@ export async function handleEndEncounter(args: unknown, ctx: SessionContext) {
     const parsed = CombatTools.END_ENCOUNTER.inputSchema.parse(args);
     const namespacedId = `${ctx.sessionId}:${parsed.encounterId}`;
 
-    // Get the engine BEFORE deleting to access final state
+    // Get the engine BEFORE deleting to access final state. Fall back to the
+    // persisted encounter row so `end` remains idempotent across restarts,
+    // session changes, or encounters already closed by `conclude`.
+    const encounterRepo = new EncounterRepository(getDb());
     const engine = getCombatManager().get(namespacedId);
+    const persistedRow = engine ? undefined : encounterRepo.findById(parsed.encounterId);
 
-    if (!engine) {
+    if (!engine && !persistedRow) {
         throw new Error(`Encounter ${parsed.encounterId} not found.`);
     }
 
-    const finalState = engine.getState();
+    const finalState = engine
+        ? engine.getState()
+        : encounterRepo.loadState(parsed.encounterId);
 
     // PLAYTEST-FIX: Report final HP from database (source of truth)
     // We NO LONGER sync participant.hp → DB because:
@@ -2325,12 +2331,12 @@ export async function handleEndEncounter(args: unknown, ctx: SessionContext) {
     // Ponytail #13: persist the final engine state (conditions, downed
     // flags, Encounter Conclusion deaths/injuries) with the completed row —
     // saveState BEFORE end() so 'completed' is the last status written.
-    if (finalState) {
-        new EncounterRepository(getDb()).saveState(parsed.encounterId, finalState);
+    if (engine && finalState) {
+        encounterRepo.saveState(parsed.encounterId, finalState);
     }
 
     // Preserve the terminal state after the in-memory encounter is removed.
-    new EncounterRepository(getDb()).end(parsed.encounterId);
+    encounterRepo.end(parsed.encounterId);
 
     // Now delete the encounter from memory
     getCombatManager().delete(namespacedId);

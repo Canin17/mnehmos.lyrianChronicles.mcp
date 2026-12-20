@@ -39,6 +39,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { handleCombatManage, CombatManageTool } from '../../src/server/consolidated/combat-manage.js';
 import { handleCombatAction, CombatActionTool } from '../../src/server/consolidated/combat-action.js';
+import { handleRestManage } from '../../src/server/consolidated/rest-manage.js';
 import {
     handleCreateEncounter,
     clearCombatState
@@ -666,6 +667,44 @@ describe('combat_manage Lyrian wiring (P6.8b)', () => {
             const hero = data.participants.find((p: any) => p.id === 'hero');
             expect(hero.conclusionAction.resolved).toBe(false);
             expect(hero.conclusionAction.reason).toMatch(/escap/i);
+        });
+
+        it('marks the DB encounter completed so rest_manage and combat_manage:end succeed (BUG-01)', async () => {
+            const db = getDb();
+            new CharacterRepository(db).update('hero', { mainStats: PC_STATS });
+
+            const concluded = await manage('conclude');
+            expect(concluded.success).toBe(true);
+            expect(concluded.phase).toBe('concluded');
+
+            const row = db.prepare('SELECT status, active_token_id FROM encounters WHERE id = ?')
+                .get(eid) as { status: string; active_token_id: string | null };
+            expect(row.status).toBe('completed');
+            expect(row.active_token_id).toBeNull();
+
+            // Rest succeeds immediately after conclude (both rest and long routes).
+            const restRes = await handleRestManage({
+                action: 'rest',
+                characterId: 'hero',
+                accommodation: 'camp'
+            }, ctx);
+            expect(restRes.isError).toBeFalsy();
+            expect(restRes.content[0].text).toContain('8-hour rest');
+
+            const longRes = await handleRestManage({
+                action: 'long',
+                characterId: 'hero',
+                accommodation: 'camp'
+            }, ctx);
+            expect(longRes.isError).toBeFalsy();
+            expect(longRes.content[0].text).toContain('8-hour rest');
+
+            // Simulate a restart/session mismatch where the in-memory engine is gone:
+            // combat_manage:end still closes the persisted encounter idempotently.
+            getCombatManager().delete(`${ctx.sessionId}:${eid}`);
+            const endRes = await handleCombatManage({ action: 'end', encounterId: eid }, ctx);
+            expect(endRes.isError).toBeFalsy();
+            expect(endRes.content[0].text).toContain('COMBAT ENDED');
         });
     });
 

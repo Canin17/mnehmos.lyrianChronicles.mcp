@@ -325,3 +325,101 @@ export function calculateModdedItemPrice(input: LyrianModdedItemPriceInput): num
     : input.craftingPoints * MOD_COST_PER_POINT;
   return input.baseCost + modCost + (input.materialCost ?? 0);
 }
+
+// ---------------------------------------------------------------------------
+// Inventory item → armor loadout resolution
+// ---------------------------------------------------------------------------
+
+export type ClassifiedLyrianArmorItem =
+  | { kind: 'armor'; armorType: LyrianWearableArmorType }
+  | { kind: 'shield'; armorType: 'shield' | 'greatshield' }
+  | { kind: 'plates' };
+
+const WEARABLE_ARMOR_TYPES = new Set<string>(['light', 'medium', 'heavy']);
+
+/**
+ * Identify whether an inventory item corresponds to a canon Lyrian armor,
+ * shield, greatshield, or Armor Plates entry. Prefers explicit
+ * `properties.armorType` / `properties.armor`, then falls back to catalog name
+ * patterns so pre-existing materialized rows work without re-seeding.
+ */
+export function classifyLyrianArmorItem(item: {
+  name?: string;
+  type?: string;
+  properties?: Record<string, unknown>;
+}): ClassifiedLyrianArmorItem | null {
+  const props = item.properties ?? {};
+  const explicit = typeof props.armorType === 'string'
+    ? props.armorType.trim().toLowerCase()
+    : typeof props.armor === 'string'
+      ? props.armor.trim().toLowerCase()
+      : '';
+
+  if (WEARABLE_ARMOR_TYPES.has(explicit)) {
+    return { kind: 'armor', armorType: explicit as LyrianWearableArmorType };
+  }
+  if (explicit === 'shield' || explicit === 'greatshield') {
+    return { kind: 'shield', armorType: explicit };
+  }
+  if (explicit === 'armor_plates' || explicit === 'plates') {
+    return { kind: 'plates' };
+  }
+
+  // Only treat armor-typed items (or callers omitting type) by name so
+  // consumables like "Shielding Potion" or artifice "Photon Shield" never match.
+  if (item.type && item.type !== 'armor') return null;
+
+  const name = (item.name ?? '').trim();
+  if (/^armor plates$/iu.test(name)) return { kind: 'plates' };
+  if (/^shield\s*\(\s*great\s*\)$|\bgreatshield\b/iu.test(name)) {
+    return { kind: 'shield', armorType: 'greatshield' };
+  }
+  if (/^shield( \(.+\))?$/iu.test(name)) {
+    return { kind: 'shield', armorType: 'shield' };
+  }
+  if (/^armor\s*\(\s*light\s*\)$|\blight\s+armor\b/iu.test(name)) {
+    return { kind: 'armor', armorType: 'light' };
+  }
+  if (/^armor\s*\(\s*medium\s*\)$|\bmedium\s+armor\b/iu.test(name)) {
+    return { kind: 'armor', armorType: 'medium' };
+  }
+  if (/^armor\s*\(\s*heavy\s*\)$|\bheavy\s+armor\b/iu.test(name)) {
+    return { kind: 'armor', armorType: 'heavy' };
+  }
+  return null;
+}
+
+/**
+ * Derive computeLyrianDerivedStats equipment fields from a character's
+ * currently equipped inventory entries via computeArmorLoadout.
+ */
+export function extractEquippedArmorLoadout(
+  items: ReadonlyArray<{
+    equipped: boolean;
+    quantity?: number;
+    item: {
+      name?: string;
+      type?: string;
+      properties?: Record<string, unknown>;
+    };
+  }>,
+): LyrianArmorLoadout {
+  let armor: LyrianWearableArmorType | undefined;
+  let shield: 'shield' | 'greatshield' | undefined;
+  let armorPlates = 0;
+
+  for (const entry of items) {
+    if (!entry.equipped) continue;
+    const classified = classifyLyrianArmorItem(entry.item);
+    if (!classified) continue;
+    if (classified.kind === 'armor' && !armor) {
+      armor = classified.armorType;
+    } else if (classified.kind === 'shield' && !shield) {
+      shield = classified.armorType;
+    } else if (classified.kind === 'plates') {
+      armorPlates += Math.max(1, entry.quantity ?? 1);
+    }
+  }
+
+  return computeArmorLoadout({ armor, shield, armorPlates });
+}
