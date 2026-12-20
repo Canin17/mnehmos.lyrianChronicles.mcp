@@ -132,13 +132,15 @@ describe('LYRIAN_ENEMY_PRESETS roster', () => {
     const EXPECTED_IDS = [
         'hobgoblin_fighter', 'hobgoblin_tactician', 'hooge_farker',
         'bandit_grunt', 'bandit_captain',
+        'captain_slarix', 'first_mate_glup', 'flintbun_quickpaw',
+        'skree_cloud_eye', 'nia_gravebell', 'ogaru_gentle_gloom',
         'dire_wolf', 'forest_boar', 'giant_spider', 'wyvern',
         'warhorse', 'giant_dragonfly', 'pegasus',
         'lesser_fiend', 'astra_fiend',
         'armata_sentinel', 'armata_colossus',
     ];
 
-    it('contains exactly the canonical roster (16 templates)', () => {
+    it('contains exactly the canonical roster (22 templates)', () => {
         expect(Object.keys(LYRIAN_ENEMY_PRESETS).sort()).toEqual([...EXPECTED_IDS].sort());
     });
 
@@ -443,14 +445,16 @@ describe('Lyrian lookup helpers', () => {
 
     describe('listLyrianEnemyPresets', () => {
         it('lists the full roster', () => {
-            expect(listLyrianEnemyPresets()).toHaveLength(16);
+            expect(listLyrianEnemyPresets()).toHaveLength(22);
         });
 
         it('filters by category / unitTier / dangerLevel', () => {
             expect(listLyrianEnemyPresets({ category: 'mount' }).map(p => p.id))
                 .toEqual(['warhorse', 'giant_dragonfly', 'pegasus']);
+            // Roster order: Fort Caen first, then the Skywrecked Heist crew
+            // (inserted after the bandit staples), then the staple sections.
             expect(listLyrianEnemyPresets({ unitTier: 'boss' }).map(p => p.id))
-                .toEqual(['hooge_farker', 'wyvern', 'astra_fiend', 'armata_colossus']);
+                .toEqual(['hooge_farker', 'captain_slarix', 'wyvern', 'astra_fiend', 'armata_colossus']);
             expect(listLyrianEnemyPresets({ dangerLevel: 'F' })).toHaveLength(5);
             expect(listLyrianEnemyPresets({ category: 'beast', dangerLevel: 'F' }).map(p => p.id))
                 .toEqual(['dire_wolf']);
@@ -473,7 +477,7 @@ describe('Lyrian lookup helpers', () => {
 
         it('returns [] for unknown queries and the full roster for empty queries', () => {
             expect(searchLyrianEnemyPresets('zzzz')).toEqual([]);
-            expect(searchLyrianEnemyPresets('')).toHaveLength(16);
+            expect(searchLyrianEnemyPresets('')).toHaveLength(22);
         });
     });
 });

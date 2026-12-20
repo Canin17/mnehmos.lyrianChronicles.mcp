@@ -1354,6 +1354,14 @@ export interface LyrianEnemyPreset {
  *   - hobgoblin_fighter (Grunt), hobgoblin_tactician (Elite → heroic),
  *     hooge_farker (Boss, with printed reinforcement roster).
  *
+ * Skywrecked Heist module (verbatim from skywrecked-heist-bootstrap.json
+ * `bestiary`; mid-to-high module — engine anchor party SC 5000 → danger C,
+ * and Slarix's printed boss total 27 = boss floor 22 + 5 SC-scaling steps):
+ *   - captain_slarix (Boss), first_mate_glup / flintbun_quickpaw /
+ *     skree_cloud_eye (Elite → heroic), nia_gravebell / ogaru_gentle_gloom
+ *     (Grunt). Inserted AFTER the bandit staples so the 'bandit' archetype
+ *     still resolves to bandit_grunt.
+ *
  * Staples span tiers and danger ranks; catalog-anchored stats note their
  * Mount item source. Insertion order matters: archetypes resolve to the
  * first roster member of their category, and `listLyrianEnemyPresets`
@@ -1576,6 +1584,326 @@ export const LYRIAN_ENEMY_PRESETS: Record<string, LyrianEnemyPreset> = {
             },
         ],
         tactics: 'Fight behind the crew; focus the weakest hero; retreat when the swarm breaks.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SKYWRECKED HEIST MODULE — docs/skywrecked-heist/skywrecked-heist-bootstrap.json `bestiary`
+    // ─────────────────────────────────────────────────────────────────────────
+    captain_slarix: {
+        id: 'captain_slarix',
+        name: 'Captain Slarix, the Emberwake',
+        sourceId: 'captain-slarix-emberwake',
+        category: 'bandit',
+        unitTier: 'boss',
+        dangerLevel: 'C',
+        summary: 'A salamander with molten eyes and flame-trailing hair in a tattered admiral coat reinforced with fire-resistant plating. Leader of the Land Pirates; commands from the center of the deck atop a raised platform ringed in smoldering fuse lines. Charismatic, theatrical, egotistical — obsessed with becoming a \'legend in the clouds.\' Fun fact: he and Fyerra used to date and he still has a thing for her.',
+        mainStats: { power: 5, focus: 8, agility: 8, toughness: 6 },
+        subStats: { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 },
+        speed: 20,
+        equipment: ['Longsword'],
+        abilities: [
+            {
+                name: 'Fireblade',
+                cost: '1 MP',
+                keywords: ['Fire Spell'],
+                description: 'When you hit with an attack, a Fire burst erupts in a 10x10ft area in front of you, making a Light Attack that deals Fire Damage against all units in the area. Range 10ft.',
+            },
+            {
+                name: 'Fireball',
+                cost: '2 AP',
+                keywords: ['Fire Spell'],
+                description: 'You hurl a Fireball at a 15x15ft area, making a Light Attack that deals Fire Damage against all units in the area. Range 60ft.',
+            },
+            {
+                name: 'Consume Elements: Fire',
+                cost: '1 RP',
+                keywords: ['Fire', 'Instant'],
+                description: 'You gain Damage Reduction 100 Fire. If the attacker is not yourself, you can then spend 2 Mana to heal for the original damage amount, up to 100 HP. Requirement: You take Fire Damage. Range: Self.',
+            },
+            {
+                name: 'Flame Weapon',
+                cost: '2 AP',
+                keywords: ['Enchantment'],
+                description: 'You touch one willing ally\'s or your own weapon and enchant it with Fire. Until the end of the encounter, the weapon deals Fire Damage and grants a +1 Power Enchantment. Range: Touch.',
+            },
+        ],
+        tactics: 'Commands from the center of the deck atop a raised platform ringed in smoldering fuse lines. Uses fire magic strategically to threaten the bombs but not trigger them immediately — unless desperate. Reaction — Spark the Fuse: can ignite all unlit fuses (will normally wait till 3 or more fuses are put out). Likes setting the battlefield ablaze to isolate enemies; uses the ship\'s architecture (ropes, sails, catwalks) to swing and reposition with flair; will escape via flare burst if losing — unless his crew is captured, then he\'ll go down in a blaze. Always makes his dramatic entrances with summoned fire behind him. Often yells, \'The skies shall remember my name!\'',
+        lyrianKeywordRefs: ['fire', 'spell', 'instant', 'enchantment'],
+        // Printed block verbatim (module stats section): Evasion 15 / Guard 3 /
+        // Dodge 31 / Block 6, speed 20ft. No sub-stats printed — all five 0.
+        printed: {
+            hp: 50,
+            ap: 5,
+            rp: 10,
+            mana: 11,
+            initiative: '+8',
+            dodge: '31',
+            guard: '3',
+            lightAttack: '+8 Accuracy, 1d4+4',
+            heavyAttack: '+8 Accuracy, 2d6+8',
+        },
+    },
+
+    first_mate_glup: {
+        id: 'first_mate_glup',
+        name: 'First Mate Glup',
+        sourceId: 'first-mate-glup',
+        category: 'bandit',
+        // Module prints no unit type; the Elite → heroic mapping follows the
+        // printed heroic-band totals (main-stat total 18).
+        unitTier: 'heroic',
+        dangerLevel: 'C',
+        summary: 'First Mate of the Vengeance Gale. Steady, loyal, and gooey — speech drawn-out, bubbly, and slightly gurgling. Surprisingly nurturing to the crew (like a squishy big sister) but terrifyingly ruthless when defending them. Doesn\'t fully understand sarcasm but loves being included in jokes. Avoids bombs by oozing around them; can absorb one active bomb to contain its explosion — only once.',
+        mainStats: { power: 4, focus: 4, agility: 4, toughness: 6 },
+        subStats: { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 },
+        speed: 20,
+        equipment: ['Longsword', 'Pistol (Light)'],
+        abilities: [
+            {
+                name: 'Strechy arms',
+                cost: '0 AP',
+                keywords: [],
+                description: 'You make a Melee attack from ten feet away. Range: Self.',
+            },
+            {
+                name: 'Absorb Impact',
+                cost: null,
+                keywords: [],
+                description: 'Can engulf projectiles or even small explosives temporarily. Can slip through vents or under doors, acting as a surprise flanker; absorbs grenades or bombs thrown at allies and spits them back out (usually toward Flintbun).',
+            },
+            {
+                name: 'Squish-Fu',
+                cost: null,
+                keywords: [],
+                description: 'Uses semi-liquid body for grappling and immobilizing enemies (Disarming Slam, Sticky Pull).',
+            },
+        ],
+        tactics: 'Soaks up damage and grapples foes mid-battle. Avoids bombs by oozing around them; can absorb one active bomb to contain its explosion — only once. Can slip through vents or under doors, acting as a surprise flanker. Absorbs grenades or bombs thrown at allies and spits them back out (usually toward Flintbun).',
+        lyrianKeywordRefs: [],
+        // Printed block verbatim: Evasion 11 / Guard 3 / Dodge 23 / Block 6,
+        // speed 20ft. No sub-stats printed — all five 0.
+        printed: {
+            hp: 50,
+            ap: 4,
+            rp: 10,
+            mana: 10,
+            initiative: '+4',
+            dodge: '23',
+            guard: '3',
+            lightAttack: '+4 Accuracy, 1d4+4',
+            heavyAttack: '+4 Accuracy, 2d6+8',
+        },
+    },
+
+    flintbun_quickpaw: {
+        id: 'flintbun_quickpaw',
+        name: 'Flintbun Quickpaw',
+        sourceId: 'flintbun-quickpaw',
+        category: 'bandit',
+        // Module prints no unit type; the Elite → heroic mapping follows the
+        // printed heroic-band totals (main-stat total 19).
+        unitTier: 'heroic',
+        dangerLevel: 'C',
+        summary: 'Rabbitfolk bomb artist — bouncy and enthusiastic, speaks rapidly, always seems to be juggling six ideas. Sweet and polite, but when it comes to bombs her voice drops, her ears stiffen, and she gets deadly serious. Thinks explosions are an art form and considers herself an artist (\'the Great Boom Theory\'). Names all her bombs like pets (Spicepop, Thudbunny, Napnap) and gets upset if they\'re defused without going off. Secret crush on Skree the harpy navigator — denied with maximum fluster. Always has smudges of soot on her cheeks.',
+        mainStats: { power: 4, focus: 4, agility: 8, toughness: 3 },
+        subStats: { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 },
+        speed: 25,
+        equipment: ['Longsword', 'Shotgun (Light)'],
+        abilities: [
+            {
+                // Module prints the ability name lowercase — kept as printed.
+                name: 'handbomb',
+                cost: '2 AP',
+                keywords: [],
+                description: 'You hurl a bomb at a 10x10ft area, making a Heavy Attack that deals Fire Damage against all units in the area. Range 40ft.',
+            },
+            {
+                name: 'Bunny-Boom Launcher',
+                cost: null,
+                keywords: [],
+                description: 'Self-built gauntlet that lets her launch timed bombs. Controls the battlefield with homemade handbombs; uses Artifice, Roguecraft, and Acrobatics for setting/dodging traps.',
+            },
+            {
+                name: 'Chain Boom Setup',
+                cost: null,
+                keywords: [],
+                description: 'Can rig 2 bombs to detonate together next round. May scream: \'Watch this one go, BOOM — ahh-haha!\'',
+            },
+        ],
+        tactics: 'Controls the battlefield with homemade handbombs. Uses Artifice, Roguecraft, and Acrobatics for setting/dodging traps. Chain Boom Setup: rigs 2 bombs to detonate together next round. Loves bombs way too much — and might try to re-arm the bomb for fun while the party disarms it (scene 5).',
+        lyrianKeywordRefs: [],
+        // Printed block verbatim: Evasion 15 / Guard 1 / Dodge 31 / Block 3,
+        // speed 25ft. No sub-stats printed — all five 0.
+        printed: {
+            hp: 35,
+            ap: 4,
+            rp: 10,
+            mana: 11,
+            initiative: '+8',
+            dodge: '31',
+            guard: '1',
+            lightAttack: '+4 Accuracy, 1d4+4',
+            heavyAttack: '+4 Accuracy, 2d6+8',
+        },
+    },
+
+    skree_cloud_eye: {
+        id: 'skree_cloud_eye',
+        name: 'Skree the Cloud-Eye',
+        sourceId: 'skree-cloud-eye',
+        category: 'bandit',
+        // Module prints no unit type; the Elite → heroic mapping follows the
+        // printed heroic-band totals (main-stat total 19).
+        unitTier: 'heroic',
+        dangerLevel: 'C',
+        summary: 'Harpy navigator / wind oracle. Calm and cryptic — speaks in poetic riddles and sky-bound metaphors. Deeply attuned to wind currents and cosmic shifts; almost a spiritual guide to the crew. Holds deep respect for the sky and often whispers to it as if it whispers back. Always knows which way is north, even underground — but refuses to explain how. Refers to herself in third person during moments of intense focus (\'Cloud-Eye sees the path...\').',
+        mainStats: { power: 4, focus: 4, agility: 7, toughness: 4 },
+        subStats: { fitness: 0, cunning: 0, reason: 0, awareness: 0, presence: 0 },
+        speed: 20,
+        equipment: ['Pistol (Light)'],
+        abilities: [
+            {
+                name: 'Flight',
+                cost: '0 AP',
+                keywords: [],
+                description: 'You gain controlled Flight up to your speed. If you take damage while flying higher than 5ft above the ground, your altitude drops by 20ft. If this would reduce your altitude to the point where you touch the ground, you become rooted and cannot fly again until the end of your next turn. If the attack that reduced your HP came from an airborne creature other than yourself, you do not lose altitude. When you end your turn within 5ft of the ground, Flight ends. Range: Self.',
+            },
+            {
+                name: 'Swallow Acrobatics',
+                cost: '0 AP',
+                keywords: [],
+                description: 'Your next movement before the end of your turn does not provoke attacks of opportunity. Requirement: Can be used after you make a melee attack while flying. Range: Self.',
+            },
+            {
+                name: 'Downburst',
+                cost: '4 AP',
+                keywords: ['Lock On', 'Spell', 'Wind'],
+                description: 'You may make a Heavy Attack that deals Wind damage against the target. On damage, the target immediately begins to plummet to the ground, taking Falling Damage as normal. Requirement: Target must be Flying. Range 720ft.',
+            },
+            {
+                name: 'Wind Sense',
+                cost: null,
+                keywords: [],
+                description: 'Can feel changes in air pressure and magical disturbances — grants advantage on Perception and Survival in open air. (Profile ability.)',
+            },
+            {
+                name: 'Mystic Featherburst',
+                cost: null,
+                keywords: [],
+                description: 'Can summon a dazzling burst of wind and light feathers to blind or knock back foes (once per day). (Profile ability.)',
+            },
+        ],
+        tactics: 'Attacks range and the control character first (module tactic note, verbatim: \'well attack range and control character first\'). Navigator / wind oracle of the crew; Sky Map Memory — recites entire star charts and cloud formations by heart.',
+        // 'wind' is a module-only keyword string: the v0.13.3 catalog warns
+        // "Unrecognized keyword \"Wind\" (11 abilities)" — kept verbatim.
+        lyrianKeywordRefs: ['lock-on', 'spell', 'wind'],
+        // Printed block verbatim: Evasion 14 / Guard 2 / Dodge 29 / Block 4,
+        // speed 20ft. No sub-stats printed — all five 0.
+        printed: {
+            hp: 40,
+            ap: 4,
+            rp: 9,
+            mana: 10,
+            initiative: '+7',
+            dodge: '29',
+            guard: '2',
+            lightAttack: '+4 Accuracy, 1d4+4',
+            heavyAttack: '+4 Accuracy, 2d6+8',
+        },
+    },
+
+    nia_gravebell: {
+        id: 'nia_gravebell',
+        name: 'Nia Gravebell',
+        sourceId: 'nia-gravebell',
+        category: 'bandit',
+        // Module prints no unit type; minion-tier printed totals (12) map to
+        // Grunt (below the 13 grunt floor — kept as printed).
+        unitTier: 'grunt',
+        dangerLevel: 'C',
+        summary: 'Dullahan quartermaster, treasurer, and keeper of pirate codes. Reserved — until triggered: if fatally wounded, disrespected, or if her head is taken forcibly, she enters a wrathful transformation. A spectral flame ignites where her head should be, and her demeanor shifts from reserved to vengeful. Keeps a ledger where she records the souls owed to the ship, as well as coin. No one knows if it\'s metaphorical… or magical.',
+        mainStats: { power: 4, focus: 3, agility: 2, toughness: 3 },
+        subStats: { fitness: 4, cunning: 1, reason: 1, awareness: 2, presence: 1 },
+        speed: 20,
+        equipment: ['Longsword'],
+        skills: { athletics: '+9' },
+        abilities: [
+            {
+                name: 'Charge',
+                cost: '2 AP',
+                keywords: [],
+                description: 'You may spend 2 or 4 AP on this ability and move as though you had spent that AP on movement. After you finish moving, you may spend half of the AP you used on this ability on light or heavy melee attacks. Range: Self.',
+            },
+            {
+                name: 'Slam',
+                cost: '1 AP',
+                keywords: [],
+                description: 'You make a Light attack against the target. On damage, the target is moved 5ft away from you if the target is no more than twice your size. Range: Melee Weapon Range.',
+            },
+        ],
+        tactics: 'Rarely enters direct combat, but if forced, protects the person who took the most damage last round within their range (module text: \'will protect the person who took the most damage last round with in there range\'). Wrathful transformation trigger: fatally wounded, disrespected, or head taken forcibly.',
+        lyrianKeywordRefs: [],
+        // Printed block verbatim: two-value pairs "Evasion: 8/17" and
+        // "Guard: 2/7" with NO separate Dodge/Block lines — the pairs ride in
+        // the dodge/guard fields as printed. "Agility: 2 (1)" — the
+        // parenthetical is the effective Agility (Evasion 7+1=8). Mana
+        // printed blank → 0.
+        printed: {
+            hp: 24,
+            ap: 2,
+            rp: 1,
+            mana: 0,
+            initiative: '+1',
+            dodge: '8 / 17',
+            guard: '2 / 7',
+            lightAttack: '+3 Accuracy, 1d4+4',
+            heavyAttack: '+3 Accuracy, 2d6+8',
+        },
+    },
+
+    ogaru_gentle_gloom: {
+        id: 'ogaru_gentle_gloom',
+        name: 'Ogaru the Gentle Gloom',
+        sourceId: 'ogaru-gentle-gloom',
+        category: 'bandit',
+        // Module prints no unit type; minion-tier printed totals (11) map to
+        // Grunt (below the 13 grunt floor — kept as printed).
+        unitTier: 'grunt',
+        dangerLevel: 'C',
+        summary: 'Oni cook and morale officer (surprisingly). Towering, blue-skinned, with tusks, sharp horns, and an apron that reads \'Kiss the Oni.\' Speaks softly, even when furious. Fights with a ladle. Intimidating but sweet-natured. Quirk: makes comfort food for enemies after knocking them out — he\'s that kind of guy. He likes the ship.',
+        mainStats: { power: 2, focus: 2, agility: 2, toughness: 5 },
+        subStats: { fitness: 4, cunning: 1, reason: 1, awareness: 3, presence: 2 },
+        speed: 20,
+        equipment: ['Longsword', 'Shotgun (heavy)'],
+        abilities: [
+            {
+                // The module prints "Tank Abilities" with no detail — the
+                // printed tactics text rides as the description (conversion
+                // notes; the engine requires an ability description).
+                name: 'Tank Abilities',
+                cost: null,
+                keywords: [],
+                description: 'Tank role (module prints the ability list with no detail): avoids hitting bombs; may block AoE attacks aimed near bombs with his body to protect the ship. He likes the ship — will stay near the captain.',
+            },
+        ],
+        tactics: 'Avoids hitting bombs. May block AoE attacks aimed near bombs with his body to protect the ship. He likes the ship — will stay near the captain. Cook and morale officer; makes comfort food for enemies after knocking them out.',
+        lyrianKeywordRefs: [],
+        // Printed block verbatim: two-value pairs "Evasion: 7/15" and
+        // "Guard: 4/15" with NO separate Dodge/Block lines — the pairs ride in
+        // the dodge/guard fields as printed. "Agility: 2 (0)" — the
+        // parenthetical is the effective Agility (Evasion 7+0=7). Mana
+        // printed blank → 0.
+        printed: {
+            hp: 38,
+            ap: 2,
+            rp: 1,
+            mana: 0,
+            initiative: '+0',
+            dodge: '7 / 15',
+            guard: '4 / 15',
+            lightAttack: '+2 Accuracy, 1d4+2',
+            heavyAttack: '+2 Accuracy, 2d6+4',
+        },
     },
 
     // ─────────────────────────────────────────────────────────────────────────

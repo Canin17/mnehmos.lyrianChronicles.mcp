@@ -23,7 +23,8 @@
   },
   "include": [
     "src/**/*",
-    "scripts/seed-fort-caen.ts"
+    "scripts/seed-fort-caen.ts",
+    "scripts/seed-skywrecked-heist.ts"
   ],
   "rootDir": ".",
   "exclude": [

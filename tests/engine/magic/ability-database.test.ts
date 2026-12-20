@@ -423,16 +423,21 @@ describe('ability-database custom abilities', () => {
 //
 // The Fort Caen bestiary (src/data/creature-presets.ts) prints 33 distinct
 // ability names; only Stratagem: Lightning resolves through the runtime
-// catalog. registerPresetEnemyAbilities() registers the rest so combat
-// use_ability can resolve them like any other ability.
+// catalog. The Skywrecked Heist crew prints 18 more; 7 of those resolve
+// through the runtime catalog (Fireball, Flight, Charge, Slam, Downburst,
+// Flame Weapon, Swallow Acrobatics). registerPresetEnemyAbilities()
+// registers the rest so combat use_ability can resolve them like any other
+// ability.
 
 describe('preset enemy ability registration (BUG-09 / H3-10)', () => {
     afterEach(() => clearCustomAbilities());
 
     it('registers the Fort Caen bestiary abilities the catalog lacks', () => {
-        // 33 distinct preset ability names; Stratagem: Lightning is the only
-        // one the runtime catalog already resolves (the catalog record wins).
-        expect(registerPresetEnemyAbilities()).toBe(32);
+        // 33 Fort Caen + 18 Skywrecked Heist crew distinct preset ability
+        // names; 8 of them already resolve through the runtime catalog
+        // (the catalog record wins) — Stratagem: Lightning, Fireball,
+        // Flight, Charge, Slam, Downburst, Flame Weapon, Swallow Acrobatics.
+        expect(registerPresetEnemyAbilities()).toBe(43);
 
         const regen = getAbility('Regeneration');
         expect(regen).toBeDefined();
@@ -478,11 +483,11 @@ describe('preset enemy ability registration (BUG-09 / H3-10)', () => {
     });
 
     it('is idempotent; clearCustomAbilities allows re-registration', () => {
-        expect(registerPresetEnemyAbilities()).toBe(32);
+        expect(registerPresetEnemyAbilities()).toBe(43);
         expect(registerPresetEnemyAbilities()).toBe(0);
         clearCustomAbilities();
         expect(getAbility('Regeneration')).toBeUndefined();
-        expect(registerPresetEnemyAbilities()).toBe(32);
+        expect(registerPresetEnemyAbilities()).toBe(43);
     });
 
     it('duplicate preset names register once — first roster entry wins', () => {

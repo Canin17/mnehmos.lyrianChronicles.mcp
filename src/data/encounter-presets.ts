@@ -817,6 +817,14 @@ export interface LyrianEncounterPreset {
  *   - hooge_farkers_lair = scene 5 climax roster + reinforcement waves
  *     (Hooge Farker + 5 fighters; reserves 1-2/round up to 6).
  *
+ * Skywrecked Heist module (docs/skywrecked-heist/skywrecked-heist-
+ * bootstrap.json; mid-to-high module — engine anchor party SC 5000 →
+ * danger C; the module prints "mid to high level play (11-16ish)"):
+ *   - land_pirate_crew = scene 4 full-crew confrontation (Slarix + 3
+ *     heroics + 2 grunts = 7.5 PC-equivalents → deadly at 4 PCs).
+ *   - bomb_deck_defense = scene 5 Flintbun re-arming the bomb while the
+ *     party disarms it (the bomb puzzle itself runs as a Skill Encounter).
+ *
  * Staples span Danger F-C across bandit / beast / fiend / armatae. Every
  * preset's `difficulty` is its roster's party-balance difficulty for a
  * 4-PC party at its own `partySpiritCore` (the suite pins that invariant).
@@ -878,6 +886,46 @@ export const LYRIAN_ENCOUNTER_PRESETS: Record<string, LyrianEncounterPreset> = {
         },
         tags: ['fort-caen', 'hobgoblin', 'boss', 'climax', 'lair', 'reinforcements'],
         narrativeHook: '"So, you\'ve managed to track me down. But do you really think you have what it takes to best me and my loyal cohorts?"',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SKYWRECKED HEIST MODULE — docs/skywrecked-heist/skywrecked-heist-bootstrap.json
+    // ─────────────────────────────────────────────────────────────────────────
+    land_pirate_crew: {
+        id: 'land_pirate_crew',
+        name: 'Land Pirate Crew',
+        description: 'Skywrecked Heist scene 4: the full Land Pirates crew defends the Vengeance Gale — Captain Slarix the Emberwake on his fuse-ringed platform, First Mate Glup, Flintbun Quickpaw, Skree the Cloud-Eye, Nia Gravebell, and Ogaru the Gentle Gloom. Once any bomb is triggered, a 5-round tension timer runs; if 3 or more bombs detonate the barge begins to collapse.',
+        dangerLevel: 'C',
+        partySpiritCore: 5000,
+        difficulty: 'deadly',
+        sourceSceneId: 'scene-4-crew-confrontation',
+        participants: [
+            { template: 'captain_slarix', count: 1 },
+            { template: 'first_mate_glup', count: 1 },
+            { template: 'flintbun_quickpaw', count: 1 },
+            { template: 'skree_cloud_eye', count: 1 },
+            { template: 'nia_gravebell', count: 1 },
+            { template: 'ogaru_gentle_gloom', count: 1 },
+        ],
+        encounterStart: 'Captain Slarix commands from the raised platform ringed in smoldering fuse lines. Reaction — Spark the Fuse: ignites all unlit fuses (normally waits till 3 or more fuses are put out).',
+        tags: ['skywrecked-heist', 'pirate', 'skyship', 'crew', 'boss', 'tension-timer'],
+        narrativeHook: 'The air gets hotter. Fuses sizzle louder. The ship trembles beneath your boots...',
+    },
+
+    bomb_deck_defense: {
+        id: 'bomb_deck_defense',
+        name: 'Bomb Deck Defense',
+        description: 'Skywrecked Heist scene 5: Flintbun Quickpaw tries to re-arm the Skycore bomb for fun while the party disarms it — the bomb puzzle itself runs as the bomb-puzzle Skill Encounter (3 successes before 3 failures or 5 rounds).',
+        dangerLevel: 'C',
+        partySpiritCore: 5000,
+        difficulty: 'easy',
+        sourceSceneId: 'scene-5-bomb-puzzle',
+        participants: [
+            { template: 'flintbun_quickpaw', count: 1 },
+        ],
+        encounterStart: 'Flintbun might try to re-arm the bomb for fun while the party disarms it — or the players are fighting their way on the top deck while the timer ticks.',
+        tags: ['skywrecked-heist', 'pirate', 'skyship', 'bomb', 'skill-encounter'],
+        narrativeHook: 'Wires... glowing with unstable runes... something\'s humming under your boots.',
     },
 
     // ─────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,1237 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-12-19",
+  "ruleset": "Lyrian Chronicles v0.13.3",
+  "source": "Premade Adventure - Skywrecked Heist",
+  "worldId": "skywrecked-heist-world",
+  "settlement": {
+    "id": "vengeance-gale",
+    "name": "The Vengeance Gale",
+    "kind": "skyship",
+    "summary": "Lady Fyerra Volund's prototype skyship — designed by her from the keel up, stolen in a mutiny by her former crew, now the circling headquarters of the Land Pirates. A priceless strategic asset (and symbol of power): without the Skyhelm Controller it can't be piloted or landed, and its wired fuse array makes the whole barge a potential sky-high pyre. If the party takes it, they can absolutely keep it.",
+    "position": "Circling a mountain pass near a ruined (crumbling) outpost, hovering 10 feet above the rocky ground; a ramp lowers occasionally for supply runs",
+    "garrison": [
+      "Captain Slarix, the Emberwake (salamander) — leader, commander of the Land Pirates",
+      "First Mate Glup (slimefolk) — first mate",
+      "Flintbun Quickpaw (rabbitfolk) — bomb artist",
+      "Skree the Cloud-Eye (harpy) — navigator / wind oracle",
+      "Nia Gravebell (dullahan) — quartermaster, treasurer, and keeper of pirate codes",
+      "Ogaru the Gentle Gloom (oni) — cook and morale officer (surprisingly)"
+    ],
+    "trade": "No legitimate trade — the hold carries stolen goods from sky-ruin raids and bandit outposts, plus barrels of refined sky-oil; the cargo lift receives supply runs from the bandit outpost",
+    "events": [
+      {
+        "id": "fuse-array",
+        "name": "The Fuse Array",
+        "timing": "Armed from the start — triggers on Slarix's red switch, a trapped-loot trigger in the Captain's Quarters, or the countdown hitting zero.",
+        "lore": "The ship is wired with arcane explosives: the entire rear section is lined with explosive glyphs — a self-destruct mechanism, not defense but denial (the captain plans to blow the ship if threatened). Once any bomb is triggered, a 5-round countdown begins before the top deck goes up in flames. If 3 or more bombs detonate, the entire barge begins to collapse — 3 rounds to evacuate or crash. Catastrophic detonation: 500 untyped damage (fire/force hybrid), 40 ft radius, ignores resistances.",
+        "skill_check": { "skill": "Artifice (blueprint review)", "lyrian_skill": "Artifice", "sub_stat": "Reason", "dc": 14 }
+      },
+      {
+        "id": "supply-runs",
+        "name": "Supply Runs",
+        "timing": "Periodic — the ship lowers a cargo lift to receive stolen goods from the bandit outpost; the ramp lowers occasionally for supply runs.",
+        "lore": "The Land Pirates load crates via the ramp; the cargo lift and the mountain-pass-outpost route are the party's quietest boarding options (Deception to pose as a supply team, Stealth to sneak in among crates, Insight to mimic pirate behavior).",
+        "skill_check": { "skill": "Deception (pose as a supply team)", "lyrian_skill": "Deception", "sub_stat": "Cunning", "dc": 13 }
+      }
+    ]
+  },
+  "locations": [
+    {
+      "id": "adventurers-guild-hall",
+      "name": "Adventurer's Guild Hall",
+      "kind": "guild_hall",
+      "summary": "The Adventurer's Guild Hall. Beneath it: a secure stone-walled chamber where the party is summoned, past murmuring fires and creaking tavern floors above. Lit by brass lamps and lined with old banners from bygone campaigns. The scene-1 briefing room — Lady Fyerra Volund waits there, arms crossed, coat smudged with grease and burn marks.",
+      "scenes": ["scene-1-mission-briefing"]
+    },
+    {
+      "id": "guild-grounds",
+      "name": "Adventurer's Guild Grounds",
+      "kind": "guild_grounds",
+      "summary": "The Adventurer's Guild grounds. The Vengeance Gale lands (or crashes) on the outskirts for the final scene; smoke still trails from the engines, the hull is scorched, and the faint glow of arcane residue hums across the ship's seams. Two silent, armored agents of the Crown stand behind Fyerra.",
+      "scenes": ["scene-7-ember-and-crown"]
+    },
+    {
+      "id": "mountain-pass-outpost",
+      "name": "Mountain Pass & Ruined Outpost",
+      "kind": "ruined_outpost",
+      "summary": "A crumbling outpost near the mountain pass where the Vengeance Gale circles. Land pirates load crates via a ramp the ship lowers occasionally for supply runs; the bandit outpost feeds the ship's cargo lift with stolen goods. The ship hovers too high to reach without a plan or special gear.",
+      "scenes": ["scene-2-infiltration"]
+    },
+    {
+      "id": "vengeance-gale-deck",
+      "name": "Vengeance Gale — Deck 1",
+      "kind": "skyship_deck",
+      "summary": "Deck 1 of the Vengeance Gale — the boarding deck. Captain Slarix commands from the center atop a raised platform ringed in smoldering fuse lines. Ropes, sails, and catwalks let the crew swing and reposition with flair; the top deck goes up in flames when the tension timer runs out.",
+      "scenes": ["scene-2-infiltration", "scene-4-crew-confrontation", "scene-6-escape-sequence"]
+    },
+    {
+      "id": "captains-quarters",
+      "name": "Captain's Quarters",
+      "kind": "ship_room",
+      "summary": "Ship map room 1 (captains room). One of the two correct Skyhelm Controller locations: on the Captain (belt case, magically warded) or in the Captain's Quarters (locked and/or trapped chest beneath the bunk). Perception 12 finds dust-free marks near a secure drawer. Looting the chest can trigger the bomb trap.",
+      "scenes": ["scene-2-infiltration", "scene-5-bomb-puzzle"]
+    },
+    {
+      "id": "engine-compartment",
+      "name": "Engine Compartment",
+      "kind": "ship_room",
+      "summary": "The bomb: rear lower deck of the Vengeance Gale. Lit by crackling orange runes, vents spewing heat and arcane steam. A Skycore Reactor thrumming violently in the center, wrapped in glowing fuse lines and magical pressure valves. The entire rear section is lined with explosive glyphs — a self-destruct mechanism.",
+      "scenes": ["scene-2-infiltration", "scene-5-bomb-puzzle"]
+    },
+    {
+      "id": "treasure-room",
+      "name": "Treasure Room",
+      "kind": "vault",
+      "summary": "Ship map room 11 (tresure room as printed) — the bonus secret. A reinforced vault door marked with melted lock sigils and covered in crude pirate graffiti creaks open with effort; found beneath the Captain's Quarters or behind a hidden wall in the cargo hold. Inside: crates of stolen goods, artifacts wrapped in cloth, barrels of refined sky-oil… and a pedestal holding the jet-black Gem of Domination.",
+      "scenes": ["scene-3-treasure-room-secret"]
+    },
+    {
+      "id": "bridge",
+      "name": "Control Bridge",
+      "kind": "ship_bridge",
+      "summary": "The control bridge. The Skyhelm Controller is the key to flying or disabling the ship's systems — without it, the ship can't be piloted or landed. Escape phases 1-2: get to the bridge, stabilize the wounded ship, and bypass a sabotaged navigation rune (Roguecraft 15).",
+      "scenes": ["scene-2-infiltration", "scene-6-escape-sequence"]
+    },
+    {
+      "id": "crew-quarters",
+      "name": "Crew Quarters",
+      "kind": "ship_room",
+      "summary": "Ship map rooms 2, 4-10: first mate room, common room, kitchen (Ogaru's — the 'Kiss the Oni' apron), Flintbun's room (soot and fuses), Skree's room, Ogaru's room, an unused bedroom (unuse bed room as printed), and Nia's room. Glup oozes through vents and under doors between them; a paranoid mutineer stashes the Controller in their own room, trapped (Insight 13).",
+      "scenes": ["scene-4-crew-confrontation"]
+    },
+    {
+      "id": "cargo-hold",
+      "name": "Cargo Hold",
+      "kind": "ship_room",
+      "summary": "Ship map room 3 (cargo room). Stolen goods from sky-ruin raids and bandit outposts; barrels of refined sky-oil. The hidden wall behind which the Treasure Room vault door lies. The ship lowers a cargo lift here periodically to receive stolen goods from the bandit outpost (infiltration option 3).",
+      "scenes": ["scene-2-infiltration", "scene-3-treasure-room-secret"]
+    }
+  ],
+  "factions": [
+    {
+      "id": "land-pirates",
+      "name": "The Land Pirates",
+      "summary": "The rogue crew of the stolen prototype skyship The Vengeance Gale: Captain Slarix the Emberwake, First Mate Glup, Flintbun Quickpaw, Skree the Cloud-Eye, Nia Gravebell, and Ogaru the Gentle Gloom. They mutinied, took the ship, left Fyerra for dead — and now call themselves Land Pirates. 'They don't understand the engine. They've overridden safeties.' They recovered the Gem of Domination on a sky ruin raid; Flintbun tried wiring it into the ship but gave up after it made Glup talk in tongues for an hour.",
+      "key_npc": "captain-slarix"
+    },
+    {
+      "id": "adventurers-guild",
+      "name": "Adventurer's Guild",
+      "summary": "Summons the party for the high-risk reclamation job from a secure chamber beneath the Guild Hall; the Guild grounds host the final scene. When Fyerra keeps her word she 'makes sure the Guild knows it.' Follow-up hook: Fyerra hires mercs to get her ship back.",
+      "key_npc": null
+    },
+    {
+      "id": "volund-house",
+      "name": "House Volund",
+      "summary": "Fyerra's family crest: a disgraced noble house of artificers who fell after a scandal (History DC 12). Fyerra designed The Vengeance Gale from the keel up — her legacy. The crown will see her again: not as a failure, but as the woman who reclaimed it.",
+      "key_npc": "fyerra-volund"
+    },
+    {
+      "id": "the-crown",
+      "name": "The Crown",
+      "summary": "Two silent, armored agents of the Crown watch the final scene — watching everything. Fyerra's redemption restores her place at court. Handing over the ship and controller earns Crown favor and Fyerra as patron; refusing makes her a rival who may send bounty hunters, spies, or emissaries.",
+      "key_npc": null
+    }
+  ],
+  "npcs": [
+    {
+      "id": "fyerra-volund",
+      "name": "Lady Fyerra Volund",
+      "race": "Human",
+      "primary_race": "human",
+      "role": "The Fallen Noble Engineer; client and quest giver",
+      "summary": "Striking but worn; soot-streaked hair tied back. Her coat was once regal, now patched with scorch marks and reinforced leather. Sharp, efficient, no time for pleasantries. Claims The Vengeance Gale was hers before a mutiny left her burned and betrayed.",
+      "appearance": "Striking but worn; soot-streaked hair tied back. Coat once regal, now patched with scorch marks and reinforced leather. At the final scene: scorched coat mended, hair tied in a tighter bun than before.",
+      "personality": "Sharp, efficient, no time for pleasantries. Cool and composed — 'I expected corpses… not commanders.' Holding back grief when speaking of 'the crew' (Insight 13); her voice falters slightly. Hands tremble subtly when she speaks of the ship — she forces her tone to stay cold.",
+      "goals": "Reclaim the Vengeance Gale — her design from the keel up, her blood, her mutiny, and now her redemption. The crown will see her again: not as a failure, but as the woman who reclaimed her legacy. 'Hand over the Skyhelm Controller… and the ship.'",
+      "weaknesses": "Sentiment for the ship — and for Slarix (they used to date, and he still has a thing for her; his theatrical flattery lands). Refuses to pay thieves who keep her vessel: 'You stole my ship. Do you expect payment and a stolen vessel?'",
+      "skills_and_abilities": [
+        "Prototype skyship design (designed the Vengeance Gale from the keel up)",
+        "Noble house education (family crest: a disgraced noble house of artificers — History DC 12)",
+        "Artificer engineering (blueprints: venting points, fuse lines, bomb housing — Artifice DC 14)",
+        "Patronage: crown favor, Guild standing, and a custom crafted magic item or upgrade as the hand-over reward"
+      ],
+      "voice_cues": [
+        "Sharp, efficient, no time for pleasantries; arms crossed, coat smudged with grease and burn marks",
+        "\"This isn't a salvage job. It's a reclamation.\"",
+        "\"That ship — The Vengeance Gale — was mine. I designed her from the keel up. She was my legacy... until my crew turned on me. Took the ship, left me for dead, and now they call themselves Land Pirates. Cute.\"",
+        "\"They don't understand the engine. They've overridden safeties. If they trigger the fuse array? The whole damn sky could catch fire.\"",
+        "Flicks open a silver pocket watch when tense — inside are names of her old crew. Several are crossed out.",
+        "\"You stole my ship. Do you expect payment and a stolen vessel?\"",
+        "\"You're not pirates. You're thieves with ambition. But ambition burns... and you're flying in my skies now.\""
+      ],
+      "background": "Of a disgraced noble house of artificers that fell after a scandal (History DC 12: the family crest). Designed The Vengeance Gale from the keel up — her legacy. A mutiny: her crew took the ship, left her for dead, and now call themselves the Land Pirates. Captain Slarix — who commands the mutineers — and Fyerra used to date, and he still has a thing for her. At the final scene she stands with two silent, armored agents of the Crown watching everything.",
+      "notable_item": "A silver pocket watch she flicks open when tense — inside are names of her old crew. Several are crossed out.",
+      "quirk": "Hands tremble subtly when she speaks of the ship — but she forces her tone to stay cold.",
+      "quest": {
+        "gives": "quest-reclaim-vengeance-gale",
+        "terms": "5,000 Clim to each party member on success (Negotiation DC 15 to get her agreement). Hand over the Skyhelm Controller and the ship: 5,000 Clim each plus a custom crafted magic item or upgrade, Crown favor, and Fyerra as patron/ally. Keep the ship: half payment or no pay — or a DC 18 Negotiation/Deception bargain with strings attached.",
+        "urgency": "The fuse array is armed and the Land Pirates don't understand the engine — 'If they trigger the fuse array? The whole damn sky could catch fire.'"
+      },
+      "stat_block": null,
+      "stat_block_note": "Profile-only NPC (the module provides no numeric stat block for Fyerra); client/quest giver and the final-scene decision point. Seed as narrative/agent NPC.",
+      "llm_bindable": true
+    },
+    {
+      "id": "captain-slarix",
+      "name": "Captain Slarix, the Emberwake",
+      "race": "Salamander",
+      "primary_race": "fae",
+      "role": "Leader, commander of the Land Pirates; boss of the Vengeance Gale",
+      "summary": "A salamander with molten eyes and flame-trailing hair. Wears a tattered admiral coat reinforced with fire-resistant plating. He speaks in dramatic flair and threatens mutiny with fireball duels. Fiery, egotistical, and theatrical.",
+      "appearance": "A salamander with molten eyes and flame-trailing hair. Tattered admiral coat reinforced with fire-resistant plating. Always makes his dramatic entrances with summoned fire behind him.",
+      "personality": "Charismatic and commanding — plays the part of a refined sky-corsair, but underneath is a hot-blooded thrill-seeker. Speaks with theatrical flair, quoting old pirate legends and giving dramatic ultimatums. Obsessed with becoming a 'legend in the clouds.' His temper causes sparks and burns through parchment maps frequently.",
+      "goals": "Become a legend in the clouds; keep the Vengeance Gale — and still, Fyerra (they used to date, and he still has a thing for her). 'If I can't have her, no one will!'",
+      "weaknesses": "Theatricality (monologues, dramatic ultimatums, summoned-fire entrances); temper (burns through parchment maps); will go down in a blaze rather than let his crew be captured; an old flame for Fyerra.",
+      "skills_and_abilities": [
+        "Arcane Swordsmanship (fights with a curved saber etched with runes)",
+        "Emergency Detonator (can trigger explosive traps around the ship if cornered)",
+        "Fireball",
+        "Enduring Warmth",
+        "Consume Elements: Fire",
+        "Reaction — Spark the Fuse: can ignite all unlit fuses (will normally wait till 3 or more fuses are put out)"
+      ],
+      "voice_cues": [
+        "Theatrical flair; quotes old pirate legends; dramatic ultimatums",
+        "\"The skies shall remember my name!\"",
+        "\"If I can't have her, no one will!\" (hits the red switch — bomb activation)",
+        "Sparks and burns through parchment maps when his temper flares"
+      ],
+      "background": "Commands the mutineers who took The Vengeance Gale from Fyerra — his old flame (they used to date, and he still has a thing for her). Recovered the Gem of Domination on a sky ruin raid; the crew knows it's magical but never figured out how to activate it. Commands from the center of the deck atop a raised platform ringed in smoldering fuse lines.",
+      "tactics": "Likes setting the battlefield ablaze to isolate enemies. Uses the ship's architecture (ropes, sails, catwalks) to swing and reposition with flair. Will escape via flare burst if losing — unless his crew is captured, then he'll go down in a blaze. Uses fire magic strategically to threaten the bombs but not trigger them immediately — unless desperate.",
+      "stat_block_ref": "captain-slarix-emberwake",
+      "stats": {
+        "type": "Boss",
+        "hp": 50,
+        "ap": 5,
+        "rp": 10,
+        "mana": 11,
+        "initiative": "+8",
+        "evasion": "15",
+        "guard": "3",
+        "dodge": "31",
+        "block": "6",
+        "speed_ft": 20,
+        "focus": 8,
+        "power": 5,
+        "agility": 8,
+        "toughness": 6,
+        "light_attack": "+8 Accuracy, 1d4+4",
+        "heavy_attack": "+8 Accuracy, 2d6+8",
+        "equipment": ["Longsword"],
+        "abilities": ["Fireblade", "Fireball", "Consume Elements: Fire", "Flame Weapon"]
+      },
+      "stat_block_note": "Printed block verbatim (module stats section): Evasion 15 / Guard 3 / Dodge 31 / Block 6, speed 20ft. The module prints no sub-stats for Slarix; seeded sub-stats default to 0 (conversion notes). The profile 'Abilities' list (Arcane Swordsmanship, Emergency Detonator, Fireball, Enduring Warmth, Consume Elements: Fire) is narrative; the stat-block ability list (Fireblade, Fireball, Consume Elements: Fire, Flame Weapon) is mechanical — both kept as printed.",
+      "encounter": {
+        "scene": "scene-4-crew-confrontation",
+        "roster": [
+          "captain-slarix-emberwake x1",
+          "first-mate-glup x1",
+          "flintbun-quickpaw x1",
+          "skree-cloud-eye x1",
+          "nia-gravebell x1",
+          "ogaru-gentle-gloom x1"
+        ]
+      },
+      "llm_bindable": true
+    }
+  ],
+  "bestiary": [
+    {
+      "id": "captain-slarix-emberwake",
+      "name": "Captain Slarix, the Emberwake",
+      "type": "Boss",
+      "summary": "A salamander with molten eyes and flame-trailing hair in a tattered admiral coat reinforced with fire-resistant plating. Leader of the Land Pirates; commands from the center of the deck atop a raised platform ringed in smoldering fuse lines. Charismatic, theatrical, egotistical — obsessed with becoming a 'legend in the clouds.' Fun fact: he and Fyerra used to date and he still has a thing for her.",
+      "stats": {
+        "hp": 50,
+        "ap": 5,
+        "rp": 10,
+        "mana": 11,
+        "initiative": "+8",
+        "evasion": "15",
+        "guard": "3",
+        "dodge": "31",
+        "block": "6",
+        "speed_ft": 20,
+        "focus": 8,
+        "power": 5,
+        "agility": 8,
+        "toughness": 6,
+        "light_attack": "+8 Accuracy, 1d4+4",
+        "heavy_attack": "+8 Accuracy, 2d6+8"
+      },
+      "stats_note": "Printed as four single values: Evasion 15 / Guard 3 / Dodge 31 / Block 6; movement speed 20ft. The module prints no sub-stats for Slarix — all five seeded at 0 (conversion notes).",
+      "sub_stats": { "fitness": 0, "cunning": 0, "reason": 0, "awareness": 0, "presence": 0 },
+      "skills": {},
+      "equipment": ["Longsword"],
+      "abilities": [
+        {
+          "name": "Fireblade",
+          "cost": "1 MP",
+          "keywords": ["Fire Spell"],
+          "description": "When you hit with an attack, a Fire burst erupts in a 10x10ft area in front of you, making a Light Attack that deals Fire Damage against all units in the area. Range 10ft."
+        },
+        {
+          "name": "Fireball",
+          "cost": "2 AP",
+          "keywords": ["Fire Spell"],
+          "description": "You hurl a Fireball at a 15x15ft area, making a Light Attack that deals Fire Damage against all units in the area. Range 60ft."
+        },
+        {
+          "name": "Consume Elements: Fire",
+          "cost": "1 RP",
+          "keywords": ["Fire", "Instant"],
+          "description": "You gain Damage Reduction 100 Fire. If the attacker is not yourself, you can then spend 2 Mana to heal for the original damage amount, up to 100 HP. Requirement: You take Fire Damage. Range: Self."
+        },
+        {
+          "name": "Flame Weapon",
+          "cost": "2 AP",
+          "keywords": ["Enchantment"],
+          "description": "You touch one willing ally's or your own weapon and enchant it with Fire. Until the end of the encounter, the weapon deals Fire Damage and grants a +1 Power Enchantment. Range: Touch."
+        }
+      ],
+      "tactics": "Commands from the center of the deck atop a raised platform ringed in smoldering fuse lines. Uses fire magic strategically to threaten the bombs but not trigger them immediately — unless desperate. Reaction — Spark the Fuse: can ignite all unlit fuses (will normally wait till 3 or more fuses are put out). Likes setting the battlefield ablaze to isolate enemies; uses the ship's architecture (ropes, sails, catwalks) to swing and reposition with flair; will escape via flare burst if losing — unless his crew is captured, then he'll go down in a blaze. Always makes his dramatic entrances with summoned fire behind him. Often yells, 'The skies shall remember my name!'",
+      "lyrian_keyword_refs": ["fire", "spell", "instant", "enchantment"]
+    },
+    {
+      "id": "first-mate-glup",
+      "name": "First Mate Glup",
+      "type": "Elite",
+      "summary": "First Mate of the Vengeance Gale. Steady, loyal, and gooey — speech drawn-out, bubbly, and slightly gurgling. Surprisingly nurturing to the crew (like a squishy big sister) but terrifyingly ruthless when defending them. Doesn't fully understand sarcasm but loves being included in jokes. Avoids bombs by oozing around them; can absorb one active bomb to contain its explosion — only once.",
+      "stats": {
+        "hp": 50,
+        "ap": 4,
+        "rp": 10,
+        "mana": 10,
+        "initiative": "+4",
+        "evasion": "11",
+        "guard": "3",
+        "dodge": "23",
+        "block": "6",
+        "speed_ft": 20,
+        "focus": 4,
+        "power": 4,
+        "agility": 4,
+        "toughness": 6,
+        "light_attack": "+4 Accuracy, 1d4+4",
+        "heavy_attack": "+4 Accuracy, 2d6+8"
+      },
+      "stats_note": "Printed as four single values: Evasion 11 / Guard 3 / Dodge 23 / Block 6; movement speed 20ft. No sub-stats printed — all five seeded at 0. Quirk (profile): speaks with a 'verble slush, wet sounding voice' (verbatim).",
+      "sub_stats": { "fitness": 0, "cunning": 0, "reason": 0, "awareness": 0, "presence": 0 },
+      "skills": {},
+      "equipment": ["Longsword", "Pistol (Light)"],
+      "abilities": [
+        {
+          "name": "Strechy arms",
+          "cost": "0 AP",
+          "keywords": [],
+          "description": "You make a Melee attack from ten feet away. Range: Self."
+        },
+        {
+          "name": "Absorb Impact",
+          "cost": null,
+          "keywords": [],
+          "description": "Can engulf projectiles or even small explosives temporarily. Can slip through vents or under doors, acting as a surprise flanker; absorbs grenades or bombs thrown at allies and spits them back out (usually toward Flintbun)."
+        },
+        {
+          "name": "Squish-Fu",
+          "cost": null,
+          "keywords": [],
+          "description": "Uses semi-liquid body for grappling and immobilizing enemies (Disarming Slam, Sticky Pull)."
+        }
+      ],
+      "tactics": "Soaks up damage and grapples foes mid-battle. Avoids bombs by oozing around them; can absorb one active bomb to contain its explosion — only once. Can slip through vents or under doors, acting as a surprise flanker. Absorbs grenades or bombs thrown at allies and spits them back out (usually toward Flintbun).",
+      "lyrian_keyword_refs": []
+    },
+    {
+      "id": "flintbun-quickpaw",
+      "name": "Flintbun Quickpaw",
+      "type": "Elite",
+      "summary": "Rabbitfolk bomb artist — bouncy and enthusiastic, speaks rapidly, always seems to be juggling six ideas. Sweet and polite, but when it comes to bombs her voice drops, her ears stiffen, and she gets deadly serious. Thinks explosions are an art form and considers herself an artist ('the Great Boom Theory'). Names all her bombs like pets (Spicepop, Thudbunny, Napnap) and gets upset if they're defused without going off. Secret crush on Skree the harpy navigator — denied with maximum fluster. Always has smudges of soot on her cheeks.",
+      "stats": {
+        "hp": 35,
+        "ap": 4,
+        "rp": 10,
+        "mana": 11,
+        "initiative": "+8",
+        "evasion": "15",
+        "guard": "1",
+        "dodge": "31",
+        "block": "3",
+        "speed_ft": 25,
+        "focus": 4,
+        "power": 4,
+        "agility": 8,
+        "toughness": 3,
+        "light_attack": "+4 Accuracy, 1d4+4",
+        "heavy_attack": "+4 Accuracy, 2d6+8"
+      },
+      "stats_note": "Printed as four single values: Evasion 15 / Guard 1 / Dodge 31 / Block 3; movement speed 25ft. No sub-stats printed — all five seeded at 0. Catchphrases (profile): 'Don't step there! Or there! Okay, just float.' / 'Boomlet says this one's gonna sing!' / 'My ears are twitching... that's either inspiration or detonation!'",
+      "sub_stats": { "fitness": 0, "cunning": 0, "reason": 0, "awareness": 0, "presence": 0 },
+      "skills": {},
+      "equipment": ["Longsword", "Shotgun (Light)"],
+      "abilities": [
+        {
+          "name": "handbomb",
+          "cost": "2 AP",
+          "keywords": [],
+          "description": "You hurl a bomb at a 10x10ft area, making a Heavy Attack that deals Fire Damage against all units in the area. Range 40ft."
+        },
+        {
+          "name": "Bunny-Boom Launcher",
+          "cost": null,
+          "keywords": [],
+          "description": "Self-built gauntlet that lets her launch timed bombs. Controls the battlefield with homemade handbombs; uses Artifice, Roguecraft, and Acrobatics for setting/dodging traps."
+        },
+        {
+          "name": "Chain Boom Setup",
+          "cost": null,
+          "keywords": [],
+          "description": "Can rig 2 bombs to detonate together next round. May scream: 'Watch this one go, BOOM — ahh-haha!'"
+        }
+      ],
+      "tactics": "Controls the battlefield with homemade handbombs. Uses Artifice, Roguecraft, and Acrobatics for setting/dodging traps. Chain Boom Setup: rigs 2 bombs to detonate together next round. Loves bombs way too much — and might try to re-arm the bomb for fun while the party disarms it (scene 5).",
+      "lyrian_keyword_refs": []
+    },
+    {
+      "id": "skree-cloud-eye",
+      "name": "Skree the Cloud-Eye",
+      "type": "Elite",
+      "summary": "Harpy navigator / wind oracle. Calm and cryptic — speaks in poetic riddles and sky-bound metaphors. Deeply attuned to wind currents and cosmic shifts; almost a spiritual guide to the crew. Holds deep respect for the sky and often whispers to it as if it whispers back. Always knows which way is north, even underground — but refuses to explain how. Refers to herself in third person during moments of intense focus ('Cloud-Eye sees the path...').",
+      "stats": {
+        "hp": 40,
+        "ap": 4,
+        "rp": 9,
+        "mana": 10,
+        "initiative": "+7",
+        "evasion": "14",
+        "guard": "2",
+        "dodge": "29",
+        "block": "4",
+        "speed_ft": 20,
+        "focus": 4,
+        "power": 4,
+        "agility": 7,
+        "toughness": 4,
+        "light_attack": "+4 Accuracy, 1d4+4",
+        "heavy_attack": "+4 Accuracy, 2d6+8"
+      },
+      "stats_note": "Printed as four single values: Evasion 14 / Guard 2 / Dodge 29 / Block 4; movement speed 20ft. No sub-stats printed — all five seeded at 0. The module's tactics line is verbatim: 'well attack range and control character first'.",
+      "sub_stats": { "fitness": 0, "cunning": 0, "reason": 0, "awareness": 0, "presence": 0 },
+      "skills": {},
+      "equipment": ["Pistol (Light)"],
+      "abilities": [
+        {
+          "name": "Flight",
+          "cost": "0 AP",
+          "keywords": [],
+          "description": "You gain controlled Flight up to your speed. If you take damage while flying higher than 5ft above the ground, your altitude drops by 20ft. If this would reduce your altitude to the point where you touch the ground, you become rooted and cannot fly again until the end of your next turn. If the attack that reduced your HP came from an airborne creature other than yourself, you do not lose altitude. When you end your turn within 5ft of the ground, Flight ends. Range: Self."
+        },
+        {
+          "name": "Swallow Acrobatics",
+          "cost": "0 AP",
+          "keywords": [],
+          "description": "Your next movement before the end of your turn does not provoke attacks of opportunity. Requirement: Can be used after you make a melee attack while flying. Range: Self."
+        },
+        {
+          "name": "Downburst",
+          "cost": "4 AP",
+          "keywords": ["Lock On", "Spell", "Wind"],
+          "description": "You may make a Heavy Attack that deals Wind damage against the target. On damage, the target immediately begins to plummet to the ground, taking Falling Damage as normal. Requirement: Target must be Flying. Range 720ft."
+        },
+        {
+          "name": "Wind Sense",
+          "cost": null,
+          "keywords": [],
+          "description": "Can feel changes in air pressure and magical disturbances — grants advantage on Perception and Survival in open air. (Profile ability.)"
+        },
+        {
+          "name": "Mystic Featherburst",
+          "cost": null,
+          "keywords": [],
+          "description": "Can summon a dazzling burst of wind and light feathers to blind or knock back foes (once per day). (Profile ability.)"
+        }
+      ],
+      "tactics": "Attacks range and the control character first (module tactic note, verbatim: 'well attack range and control character first'). Navigator / wind oracle of the crew; Sky Map Memory — recites entire star charts and cloud formations by heart.",
+      "lyrian_keyword_refs": ["lock-on", "spell", "wind"]
+    },
+    {
+      "id": "nia-gravebell",
+      "name": "Nia Gravebell",
+      "type": "Grunt",
+      "summary": "Dullahan quartermaster, treasurer, and keeper of pirate codes. Reserved — until triggered: if fatally wounded, disrespected, or if her head is taken forcibly, she enters a wrathful transformation. A spectral flame ignites where her head should be, and her demeanor shifts from reserved to vengeful. Keeps a ledger where she records the souls owed to the ship, as well as coin. No one knows if it's metaphorical… or magical.",
+      "stats": {
+        "hp": 24,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+1",
+        "dodge": "8 / 17",
+        "guard": "2 / 7",
+        "speed_ft": 20,
+        "focus": 3,
+        "power": 4,
+        "agility": 2,
+        "toughness": 3,
+        "light_attack": "+3 Accuracy, 1d4+4",
+        "heavy_attack": "+3 Accuracy, 2d6+8"
+      },
+      "stats_note": "Printed two-value pairs 'Evasion: 8/17' and 'Guard: 2/7' with NO separate Dodge/Block lines — the pairs ride verbatim in the dodge/guard fields (conversion notes). Printed 'Agility: 2 (1)' — the parenthetical is the effective Agility (Evasion 7+1=8); the stat field carries the printed 2. Mana printed blank → 0. Notable skill (profile): Athletics +9.",
+      "sub_stats": { "fitness": 4, "cunning": 1, "reason": 1, "awareness": 2, "presence": 1 },
+      "skills": { "athletics": "+9" },
+      "equipment": ["Longsword"],
+      "abilities": [
+        {
+          "name": "Charge",
+          "cost": "2 AP",
+          "keywords": [],
+          "description": "You may spend 2 or 4 AP on this ability and move as though you had spent that AP on movement. After you finish moving, you may spend half of the AP you used on this ability on light or heavy melee attacks. Range: Self."
+        },
+        {
+          "name": "Slam",
+          "cost": "1 AP",
+          "keywords": [],
+          "description": "You make a Light attack against the target. On damage, the target is moved 5ft away from you if the target is no more than twice your size. Range: Melee Weapon Range."
+        }
+      ],
+      "tactics": "Rarely enters direct combat, but if forced, protects the person who took the most damage last round within their range (module text: 'will protect the person who took the most damage last round with in there range'). Wrathful transformation trigger: fatally wounded, disrespected, or head taken forcibly.",
+      "lyrian_keyword_refs": []
+    },
+    {
+      "id": "ogaru-gentle-gloom",
+      "name": "Ogaru the Gentle Gloom",
+      "type": "Grunt",
+      "summary": "Oni cook and morale officer (surprisingly). Towering, blue-skinned, with tusks, sharp horns, and an apron that reads 'Kiss the Oni.' Speaks softly, even when furious. Fights with a ladle. Intimidating but sweet-natured. Quirk: makes comfort food for enemies after knocking them out — he's that kind of guy. He likes the ship.",
+      "stats": {
+        "hp": 38,
+        "ap": 2,
+        "rp": 1,
+        "mana": 0,
+        "initiative": "+0",
+        "dodge": "7 / 15",
+        "guard": "4 / 15",
+        "speed_ft": 20,
+        "focus": 2,
+        "power": 2,
+        "agility": 2,
+        "toughness": 5,
+        "light_attack": "+2 Accuracy, 1d4+2",
+        "heavy_attack": "+2 Accuracy, 2d6+4"
+      },
+      "stats_note": "Printed two-value pairs 'Evasion: 7/15' and 'Guard: 4/15' with NO separate Dodge/Block lines — the pairs ride verbatim in the dodge/guard fields. Printed 'Agility: 2 (0)' — the parenthetical is the effective Agility (Evasion 7+0=7); the stat field carries the printed 2. Mana printed blank → 0. The module prints 'Tank Abilities' with no description — the printed tactics text rides as the ability description (conversion notes).",
+      "sub_stats": { "fitness": 4, "cunning": 1, "reason": 1, "awareness": 3, "presence": 2 },
+      "skills": {},
+      "equipment": ["Longsword", "Shotgun (heavy)"],
+      "abilities": [
+        {
+          "name": "Tank Abilities",
+          "cost": null,
+          "keywords": [],
+          "description": "Tank role (module prints the ability list with no detail): avoids hitting bombs; may block AoE attacks aimed near bombs with his body to protect the ship. He likes the ship — will stay near the captain."
+        }
+      ],
+      "tactics": "Avoids hitting bombs. May block AoE attacks aimed near bombs with his body to protect the ship. He likes the ship — will stay near the captain. Cook and morale officer; makes comfort food for enemies after knocking them out.",
+      "lyrian_keyword_refs": []
+    }
+  ],
+  "scenes": [
+    {
+      "id": "scene-1-mission-briefing",
+      "order": 1,
+      "name": "Mission Briefing — The Mutiny Job",
+      "location": "adventurers-guild-hall",
+      "setting": "A secure stone-walled chamber beneath the Adventurer's Guild Hall, past murmuring fires and creaking tavern floors above. The room is lit by brass lamps and lined with old banners from bygone campaigns. A single figure waits, arms crossed, coat smudged with grease and burn marks: Lady Fyerra Volund — The Fallen Noble Engineer.",
+      "dm_notes": [
+        "Fyerra is sharp, efficient, no time for pleasantries — play the cold exterior against the grief beneath (Insight 13: her voice falters slightly when speaking of 'the crew').",
+        "Her hands tremble subtly when she speaks of the ship — but she forces her tone to stay cold. The silver pocket watch (names of her old crew, several crossed out) is the tell (Perception 12).",
+        "She places a rolled blueprint on the table and stabs it with a blade: 'Here's where the control node is. The bomb is below deck, in the engine compartment. Five rounds. If it's armed, you won't have time to argue about whose name's on the title.'"
+      ],
+      "beats": [
+        "The summoning: 'The mountains howl with cold wind and distant thunder, but coin calls louder.' The Adventurer's Guild hires the party for a high-risk job: the stolen prototype skyship The Vengeance Gale, now in the hands of a rogue crew calling themselves the Land Pirates.",
+        "Fyerra's briefing: 'This isn't a salvage job. It's a reclamation.' The ship was hers, designed from the keel up; her crew turned on her, took the ship, left her for dead, and now call themselves Land Pirates. 'Cute.'",
+        "'They don't understand the engine. They've overridden safeties. If they trigger the fuse array? The whole damn sky could catch fire.' Mission: get in, take back the Skyhelm Core, and if possible — bring my ship home.",
+        "Reward terms: 5,000 Clim to each party member on success (Negotiation DC 15). 'But if you get the controller… you might just walk away with more than your pay. You might steal the sky itself.'"
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Insight",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 13,
+          "purpose": "Read Fyerra during the briefing.",
+          "effect": "She's holding back grief. Her voice falters slightly when speaking of 'the crew.'"
+        },
+        {
+          "module_skill": "Perception",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 12,
+          "purpose": "Notice the pocket watch detail.",
+          "effect": "You notice the names engraved on the watch, some with angry cross-marks scratched deep."
+        },
+        {
+          "module_skill": "Negotiation",
+          "lyrian_skill": "Negotiation",
+          "sub_stat": "Presence",
+          "dc": 15,
+          "purpose": "Negotiate the fee.",
+          "effect": "She agrees to pay 5,000 Clim to each party member on success."
+        },
+        {
+          "module_skill": "Artifice",
+          "lyrian_skill": "Artifice",
+          "sub_stat": "Reason",
+          "dc": 14,
+          "purpose": "Review the blueprints of the airship.",
+          "effect": "You identify venting points, fuse lines, and the location of the bomb housing."
+        },
+        {
+          "module_skill": "History",
+          "lyrian_skill": "History",
+          "sub_stat": "Reason",
+          "dc": 12,
+          "purpose": "Recognize her family crest.",
+          "effect": "A disgraced noble house of artificers who fell after a scandal."
+        }
+      ],
+      "npcs": ["fyerra-volund"]
+    },
+    {
+      "id": "scene-2-infiltration",
+      "order": 2,
+      "name": "Infiltration — Boarding the Vengeance Gale",
+      "location": "mountain-pass-outpost",
+      "setting": "The Vengeance Gale floats lazily 10 feet above the rocky ground near a crumbling outpost, circling over a mountain pass. Land pirates load crates via a ramp lowered occasionally for supply runs; some patrol the deck and man rudimentary defenses. The ship hovers too high to reach without a plan or special gear.",
+      "dm_notes": [
+        "Infiltration methods are player choice / GM flexible — the party can combine them; each failure has a defined escalation (loud landing or lower-deck hazard, broken rope or enemy line of sight, suspicious pirates at entry).",
+        "Optional complication — Mid-Air Patrol: a flying creature or glider scout sweeps the area every few minutes. Perception DC 15 to spot them early; failure to account for them results in a mini-encounter or the alarm raised on the ship.",
+        "Successful infiltration: the party lands on Deck 1 (custom map). They have the element of surprise — unless they made too much noise.",
+        "From Deck 1 the party can: split up to sabotage parts of the ship; sneak to the control bridge; seek out the bomb in the engine compartment; or confront the Bombardier Captain directly."
+      ],
+      "beats": [
+        "Mission parameters: the barge is wired with arcane explosives. If the wrong switch is pulled — or if the captain triggers it — the whole barge could go sky-high.",
+        "Objectives: 1. Board the ship unseen (or fast). 2. Discover that the ship is rigged with explosives. 3. Locate and retrieve the Skyhelm Controller. 4. Optional: disarm the bomb in the engine room. 5. Escape with the ship.",
+        "Infiltration option 1 — Glide Drop from a Cliffside Launch Point: Lady Fyerra provides one-use glider harnesses or arcane wings. Skill Challenge DC 13-15 (Flight or Acrobatics to control descent; Perception to time the drop when lookouts aren't watching; Stealth to land without being noticed). Failure: the player lands loudly or off-target — sparking combat or falling into a lower-deck hazard.",
+        "Infiltration option 2 — Rope Launch via Mountain Ballista: the party rigs a ballista-like launcher to fire a hooked tether onto the barge. Skill Challenge DC 14-16 (Artisan to build/repair the launcher; Athletics or Acrobatics to swing/climb across; Roguecraft to disable deck traps or alarms). Failure: the rope misses, breaks, or swings a player into enemy line of sight.",
+        "Infiltration option 3 — Sneak in via Cargo Lift Below: the ship lowers a lift periodically to receive stolen goods from the bandit outpost. Skill Challenge DC 12-14 (Deception to pose as a supply team; Stealth to sneak in underneath or among crates; Insight to mimic pirate behavior convincingly). Failure: pirates get suspicious — a tense social scene or forced combat at entry.",
+        "Infiltration encounter (method: sneak up the ramp during pirate offloading): Stealth 14 approach undetected; Perception 12 notice guard blind spots near the rear; Deception 13 distract pirates with a staged event; Artifice/Elemental 13 realize the ship is unstable — spot early signs of explosive rigging.",
+        "Bomb Threat Revealed — 'Wires... glowing with unstable runes... something's humming under your boots.' Artifice/Elemental DC 13: 'The entire rear section is lined with explosive glyphs. This is a self-destruct mechanism.' Insight DC 14: 'This isn't for defense — it's for denial. The captain plans to blow the ship if threatened.'",
+        "Locating the Skyhelm Controller — the key to flying or disabling the ship's systems; without it, the ship can't be piloted or landed. Artifice 13: 'The Skyhelm isn't linked to the helm. It's a handheld override — likely kept by the captain.' Perception 12: dust-free marks near a secure drawer in the captain's quarters. Insight 13: 'If you were a paranoid mutineer, you'd keep it on you — or stashed in your room, trapped.' Correct locations: on the Captain (belt case, magically warded) or in the Captain's Quarters (locked and/or trapped chest beneath the bunk).",
+        "Stakes: if the Captain notices the intrusion, he can trigger fuse activation as a reaction in combat. The ship begins a countdown to explosion (5 rounds) unless the players reach and disable the engine bomb. If the party secures the Skyhelm Controller and survives — they can take the ship."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Glide Drop (Flight or Acrobatics / Perception / Stealth)",
+          "lyrian_skill": "Flight / Athletics (Jumping-Climbing expertise) / Perception / Stealth",
+          "sub_stat": "Reason / Fitness / Awareness / Cunning",
+          "dc": "13-15",
+          "purpose": "Control the descent, time the drop, land unnoticed.",
+          "effect": "Board unseen from the cliffside launch point. Failure: land loudly or off-target — combat or a lower-deck hazard."
+        },
+        {
+          "module_skill": "Rope Launch (Artisan / Athletics or Acrobatics / Roguecraft)",
+          "lyrian_skill": "Artisan / Athletics (Jumping-Climbing expertise) / Roguecraft",
+          "sub_stat": "— (artisan skill) / Fitness / Cunning",
+          "dc": "14-16",
+          "purpose": "Build/repair the ballista launcher, swing/climb across, disable deck traps or alarms.",
+          "effect": "Hooked tether onto the barge. Failure: rope misses, breaks, or swings a player into enemy line of sight."
+        },
+        {
+          "module_skill": "Cargo Lift (Deception / Stealth / Insight)",
+          "lyrian_skill": "Deception / Stealth / Insight",
+          "sub_stat": "Cunning / Cunning / Awareness",
+          "dc": "12-14",
+          "purpose": "Pose as a supply team, sneak in among crates, mimic pirate behavior convincingly.",
+          "effect": "Ride the lowered cargo lift aboard. Failure: pirates get suspicious — tense social scene or forced combat at entry."
+        },
+        {
+          "module_skill": "Perception (Mid-Air Patrol)",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 15,
+          "purpose": "Spot the flying creature / glider scout sweeping the area early.",
+          "effect": "Avoid the mini-encounter or the alarm raised on the ship."
+        },
+        {
+          "module_skill": "Stealth (Infiltration Encounter)",
+          "lyrian_skill": "Stealth",
+          "sub_stat": "Cunning",
+          "dc": 14,
+          "purpose": "Sneak up the ramp during pirate offloading.",
+          "effect": "Approach undetected."
+        },
+        {
+          "module_skill": "Perception (Infiltration Encounter)",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 12,
+          "purpose": "Map the deck approach.",
+          "effect": "Notice guard blind spots near the rear."
+        },
+        {
+          "module_skill": "Deception (Infiltration Encounter)",
+          "lyrian_skill": "Deception",
+          "sub_stat": "Cunning",
+          "dc": 13,
+          "purpose": "Cover the approach.",
+          "effect": "Distract pirates with a staged event."
+        },
+        {
+          "module_skill": "Artifice / Elemental (Infiltration Encounter)",
+          "lyrian_skill": "Artifice / Magic",
+          "sub_stat": "Reason",
+          "dc": 13,
+          "purpose": "Read the ship's rigging up close.",
+          "effect": "Realize the ship is unstable — spot early signs of explosive rigging."
+        },
+        {
+          "module_skill": "Artifice / Elemental (Bomb Threat)",
+          "lyrian_skill": "Artifice / Magic",
+          "sub_stat": "Reason",
+          "dc": 13,
+          "purpose": "Identify the glowing rune-wired rear section.",
+          "effect": "'The entire rear section is lined with explosive glyphs. This is a self-destruct mechanism.'"
+        },
+        {
+          "module_skill": "Insight (Bomb Threat)",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 14,
+          "purpose": "Read the captain's intent.",
+          "effect": "'This isn't for defense — it's for denial. The captain plans to blow the ship if threatened.'"
+        },
+        {
+          "module_skill": "Artifice (Skyhelm Controller)",
+          "lyrian_skill": "Artifice",
+          "sub_stat": "Reason",
+          "dc": 13,
+          "purpose": "Determine what the Skyhelm Controller is.",
+          "effect": "'The Skyhelm isn't linked to the helm. It's a handheld override — likely kept by the captain.'"
+        },
+        {
+          "module_skill": "Perception (Skyhelm Controller)",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 12,
+          "purpose": "Search the captain's quarters.",
+          "effect": "Find subtle clues — dust-free marks near a secure drawer."
+        },
+        {
+          "module_skill": "Insight (Skyhelm Controller)",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 13,
+          "purpose": "Profile the mutineers' hiding instinct.",
+          "effect": "'If you were a paranoid mutineer, you'd keep it on you — or stashed in your room, trapped.'"
+        }
+      ],
+      "npcs": []
+    },
+    {
+      "id": "scene-3-treasure-room-secret",
+      "order": 3,
+      "name": "(Bonus Secret) The Treasure Room — the Gem of Domination",
+      "location": "treasure-room",
+      "setting": "If players take time to explore the lower interior of the Vengeance Gale — particularly beneath the Captain's Quarters or behind a hidden wall in the cargo hold — they may discover the Treasure Room. A reinforced vault door, marked with melted lock sigils and covered in crude pirate graffiti, creaks open with effort. Inside: crates of stolen goods, artifacts wrapped in cloth, barrels of refined sky-oil… and a pedestal holding a jet-black gemstone humming with raw, psychic pressure.",
+      "dm_notes": [
+        "The Treasure Room is a BONUS secret (module header: '(Bouns secret)') — award it when players explore the lower interior.",
+        "Aura: any spellcaster or sensitive character (Magic or Insight DC 10) feels the intense presence of the gem — even before seeing it.",
+        "What the pirates know: Captain Slarix recovered it on a sky ruin raid. They know it's magical, but haven't figured out how to activate it. Flintbun tried wiring it into the ship but gave up after it made Glup talk in tongues for an hour.",
+        "The gem whispers in the user's mind upon activation (base function needs no attunement)."
+      ],
+      "beats": [
+        "The Gem of Domination: a smooth, hexagonal gemstone of black glass laced with purple and silver veins that shift slowly in the light. It sits atop a cracked pedestal, surrounded by abandoned pirate relics and arcane restraints.",
+        "Base Function (Unbonded): once per day, the bearer may attempt to Dominate a single creature (as Dominate Person). DC 16 Wisdom Save to resist. If the target fails, they are controlled for 1 hour or until harmed. Requires line of sight. No attunement required — but the gem whispers in the user's mind upon activation.",
+        "Enhanced Function (If Bonded with a Control Device): when embedded into a scepter, crown, circlet, or other focus — once per day, the bearer may attempt to Dominate all creatures who can see them within 60 ft. Each creature makes a DC 16 Wisdom Save; those who fail are charmed and controlled for 10 minutes or until broken. Dominated creatures take no action against the bearer unless directly ordered. The gem emits a pulse of psychic power that creates a visible shimmer in the air — a dead giveaway."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Magic or Insight (aura)",
+          "lyrian_skill": "Magic / Insight",
+          "sub_stat": "Reason / Awareness",
+          "dc": 10,
+          "purpose": "Sense the gem before seeing it.",
+          "effect": "Any spellcaster or sensitive character feels the intense presence of the gem."
+        },
+        {
+          "module_skill": "Magic",
+          "lyrian_skill": "Magic",
+          "sub_stat": "Reason",
+          "dc": 16,
+          "purpose": "Identify the gem.",
+          "effect": "'This is an artifact-grade mindbinding focus. Dangerous, unstable.'"
+        },
+        {
+          "module_skill": "Insight",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 14,
+          "purpose": "Read the gem's desire.",
+          "effect": "'This gem... wants control. But not of you — it wants to be used.'"
+        },
+        {
+          "module_skill": "Artifice",
+          "lyrian_skill": "Artifice",
+          "sub_stat": "Reason",
+          "dc": 18,
+          "purpose": "Determine the attunement requirement.",
+          "effect": "'It requires an attunement matrix — likely a crown, circlet, or scepter — to fully function.'"
+        }
+      ],
+      "loot": [
+        {
+          "item": "Gem of Domination",
+          "quality": "Artifact-grade mindbinding focus",
+          "note": "Jet-black hexagonal gemstone, purple and silver veins. Base: once/day Dominate a single creature (DC 16 Wisdom save, 1 hour or until harmed, line of sight). Enhanced in an attunement matrix (scepter/crown/circlet): all creatures that can see the bearer within 60 ft, DC 16 Wisdom save, 10 minutes or until broken; visible psychic shimmer."
+        },
+        {
+          "item": "Treasure Room contents",
+          "note": "Crates of stolen goods, artifacts wrapped in cloth, barrels of refined sky-oil (GM-distributed)."
+        }
+      ],
+      "npcs": []
+    },
+    {
+      "id": "scene-4-crew-confrontation",
+      "order": 4,
+      "name": "Confronting the Land Pirates",
+      "location": "vengeance-gale-deck",
+      "setting": "Captain Slarix commands from the center of the deck atop a raised platform ringed in smoldering fuse lines. The full Land Pirates crew defends their ship: First Mate Glup, Flintbun Quickpaw, Skree the Cloud-Eye, Nia Gravebell, and Ogaru the Gentle Gloom. The confrontation is the module's big fight — the party challenges the Bombardier Captain directly, or the heist erupts as the crew reacts.",
+      "dm_notes": [
+        "Captain Slarix uses fire magic strategically to threaten the bombs but not trigger them immediately — unless desperate. Reaction — Spark the Fuse: can ignite all unlit fuses (will normally wait till 3 or more fuses are put out).",
+        "First Mate Glup avoids bombs by oozing around them; can absorb one active bomb to contain its explosion — only once.",
+        "Skree the Cloud-Eye: attacks range and the control character first (module note, verbatim: 'well attack range and control character first').",
+        "Flintbun loves bombs way too much. Action — Chain Boom Setup: can rig 2 bombs to detonate together next round. May scream: 'Watch this one go, BOOM — ahh-haha!'",
+        "Ogaru the Gentle Gloom avoids hitting bombs; may block AoE attacks aimed near bombs with his body to protect the ship. He likes the ship — will stay near the captain.",
+        "Nia Gravebell protects the person who took the most damage last round within their range (module text: 'with in there range').",
+        "Tension Timer: once any bomb is triggered, a 5-round countdown begins before the top deck goes up in flames. Each round: 'The air gets hotter. Fuses sizzle louder. The ship trembles beneath your boots...' Players can: grab the Skyhelm Controller (if they did not already have it); fight to subdue the crew; disarm enough bombs to stop the chain reaction; or abandon ship.",
+        "If 3 or more bombs detonate, the entire barge begins to collapse — trigger an end-of-adventure escape timer (suggested: 3 rounds to evacuate or crash).",
+        "Slarix's dramatic entrance: summoned fire behind him — 'The skies shall remember my name!' His temper causes sparks and burns through parchment maps frequently. Fun fact: he and Fyerra used to date and he still has a thing for her."
+      ],
+      "beats": [
+        "Combat roster: Captain Slarix, the Emberwake + the full Land Pirates crew (First Mate Glup, Flintbun Quickpaw, Skree the Cloud-Eye, Nia Gravebell, Ogaru the Gentle Gloom).",
+        "Slarix likes setting the battlefield ablaze to isolate enemies; uses the ship's architecture (ropes, sails, catwalks) to swing and reposition with flair; will escape via flare burst if losing — unless his crew is captured, then he'll go down in a blaze.",
+        "The tension timer makes the fight a race: subdue the crew, secure the Skyhelm Controller, or stop the chain reaction — or abandon ship."
+      ],
+      "combat": {
+        "roster": [
+          "captain-slarix-emberwake x1",
+          "first-mate-glup x1",
+          "flintbun-quickpaw x1",
+          "skree-cloud-eye x1",
+          "nia-gravebell x1",
+          "ogaru-gentle-gloom x1"
+        ],
+        "encounter_start": "Captain Slarix commands from the raised platform ringed in smoldering fuse lines. Reaction — Spark the Fuse: ignites all unlit fuses (normally waits till 3 or more fuses are put out).",
+        "tension_timer": {
+          "rounds": 5,
+          "trigger": "Any bomb triggered",
+          "round_text": "The air gets hotter. Fuses sizzle louder. The ship trembles beneath your boots...",
+          "player_options": [
+            "Grab the Skyhelm Controller (if they did not already have it)",
+            "Fight to subdue the crew",
+            "Disarm enough bombs to stop the chain reaction",
+            "Abandon ship"
+          ],
+          "collapse": "If 3 or more bombs detonate, the entire barge begins to collapse — 3 rounds to evacuate or crash."
+        }
+      },
+      "skill_checks": [],
+      "npcs": ["captain-slarix"]
+    },
+    {
+      "id": "scene-5-bomb-puzzle",
+      "order": 5,
+      "name": "The Bomb Puzzle in Combat — 5 Rounds to Boom",
+      "location": "engine-compartment",
+      "setting": "Engine Compartment — the rear lower deck of the Vengeance Gale. Lit by crackling orange runes, vents spewing heat and arcane steam. A Skycore Reactor thrumming violently in the center, wrapped in glowing fuse lines and magical pressure valves.",
+      "dm_notes": [
+        "Trigger events — the bomb is activated if: Captain Slarix hits a red switch, yells something dramatic, and shouts 'If I can't have her, no one will!'; OR a trap is triggered while looting the Captain's Quarters; OR a timer hits zero from earlier sabotage or delays.",
+        "Objective: Disarm the bomb by achieving 3 successes before 3 failures or before 5 rounds expire. The puzzle can be done while other players hold off enemies; one character can work on the bomb per turn; others may assist or hold the line.",
+        "Failure: each failed attempt increases pressure — vent bursts or glyphs crackle. On 3 failures: detonation.",
+        "While the puzzle is active: pirates may be trying to stop them, including Flintbun (who might try to re-arm the bomb for fun) — or the players are fighting their way on the top deck while the timer ticks.",
+        "On Detonation — Catastrophic Failure: the runes pulse blindingly bright — then silence. A single hum. A flash. And then — oblivion. Explosion radius 40 ft; 500 untyped damage (fire/force hybrid); ignores resistances; anything in the radius is vaporized — crew, cargo, players, part of the mountain. No death saves. If you're in range and don't escape: gone.",
+        "Environmental Fallout: the Vengeance Gale breaks apart midair; if the core explodes while airborne, the wreckage rains flaming debris across the mountainside; survivors must escape falling wreckage, survive collapsing decks, or jump and hope for Flight options.",
+        "Optional Soft Fail Alternative (GM Mercy Mode): the bomb goes off, but a last-second disarm reduces damage to 100 (still lethal, but escapable with magic or rolls); the ship crashes instead of being obliterated; players wake up in the wreckage — maybe missing the Skyhelm Controller or pursued by angry pirate survivors."
+      ],
+      "beats": [
+        "The Bomb Puzzle (combat variant): 3 successes before 3 failures or before 5 rounds expire.",
+        "Puzzle skill options: Artifice DC 14 (disable or redirect arcane charge lines — 1 success); Elemental (non-fire, non-electric) DC 13 (extinguish fuse lines or disrupt glyphs — buys an extra round once); Perception DC 12 (spot a glyph trap or exposed rune — advantage to the next disarm attempt); Insight DC 14 (understand the fuse logic pattern — convert a future failure into a success); Roguecraft DC 15 (pick the magical lock on the panel shielding the bomb core — 1 success); Artisan DC 13 (use tools to wedge open the panel or seal a vent — cancel 1 failure).",
+        "Detonation: 500 untyped damage (fire/force hybrid), 40 ft radius, ignores resistances.",
+        "Skill Encounter: Bomb Puzzle (see the skill_encounter block — Event HP 3 successes, Hazard Counter 3 failures, DC 14 seeded)."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Artifice",
+          "lyrian_skill": "Artifice",
+          "sub_stat": "Reason",
+          "dc": 14,
+          "purpose": "Disable or redirect arcane charge lines.",
+          "effect": "Grants 1 success."
+        },
+        {
+          "module_skill": "Elemental (non-fire, non-electric)",
+          "lyrian_skill": "Magic",
+          "sub_stat": "Reason",
+          "dc": 13,
+          "purpose": "Extinguish fuse lines or disrupt glyphs.",
+          "effect": "Buys an extra round once."
+        },
+        {
+          "module_skill": "Perception",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 12,
+          "purpose": "Spot a glyph trap or exposed rune.",
+          "effect": "Grants advantage to the next disarm attempt."
+        },
+        {
+          "module_skill": "Insight",
+          "lyrian_skill": "Insight",
+          "sub_stat": "Awareness",
+          "dc": 14,
+          "purpose": "Understand the fuse logic pattern.",
+          "effect": "Convert a future failure into a success."
+        },
+        {
+          "module_skill": "Roguecraft",
+          "lyrian_skill": "Roguecraft",
+          "sub_stat": "Cunning",
+          "dc": 15,
+          "purpose": "Pick the magical lock on the panel shielding the bomb core.",
+          "effect": "Grants 1 success."
+        },
+        {
+          "module_skill": "Artisan",
+          "lyrian_skill": "Artisan",
+          "sub_stat": "— (artisan skill, no sub stat)",
+          "dc": 13,
+          "purpose": "Use tools to wedge open the panel or seal a vent.",
+          "effect": "Can cancel 1 failure."
+        }
+      ],
+      "skill_encounter": {
+        "id": "bomb-puzzle",
+        "name": "Skill Encounter: 5 Rounds to Boom",
+        "type": "skill_encounter",
+        "description": "Disarm the Skycore bomb in the engine compartment while the crew holds the line: 3 successes before 3 failures or before 5 rounds expire. One character can work on the bomb per turn; others may assist or hold the line. Each failed attempt increases pressure — vent bursts or glyphs crackle. On 3 failures: detonation.",
+        "event": {
+          "name": "Skycore Bomb",
+          "hp": {
+            "successes_required": 3,
+            "note": "Event HP 3 — each successful disarm check deals 1 damage to the Event; cleared at 0 (3 successes = disarmed)."
+          },
+          "hazard_counter": 3,
+          "hazard_counter_special": "Each failed attempt increases pressure (Hazard Counter); on 3 failures the bomb detonates. The 5-round expiry is GM-tracked — the engine approximates the round pressure as the per-turn Hazard reduction.",
+          "turns": 5,
+          "on_turn": "One character works on the bomb per turn. A successful disarm check counts as 1 success (Event takes 1 damage): Artifice DC 14 or Roguecraft DC 15 grant 1 success; Insight DC 14 converts a future failure into a success; Perception DC 12 grants advantage to the next disarm attempt; Artisan DC 13 cancels 1 failure; Elemental (non-fire, non-electric) DC 13 buys an extra round once.",
+          "on_fail": "Each failed attempt increases pressure — vent bursts or glyphs crackle. On 3 failures: detonation (500 untyped damage, 40 ft radius, ignores resistances).",
+          "on_player_crit_fail": "The module prints no crit-fail rule for the bomb puzzle; GM ruling (the engine default of 0 hazard reduction applies).",
+          "player_turn_rules": "One character can work on the bomb per turn; others may assist or hold the line. The puzzle can be done while other players hold off enemies.",
+          "dc": 14,
+          "dc_guidance": {
+            "note": "Per-skill DCs as printed: Artifice 14, Elemental 13, Perception 12, Insight 14, Roguecraft 15, Artisan 13. The seeded Event DC is 14 (the primary disarm skill); the GM sets the DC per check."
+          }
+        },
+        "outcomes": {
+          "success": "The bomb is disarmed (3 successes): the fuse lines go dark, the Skycore Reactor settles, and the party holds the Vengeance Gale.",
+          "failure": "Detonation (3 failures or 5 rounds): the runes pulse blindingly bright — then silence. A single hum. A flash. And then — oblivion. 500 untyped damage in a 40 ft radius, ignoring resistances; the GM Mercy alternative reduces it to 100 (still lethal, but escapable)."
+        }
+      },
+      "combat": {
+        "roster": ["flintbun-quickpaw x1"],
+        "encounter_start": "Flintbun might try to re-arm the bomb for fun while the party disarms it — or the players are fighting their way on the top deck while the timer ticks."
+      },
+      "npcs": []
+    },
+    {
+      "id": "scene-6-escape-sequence",
+      "order": 6,
+      "name": "Escape Sequence — Flight or Fall",
+      "location": "bridge",
+      "setting": "Whether the players disarm the bomb, steal the Skyhelm Controller, or barely escape with their lives, the heist ends in high drama. This scene should be fast-paced, chaotic, and memorable — cinematic energy is key.",
+      "dm_notes": [
+        "Branch point — did they disarm the bomb? NO: the ship trembles, alarms scream, light flares — then fire swallows the world. The Vengeance Gale explodes in a 500-damage fire-force eruption. Survivors (if any) must escape falling wreckage: Flight / Acrobatics / Athletics DC 15 to jump clear or cling to falling debris; Elemental / Artifice DC 14 to slow the fall with a gadget or shield blast; Survival DC 13 to land safely amid burning wreckage. The controller is destroyed, but the Gem of Domination may survive (GM call).",
+        "YES (they have the Skyhelm Controller): the players now have control of the ship — but it's not over. Flames still lick the engine vents; crew members scream below; the ship buckles, wounded but not dead. Goal: pilot the Vengeance Gale to safety while the ship is unstable, possibly still midair.",
+        "Phase 1 — Get to the Bridge: flames across the walkways (Elemental DC 12); collapsing cargo (Athletics DC 13 to push through); enemy crew resisting escape (Combat or Intimidation DC 14).",
+        "Phase 2 — Stabilize the Ship: Artifice DC 14 (stabilize engine systems); Flight DC 13 (pull the ship out of a spin); Perception DC 12 (navigate through a canyon or debris); Roguecraft DC 15 (bypass a sabotaged navigation rune). Success = the ship flies off into the clouds, stolen and intact; failure = a rough crash landing, but maybe salvageable.",
+        "Phase 3 — Escape the Pursuers (optional): if any crew survived, or if Nia or Glup escape, they may give chase later — a dogfight chase, or a final stand if the party crash-lands.",
+        "GM Advice: let the players make the call — there's no wrong answer. The perfect springboard for: a follow-up heist (Fyerra hires mercs to get her ship back); turning the players into sky pirates; earning a powerful ally (or enemy) in Fyerra; selling the ship to another faction or guild (and angering everyone).",
+        "Lady Fyerra won't pay them: 'You stole my ship. Do you expect payment and a stolen vessel?' She refuses to pay unless they return the ship, or at least return the Skyhelm Controller."
+      ],
+      "beats": [
+        "If the players survive and take the ship, they now hold: the Skyhelm Controller; possibly a fully operational skyship; a priceless strategic asset (and symbol of power). They can absolutely keep it.",
+        "Player options (keep-or-return): Return the ship and controller — paid 5,000 Clim each. Keep the ship, return controller — half payment or no pay, but fewer enemies. Keep both — no pay, but a legendary skyship and possibly a pissed-off noble artificer hunting them down. Bargain — Negotiation or Deception DC 18 to spin a story (maybe she lets them keep it with strings attached). Double-cross — give her the controller, wait till she uses it, then steal the ship again.",
+        "Closing line: 'Lady Fyerra will pay you if you bring the Skyhelm Controller and ship back. But now that you're standing at the helm… maybe 5,000 Clim doesn't sound like so much anymore.'"
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Flight / Acrobatics / Athletics (explosion branch)",
+          "lyrian_skill": "Flight / Athletics (Jumping-Climbing expertise)",
+          "sub_stat": "Reason / Fitness",
+          "dc": 15,
+          "purpose": "Jump clear or cling to falling debris.",
+          "effect": "Survivors escape the 500-damage fire-force eruption."
+        },
+        {
+          "module_skill": "Elemental / Artifice (explosion branch)",
+          "lyrian_skill": "Magic / Artifice",
+          "sub_stat": "Reason",
+          "dc": 14,
+          "purpose": "Slow the fall with a gadget or shield blast.",
+          "effect": "Survivors escape the explosion."
+        },
+        {
+          "module_skill": "Survival (explosion branch)",
+          "lyrian_skill": "Survival",
+          "sub_stat": "Awareness",
+          "dc": 13,
+          "purpose": "Land safely amid burning wreckage.",
+          "effect": "Survivors escape the explosion."
+        },
+        {
+          "module_skill": "Elemental (Phase 1)",
+          "lyrian_skill": "Magic",
+          "sub_stat": "Reason",
+          "dc": 12,
+          "purpose": "Cross the flames on the walkways.",
+          "effect": "Reach the bridge."
+        },
+        {
+          "module_skill": "Athletics (Phase 1)",
+          "lyrian_skill": "Athletics",
+          "sub_stat": "Fitness",
+          "dc": 13,
+          "purpose": "Push through collapsing cargo.",
+          "effect": "Reach the bridge."
+        },
+        {
+          "module_skill": "Combat or Intimidation (Phase 1)",
+          "lyrian_skill": "Intimidation",
+          "sub_stat": "Presence",
+          "dc": 14,
+          "purpose": "Enemy crew resisting escape.",
+          "effect": "Reach the bridge."
+        },
+        {
+          "module_skill": "Artifice (Phase 2)",
+          "lyrian_skill": "Artifice",
+          "sub_stat": "Reason",
+          "dc": 14,
+          "purpose": "Stabilize engine systems.",
+          "effect": "Bring the ship under control."
+        },
+        {
+          "module_skill": "Flight (Phase 2)",
+          "lyrian_skill": "Flight",
+          "sub_stat": "Reason",
+          "dc": 13,
+          "purpose": "Pull the ship out of a spin.",
+          "effect": "Bring the ship under control."
+        },
+        {
+          "module_skill": "Perception (Phase 2)",
+          "lyrian_skill": "Perception",
+          "sub_stat": "Awareness",
+          "dc": 12,
+          "purpose": "Navigate through a canyon or debris.",
+          "effect": "Bring the ship under control."
+        },
+        {
+          "module_skill": "Roguecraft (Phase 2)",
+          "lyrian_skill": "Roguecraft",
+          "sub_stat": "Cunning",
+          "dc": 15,
+          "purpose": "Bypass a sabotaged navigation rune.",
+          "effect": "Bring the ship under control."
+        },
+        {
+          "module_skill": "Negotiation or Deception (Bargain)",
+          "lyrian_skill": "Negotiation / Deception",
+          "sub_stat": "Presence / Cunning",
+          "dc": 18,
+          "purpose": "Spin a story to keep the ship with strings attached.",
+          "effect": "Maybe she lets them keep it with strings attached."
+        }
+      ],
+      "branching_outcomes": [
+        {
+          "id": "bomb-explodes",
+          "name": "NO — The Bomb Explodes",
+          "summary": "The ship trembles. Alarms scream. Light flares — then fire swallows the world. The Vengeance Gale explodes in a 500-damage fire-force eruption; survivors escape falling wreckage (DC 15 / DC 14 / DC 13). The controller is destroyed; the Gem of Domination may survive (GM call)."
+        },
+        {
+          "id": "controller-secured",
+          "name": "YES — They Have the Skyhelm Controller",
+          "summary": "3-phase escape challenge: reach the bridge (DC 12/13/14), stabilize the ship (DC 14/13/12/15), optionally escape the pursuers. Success = the ship flies off into the clouds, stolen and intact; failure = a rough crash landing, but maybe salvageable."
+        }
+      ],
+      "rewards": {
+        "return_ship_and_controller": "Paid 5,000 Clim each.",
+        "keep_ship_return_controller": "Half payment or no pay, but fewer enemies.",
+        "keep_both": "No pay — a legendary skyship and possibly a pissed-off noble artificer hunting them down.",
+        "bargain": "Negotiation or Deception DC 18 — she lets them keep it with strings attached.",
+        "double_cross": "Give her the controller, wait till she uses it, then steal the ship again."
+      },
+      "npcs": []
+    },
+    {
+      "id": "scene-7-ember-and-crown",
+      "order": 7,
+      "name": "Final Scene — The Ember and the Crown",
+      "location": "guild-grounds",
+      "setting": "The Vengeance Gale lands (or crashes) on the outskirts of the Adventurer's Guild grounds. Smoke still trails from the engines, the hull is scorched, and the faint glow of arcane residue hums across the ship's seams. Lady Fyerra is already there, waiting — arms behind her back, scorched coat mended, hair tied in a tighter bun than before. Behind her: two silent, armored agents of the Crown — watching everything.",
+      "dm_notes": [
+        "Fyerra (cool and composed): 'Congratulations. You pulled it off. I expected corpses… not commanders.' [She steps forward slowly, boots crunching gravel.] 'That ship… was mine. The design, the blood, the mutiny. And now the redemption. The crown will see me again — not as a failure, but as the woman who reclaimed her legacy.' [Beat. She extends a hand.] 'Hand over the Skyhelm Controller… and the ship.'",
+        "Hand it Over — 'A deal's a deal.': she gives the players 5,000 Clim each, plus a custom crafted magic item or upgrade. She keeps her word — and makes sure the Guild knows it. Players gain favor with the crown, and can call on her as a patron or ally in future missions.",
+        "Refuse — 'No.': Fyerra's expression hardens. 'Then we're done here. But understand this: the sky is smaller than it seems.' No reward; players keep the Vengeance Gale. Fyerra becomes a rival NPC, possibly sending bounty hunters, spies, or emissaries after them in the future.",
+        "Negotiate / Deceive — 'You said return the controller, not the ship.': Negotiation or Deception DC 18. On success: Fyerra accepts a compromise — players keep the ship as contractors, or she lets them flee to avoid scandal; partial reward paid. On failure: she storms off, visibly betrayed.",
+        "Fake-out / Trap: players could rig the ship, trick her with a fake controller, or prepare an ambush — a social encounter, or full PvP showdown depending on tone.",
+        "Optional Final Line (if they refuse): Fyerra (low and cold): 'You're not pirates. You're thieves with ambition. But ambition burns... and you're flying in my skies now.' She turns and walks away, the crown agents trailing behind — silent, but not without a final glance at the ship."
+      ],
+      "beats": [
+        "The Vengeance Gale lands (or crashes) on the outskirts of the Adventurer's Guild grounds.",
+        "Fyerra's claim: the ship, the design, the blood, the mutiny — and now the redemption; the crown will see her again.",
+        "Player response options: Hand it Over / Refuse / Negotiate-Deceive (DC 18) / Fake-out."
+      ],
+      "skill_checks": [
+        {
+          "module_skill": "Negotiation or Deception",
+          "lyrian_skill": "Negotiation / Deception",
+          "sub_stat": "Presence / Cunning",
+          "dc": 18,
+          "purpose": "Spin the compromise ('You said return the controller, not the ship.').",
+          "effect": "Success: players keep the ship as contractors (or she lets them flee to avoid scandal); partial reward paid. Failure: she storms off, visibly betrayed."
+        }
+      ],
+      "rewards": {
+        "hand_over": {
+          "clim_per_pc": 5000,
+          "item": "Custom crafted magic item or upgrade",
+          "favor": "Crown favor; Fyerra as patron/ally in future missions"
+        },
+        "refuse": {
+          "clim_per_pc": 0,
+          "note": "Players keep the Vengeance Gale; Fyerra becomes a rival NPC (bounty hunters, spies, or emissaries)."
+        },
+        "negotiate_success": "Partial reward paid (GM-scaled); players keep the ship as contractors."
+      },
+      "npcs": ["fyerra-volund"]
+    }
+  ],
+  "quests": [
+    {
+      "id": "quest-reclaim-vengeance-gale",
+      "name": "Reclaim the Vengeance Gale",
+      "giver": "fyerra-volund",
+      "status": "main",
+      "summary": "The Adventurer's Guild summons the party for a high-risk reclamation: the stolen prototype skyship The Vengeance Gale now sits in the hands of a rogue crew calling themselves the Land Pirates. Client Lady Fyerra Volund claims the ship was hers before a mutiny left her burned and betrayed. Infiltrate the ship, retrieve the Skyhelm Controller, and get out before it explodes — or before its fiery captain notices. But if you get the controller, you might just walk away with more than your pay. You might steal the sky itself.",
+      "objectives": [
+        "Board the Vengeance Gale unseen (or fast) — glide drop, rope launch, or the cargo lift.",
+        "Discover that the ship is rigged with arcane explosives (the fuse array).",
+        "Locate and retrieve the Skyhelm Controller (Slarix's warded belt case, or the locked/trapped chest beneath the bunk in the Captain's Quarters).",
+        "Optional: disarm the Skycore bomb in the engine compartment — 3 successes before 3 failures or before 5 rounds expire.",
+        "Escape with the ship — pilot the wounded Vengeance Gale to safety (or survive the fall)."
+      ],
+      "scenes": [
+        "scene-1-mission-briefing",
+        "scene-2-infiltration",
+        "scene-3-treasure-room-secret",
+        "scene-4-crew-confrontation",
+        "scene-5-bomb-puzzle",
+        "scene-6-escape-sequence",
+        "scene-7-ember-and-crown"
+      ],
+      "rewards": {
+        "negotiated_fee": {
+          "clim_per_pc": 5000,
+          "dc": 15,
+          "skill": "Negotiation (Presence)",
+          "condition": "Agreed in the briefing; paid on success."
+        },
+        "hand_over": {
+          "clim_per_pc": 5000,
+          "item": "Custom crafted magic item or upgrade",
+          "favor": "Crown favor; Fyerra as patron/ally in future missions."
+        },
+        "keep_or_return": {
+          "return_ship_and_controller": "Paid 5,000 Clim each.",
+          "keep_ship_return_controller": "Half payment or no pay, but fewer enemies.",
+          "keep_both": "No pay — a legendary skyship and possibly a pissed-off noble artificer hunting them down.",
+          "bargain": "Negotiation or Deception DC 18 — she lets them keep it with strings attached.",
+          "double_cross": "Give her the controller, wait till she uses it, then steal the ship again."
+        },
+        "interlude_points": 0,
+        "exp": {
+          "note": "The module prints no EXP rewards (mid-to-high module); progression comes from play per the Lyrian economy."
+        }
+      }
+    },
+    {
+      "id": "quest-gem-of-domination",
+      "name": "The Gem of Domination",
+      "giver": null,
+      "status": "background_thread",
+      "summary": "A bonus-secret thread: the Treasure Room pedestal holds the Gem of Domination — a jet-black artifact-grade mindbinding focus recovered by Captain Slarix on a sky ruin raid. The pirates know it's magical but never figured out how to activate it (Flintbun's ship wiring made Glup talk in tongues for an hour). It requires an attunement matrix — likely a crown, circlet, or scepter — to fully function.",
+      "objectives": [
+        "Discover the Treasure Room (beneath the Captain's Quarters or behind a hidden wall in the cargo hold).",
+        "Identify the Gem of Domination (Magic DC 16 / Insight DC 14 / Artifice DC 18; aura Magic or Insight DC 10).",
+        "Bond the gem with a control device (scepter, crown, or circlet) for the enhanced function — or keep it unbonded (once/day Dominate, DC 16 Wisdom save)."
+      ],
+      "linked_quest": "quest-reclaim-vengeance-gale",
+      "scenes": ["scene-3-treasure-room-secret", "scene-6-escape-sequence"]
+    }
+  ],
+  "rewards": {
+    "clim": {
+      "negotiated_fee": {
+        "amount": 5000,
+        "per_pc": true,
+        "condition": "Negotiation DC 15 in the briefing; paid on success if the ship + controller are returned",
+        "giver": "fyerra-volund"
+      },
+      "hand_over": {
+        "amount": 5000,
+        "per_pc": true,
+        "plus": "A custom crafted magic item or upgrade",
+        "giver": "fyerra-volund"
+      },
+      "keep_ship_options": "Return the controller with the ship: half payment or no pay. Keep both: no pay. Bargain (Negotiation/Deception DC 18): she lets them keep it with strings attached."
+    },
+    "items": [
+      {
+        "item": "Skyhelm Controller",
+        "note": "Handheld override — the key to flying or disabling the ship's systems; without it, the ship can't be piloted or landed. On Slarix (belt case, magically warded) or in the Captain's Quarters (locked/trapped chest beneath the bunk). Destroyed if the bomb explodes (GM: the Gem may survive)."
+      },
+      {
+        "item": "Gem of Domination",
+        "quality": "Artifact-grade mindbinding focus",
+        "source": "Treasure Room pedestal (bonus secret)",
+        "note": "Base: once/day Dominate a single creature (DC 16 Wisdom save; 1 hour or until harmed; line of sight). Enhanced in an attunement matrix (scepter/crown/circlet): all creatures that can see the bearer within 60 ft (DC 16 Wisdom save; 10 minutes or until broken); visible psychic shimmer."
+      },
+      {
+        "item": "Custom crafted magic item or upgrade",
+        "source": "Fyerra's hand-over reward (final scene)"
+      },
+      {
+        "item": "The Vengeance Gale",
+        "note": "Possibly a fully operational skyship — a priceless strategic asset (and symbol of power). The party can absolutely keep it."
+      }
+    ],
+    "exp": {
+      "note": "The module prints no EXP/Interlude Point reward tables (mid-to-high module, '11-16ish'); progression comes from play."
+    },
+    "interlude_points": 0,
+    "favor": "Crown favor + Fyerra as patron/ally (hand over) — or a rival NPC sending bounty hunters, spies, or emissaries (refuse)."
+  },
+  "player_brief": {
+    "title": "Skywrecked Heist — Player Brief",
+    "party": "Mid-to-high level play (module text: '11-16ish'; engine anchor: party Spirit Core 5000, danger C)",
+    "premise": "The mountains howl with cold wind and distant thunder, but coin calls louder. The Adventurer's Guild summons the party for a high-risk job: the stolen prototype skyship The Vengeance Gale now sits in the hands of a rogue crew calling themselves the Land Pirates. Client Lady Fyerra Volund claims the ship was hers before a mutiny left her burned and betrayed. Infiltrate the ship, retrieve the Skyhelm Controller, and get out before it explodes — or before its fiery captain notices. But if you get the controller, you might just walk away with more than your pay. You might steal the sky itself.",
+    "starting_location": "A secure stone-walled briefing chamber beneath the Adventurer's Guild Hall",
+    "rewards_summary": "5,000 Clim per PC (negotiated at DC 15; paid on success if the ship + controller are returned), plus a custom crafted magic item or upgrade and Crown favor if Fyerra is handed the controller and the ship. Keep the ship and the pay drops — half, none, or a DC 18 bargain with strings attached. The Gem of Domination and the Vengeance Gale itself ride on the party's choices.",
+    "tone": "Cinematic heist: fast-paced, chaotic, high drama — a ticking fuse array, a theatrical salamander captain, a bomb puzzle under fire, and a final hand-over-or-stand at the Guild grounds. No wrong answers at the end; the sky is smaller than it seems.",
+    "handout": "You've been summoned by the Adventurer's Guild for a high-risk job: a stolen prototype skyship — The Vengeance Gale — now sits in the hands of a rogue crew calling themselves the Land Pirates. Your client, Lady Fyerra Volund, claims the ship was hers before a mutiny left her burned and betrayed. The mission? Infiltrate the ship, retrieve the Skyhelm Controller, and get out before it explodes — or before its fiery captain notices."
+  }
+}
