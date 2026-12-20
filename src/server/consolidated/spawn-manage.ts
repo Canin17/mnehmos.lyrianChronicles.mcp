@@ -22,7 +22,16 @@ import { SessionContext } from '../types.js';
 import { CombatEngine, CombatParticipant } from '../../engine/combat/engine.js';
 import { getCombatManager } from '../state/combat-manager.js';
 // generateEncounterMap removed - using local simple renderer
-import { expandCreatureTemplate } from '../../data/creature-presets.js';
+import {
+    expandCreatureTemplate,
+    generateLyrianEnemy,
+    getLyrianEnemyPreset,
+    listCreaturePresets,
+    listLyrianEnemyPresets,
+    LYRIAN_BASELINE_PARTY_SPIRIT_CORE,
+    type LyrianEnemyCategory,
+    type LyrianGeneratedEnemy,
+} from '../../data/creature-presets.js';
 import { getPatternGenerator } from '../terrain-patterns.js';
 
 // Pattern type inline definition
@@ -63,7 +72,19 @@ function generateEncounterMap(encounterData: { state: { tokens?: Array<{ positio
     return lines.join('\n');
 }
 import { parsePosition } from '../../utils/schema-shorthand.js';
-import { ENCOUNTER_PRESETS, EncounterPreset, getEncountersByTag, getEncountersForLevel, scaleEncounter } from '../../data/encounter-presets.js';
+import {
+    ENCOUNTER_PRESETS, EncounterPreset, getEncountersByTag, getEncountersForLevel,
+    listEncounterPresets, scaleEncounter,
+    // P11.2: Lyrian party-balance encounter presets
+    calculateLyrianEncounterBudget,
+    evaluateLyrianEncounterRoster,
+    getLyrianEncounterPreset,
+    listLyrianEncounterPresets,
+    type LyrianEncounterDifficulty,
+    type LyrianEncounterPreset,
+    type LyrianRosterEvaluation,
+} from '../../data/encounter-presets.js';
+import { lyrianParticipantStateFields } from '../../schema/encounter.js';
 import { Character, CharacterOriginSchema } from '../../schema/character.js';
 
 // Helper function to build a complete Character object
@@ -148,7 +169,9 @@ function buildCharacter(data: {
 
 const ACTIONS = [
     'spawn_character', 'spawn_location', 'spawn_encounter',
-    'spawn_preset_location', 'spawn_tactical'
+    'spawn_preset_location', 'spawn_tactical',
+    // P11.2: Lyrian party-balance spawning
+    'spawn_lyrian_enemy', 'spawn_lyrian_encounter', 'list_presets', 'budget_check'
 ] as const;
 
 type SpawnAction = typeof ACTIONS[number];
@@ -183,7 +206,19 @@ const ALIASES: Record<string, SpawnAction> = {
     'tactical': 'spawn_tactical',
     'tactical_encounter': 'spawn_tactical',
     'setup_tactical': 'spawn_tactical',
-    'combat_setup': 'spawn_tactical'
+    'combat_setup': 'spawn_tactical',
+    // P11.2: Lyrian party-balance aliases
+    'lyrian_enemy': 'spawn_lyrian_enemy',
+    'lyrian_character': 'spawn_lyrian_enemy',
+    'spawn_lyrian': 'spawn_lyrian_enemy',
+    'lyrian_encounter': 'spawn_lyrian_encounter',
+    'lyrian_preset_encounter': 'spawn_lyrian_encounter',
+    'presets': 'list_presets',
+    'list_encounters': 'list_presets',
+    'list_lyrian_presets': 'list_presets',
+    'budget': 'budget_check',
+    'encounter_budget': 'budget_check',
+    'party_balance': 'budget_check'
 };
 
 // Input schema combining all spawn actions
@@ -226,6 +261,12 @@ const SpawnManageInputSchema = z.object({
     partyId: z.string().optional().describe('Party ID for encounter setup'),
     partyPositions: z.array(z.string()).optional().describe('Party starting positions'),
     seed: z.string().optional().describe('Random seed for determinism'),
+
+    // Lyrian party-balance fields (P11.2)
+    ruleset: z.enum(['lyrian', 'legacy']).optional().describe('Ruleset for spawn_encounter: "lyrian" routes to the Lyrian preset registry (a preset id that exists only in LYRIAN_ENCOUNTER_PRESETS routes there automatically)'),
+    partySpiritCore: z.number().int().min(0).optional().describe('Party Spirit Core (total EXP spent) the Lyrian enemies/encounter are balanced against; +1 enemy main-stat total per ~800 above the SC 1000 baseline'),
+    unitTier: z.enum(['grunt', 'heroic', 'boss']).optional().describe('Override the Lyrian enemy unit tier (stat band + AP/RP economy follow)'),
+    dangerLevel: z.enum(['F', 'E', 'D', 'C']).optional().describe('Override the reported Lyrian danger level (party SC band)'),
 
     // spawn_preset_location fields
     x: z.number().int().min(0).optional().describe('X coordinate'),
@@ -302,6 +343,38 @@ const SpawnManageActionSchemas = {
         }),
         aliases: ['tactical', 'tactical_encounter', 'setup_tactical', 'combat_setup'],
         description: 'Set up a tactical encounter with explicit participants'
+    },
+    // ─────────────────────────────────────────────────────────────────────────
+    // P11.2: Lyrian party-balance actions
+    // ─────────────────────────────────────────────────────────────────────────
+    spawn_lyrian_enemy: {
+        schema: SpawnManageInputSchema.extend({
+            action: z.literal('spawn_lyrian_enemy'),
+            template: z.string().describe('Lyrian enemy preset id/name/archetype (e.g., "hobgoblin_fighter", "hooge-farker", "fiend")')
+        }),
+        aliases: ['lyrian_enemy', 'lyrian_character', 'spawn_lyrian'],
+        description: 'Spawn a single Lyrian enemy scaled to the party Spirit Core (full Lyrian sheet + derived stats)'
+    },
+    spawn_lyrian_encounter: {
+        schema: SpawnManageInputSchema.extend({
+            action: z.literal('spawn_lyrian_encounter'),
+            preset: z.string().describe('Lyrian encounter preset ID (e.g., "goblin_ambush", "hooge_farkers_lair")')
+        }),
+        aliases: ['lyrian_encounter', 'lyrian_preset_encounter'],
+        description: 'Spawn a Lyrian encounter from LYRIAN_ENCOUNTER_PRESETS with party-balance budget validation'
+    },
+    list_presets: {
+        schema: SpawnManageInputSchema.extend({ action: z.literal('list_presets') }),
+        aliases: ['presets', 'list_encounters', 'list_lyrian_presets'],
+        description: 'List Lyrian encounter + enemy presets (plus legacy 5e preset counts)'
+    },
+    budget_check: {
+        schema: SpawnManageInputSchema.extend({
+            action: z.literal('budget_check'),
+            partySize: z.number().int().min(1).max(10).describe('Party size')
+        }),
+        aliases: ['budget', 'encounter_budget', 'party_balance'],
+        description: 'Check the Lyrian party-balance budget (1 PC = 1 Heroic = 4 Grunts; 1 Boss = 4 PCs)'
     }
 };
 
@@ -485,6 +558,14 @@ async function handleSpawnEncounter(input: SpawnManageInput, ctx: SessionContext
     const { charRepo, encounterRepo, partyRepo } = ensureDb();
     const combatManager = getCombatManager();
     const now = new Date().toISOString();
+
+    // P11.2: Lyrian routing — explicit ruleset, or a preset id that exists
+    // only in the Lyrian registry (legacy-first keeps the 5e ids intact).
+    if (input.ruleset === 'lyrian'
+        || (input.preset !== undefined && ENCOUNTER_PRESETS[input.preset] === undefined
+            && getLyrianEncounterPreset(input.preset) !== null)) {
+        return handleSpawnLyrianEncounter(input, ctx);
+    }
 
     // Get encounter preset
     let encounterData: EncounterPreset | undefined;
@@ -1079,6 +1160,546 @@ async function handleSpawnTactical(input: SpawnManageInput, ctx: SessionContext)
     return { content: [{ type: 'text', text: output }] };
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// P11.2: LYRIAN PARTY-BALANCE SPAWNING
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Enemies are generated with generateLyrianEnemy (P11.1: tier band floor +
+// 1 main-stat total per ~800 party SC above the SC 1000 baseline, archetype
+// stat weights, computeLyrianDerivedStats) and persisted as pure Lyrian
+// character sheets (character-manage P3.7 pattern: legacy 5e stats/ac/level
+// stay unset — the repo stores sentinels and rowToCharacter maps them back
+// to undefined). Encounters run through CombatEngine with ruleset 'lyrian'
+// (1d4 initiative, AP/RP economy) and persist the Lyrian participant state
+// on the encounter tokens.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Category → display race for spawned Lyrian enemies. */
+const LYRIAN_ENEMY_RACE_BY_CATEGORY: Record<LyrianEnemyCategory, string> = {
+    hobgoblin: 'Hobgoblin',
+    bandit: 'Human',
+    beast: 'Beast',
+    mount: 'Mount',
+    fiend: 'Fiend',
+    armatae: 'Armatae',
+};
+
+/**
+ * Build a pure Lyrian enemy character sheet. Legacy 5e stats/ac/level stay
+ * unset: CharacterRepository stores '{}' / -1 / 0 sentinels for absent
+ * values and rowToCharacter maps them back to undefined (P3.6), so the row
+ * round-trips with zero 5e data. HP/mana carry the derived maxima; the
+ * persisted sheet carries mainStats/subStats/unitTier/clim.
+ */
+function buildLyrianEnemyCharacter(data: {
+    id: string;
+    name: string;
+    generated: LyrianGeneratedEnemy;
+    characterType: 'pc' | 'npc' | 'enemy' | 'ally';
+    position?: { x: number; y: number };
+    createdAt: string;
+    updatedAt: string;
+}): Record<string, unknown> {
+    const derived = data.generated.derived;
+    return {
+        id: data.id,
+        name: data.name,
+        race: LYRIAN_ENEMY_RACE_BY_CATEGORY[data.generated.category],
+        characterClass: 'monster',
+        characterType: data.characterType,
+        hp: derived.maxHp,
+        maxHp: derived.maxHp,
+        mana: derived.maxMana,
+        maxMana: derived.maxMana,
+        mainStats: data.generated.mainStats,
+        subStats: data.generated.subStats,
+        unitTier: data.generated.unitTier,
+        spiritCore: 0,
+        exp: 0,
+        storedExp: 0,
+        skyboundCompleted: false,
+        interludePoints: 0,
+        errandPoints: 0,
+        clim: 0,
+        currency: { clim: 0 },
+        position: data.position,
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+    };
+}
+
+async function handleSpawnLyrianEnemy(input: SpawnManageInput, _ctx: SessionContext): Promise<McpResponse> {
+    const { charRepo } = ensureDb();
+    const now = new Date().toISOString();
+
+    if (!input.template) {
+        return {
+            content: [{
+                type: 'text',
+                text: RichFormatter.error('spawn_lyrian_enemy requires template parameter') +
+                    RichFormatter.embedJson({ error: true, message: 'template required' }, 'SPAWN_MANAGE')
+            }]
+        };
+    }
+
+    const generated = generateLyrianEnemy(input.template, {
+        partySpiritCore: input.partySpiritCore,
+        unitTier: input.unitTier,
+        dangerLevel: input.dangerLevel,
+    });
+    if (!generated) {
+        return {
+            content: [{
+                type: 'text',
+                text: RichFormatter.error(`Unknown Lyrian enemy template: ${input.template}`) +
+                    RichFormatter.embedJson({ error: true, message: `Unknown Lyrian template: ${input.template}` }, 'SPAWN_MANAGE')
+            }]
+        };
+    }
+
+    const pos = input.position ? parsePosition(input.position) : { x: 0, y: 0 };
+    const characterId = randomUUID();
+    const name = input.name ?? generated.name;
+
+    charRepo.create(buildLyrianEnemyCharacter({
+        id: characterId,
+        name,
+        generated,
+        characterType: input.characterType,
+        position: pos,
+        createdAt: now,
+        updatedAt: now
+    }) as any);
+
+    let output = RichFormatter.header('Lyrian Enemy Spawned', '👹');
+    output += RichFormatter.keyValue({
+        'ID': characterId,
+        'Name': name,
+        'Template': input.template,
+        'Unit Tier': generated.unitTier,
+        'Danger Level': generated.dangerLevel,
+        'Party SC': generated.partySpiritCore,
+        'SC Stat Bonus': generated.spiritCoreStatBonus,
+        'Main Stat Total': generated.mainStatTotal,
+        'HP': `${generated.derived.maxHp}/${generated.derived.maxHp}`,
+        'Position': `(${pos.x}, ${pos.y})`
+    });
+    output += RichFormatter.section('Derived Stats (RB Derived Stats)');
+    output += RichFormatter.keyValue({
+        'Max HP': generated.derived.maxHp,
+        'Max Mana': generated.derived.maxMana,
+        'Max AP': generated.derived.maxAp,
+        'Max RP': generated.derived.maxRp,
+        'Evasion': generated.derived.evasion,
+        'Guard': generated.derived.guard,
+        'Potency': generated.derived.potency,
+        'Initiative Bonus': generated.derived.initiativeBonus,
+        'Speed': `${generated.derived.speed} ft`,
+        'Clim': 0
+    });
+
+    const result = {
+        success: true,
+        actionType: 'spawn_lyrian_enemy',
+        characterId,
+        name,
+        template: input.template,
+        presetId: generated.id,
+        unitTier: generated.unitTier,
+        dangerLevel: generated.dangerLevel,
+        partySpiritCore: generated.partySpiritCore,
+        spiritCoreStatBonus: generated.spiritCoreStatBonus,
+        mainStatTotal: generated.mainStatTotal,
+        mainStats: generated.mainStats,
+        subStats: generated.subStats,
+        stats: {
+            maxHp: generated.derived.maxHp,
+            maxMana: generated.derived.maxMana,
+            maxAp: generated.derived.maxAp,
+            maxRp: generated.derived.maxRp,
+            evasion: generated.derived.evasion,
+            dodgeEvasion: generated.derived.dodgeEvasion,
+            guard: generated.derived.guard,
+            blockGuard: generated.derived.blockGuard,
+            potency: generated.derived.potency,
+            initiativeBonus: generated.derived.initiativeBonus,
+            speed: generated.derived.speed,
+            clim: 0
+        },
+        position: pos,
+        equipment: generated.equipment,
+        abilities: generated.abilities
+    };
+
+    output += RichFormatter.embedJson(result, 'SPAWN_MANAGE');
+
+    return { content: [{ type: 'text', text: output }] };
+}
+
+async function handleListPresets(_input: SpawnManageInput, _ctx: SessionContext): Promise<McpResponse> {
+    const encounters = listLyrianEncounterPresets().map(preset => ({
+        id: preset.id,
+        name: preset.name,
+        dangerLevel: preset.dangerLevel,
+        difficulty: preset.difficulty,
+        partySpiritCore: preset.partySpiritCore,
+        roster: preset.participants.map(member => `${member.template} x${member.count ?? 1}`),
+        sourceSceneId: preset.sourceSceneId
+    }));
+    const enemies = listLyrianEnemyPresets().map(preset => ({
+        id: preset.id,
+        name: preset.name,
+        category: preset.category,
+        unitTier: preset.unitTier,
+        dangerLevel: preset.dangerLevel
+    }));
+
+    const result = {
+        success: true,
+        actionType: 'list_presets',
+        lyrian: { encounters, enemies },
+        // @deprecated Remove in Phase 12.4 — legacy 5e registries.
+        legacy5e: {
+            encounterPresets: listEncounterPresets(),
+            creaturePresets: listCreaturePresets()
+        }
+    };
+
+    let output = RichFormatter.header('Spawn Presets', '📋');
+    output += RichFormatter.section(`Lyrian Encounters (${encounters.length})`);
+    output += RichFormatter.table(
+        ['ID', 'Name', 'Danger', 'Difficulty', 'Party SC'],
+        encounters.map(e => [e.id, e.name, e.dangerLevel, e.difficulty, e.partySpiritCore])
+    );
+    output += RichFormatter.section(`Lyrian Enemies (${enemies.length})`);
+    output += RichFormatter.table(
+        ['ID', 'Name', 'Category', 'Tier', 'Danger'],
+        enemies.map(e => [e.id, e.name, e.category, e.unitTier, e.dangerLevel])
+    );
+    output += RichFormatter.section('Legacy 5e (deprecated — Remove in Phase 12.4)');
+    output += `${result.legacy5e.encounterPresets.length} encounter presets, ${result.legacy5e.creaturePresets.length} creature presets\n`;
+
+    output += RichFormatter.embedJson(result, 'SPAWN_MANAGE');
+
+    return { content: [{ type: 'text', text: output }] };
+}
+
+async function handleBudgetCheck(input: SpawnManageInput, _ctx: SessionContext): Promise<McpResponse> {
+    const partySpiritCore = input.partySpiritCore ?? LYRIAN_BASELINE_PARTY_SPIRIT_CORE;
+    const difficulty: LyrianEncounterDifficulty = input.difficulty ?? 'medium';
+    const budget = calculateLyrianEncounterBudget(input.partySize, partySpiritCore, difficulty);
+
+    let rosterEvaluation: LyrianRosterEvaluation | undefined;
+    if (input.preset) {
+        const presetData = getLyrianEncounterPreset(input.preset);
+        if (!presetData) {
+            return {
+                content: [{
+                    type: 'text',
+                    text: RichFormatter.error(`Unknown Lyrian encounter preset: ${input.preset}`) +
+                        RichFormatter.embedJson({ error: true, message: `Unknown preset: ${input.preset}` }, 'SPAWN_MANAGE')
+                }]
+            };
+        }
+        rosterEvaluation = evaluateLyrianEncounterRoster(presetData.participants, input.partySize, partySpiritCore, difficulty);
+    }
+
+    const result = {
+        success: true,
+        actionType: 'budget_check',
+        budget,
+        preset: input.preset,
+        rosterEvaluation
+    };
+
+    let output = RichFormatter.header('Party-Balance Budget Check', '⚖️');
+    output += RichFormatter.keyValue({
+        'Party Size': budget.partySize,
+        'Party SC': budget.partySpiritCore,
+        'Danger Level': budget.dangerLevel,
+        'SC Band': `${budget.dangerLevelScBand.min}-${budget.dangerLevelScBand.max}`,
+        'Difficulty': budget.difficulty,
+        'Budget (PC-equivalents)': budget.pcEquivalentBudget,
+        'Budget (grunt-equivalents)': budget.gruntEquivalentBudget,
+        'Budget (boss-equivalents)': budget.bossEquivalentBudget
+    });
+    output += 'Ratios: 1 PC = 1 Heroic = 4 Grunts; 1 Boss = 4 PCs (RB L1622)\n';
+    if (rosterEvaluation) {
+        output += RichFormatter.section('Roster Evaluation');
+        output += RichFormatter.keyValue({
+            'Roster Cost (PC-equivalents)': rosterEvaluation.rosterPcEquivalents,
+            'Budget Ratio': rosterEvaluation.budgetRatio.toFixed(2),
+            'Meets Budget': rosterEvaluation.meetsBudget ? 'yes' : 'no',
+            'Effective Difficulty': rosterEvaluation.effectiveDifficulty
+        });
+    }
+
+    output += RichFormatter.embedJson(result, 'SPAWN_MANAGE');
+
+    return { content: [{ type: 'text', text: output }] };
+}
+
+async function handleSpawnLyrianEncounter(input: SpawnManageInput, ctx: SessionContext): Promise<McpResponse> {
+    const { charRepo, encounterRepo, partyRepo } = ensureDb();
+    const combatManager = getCombatManager();
+    const now = new Date().toISOString();
+
+    // Resolve the Lyrian encounter preset (explicit id or random selection).
+    let presetData: LyrianEncounterPreset | undefined;
+    if (input.preset) {
+        presetData = getLyrianEncounterPreset(input.preset) ?? undefined;
+        if (!presetData) {
+            return {
+                content: [{
+                    type: 'text',
+                    text: RichFormatter.error(`Unknown Lyrian encounter preset: ${input.preset}`) +
+                        RichFormatter.embedJson({ error: true, message: `Unknown preset: ${input.preset}` }, 'SPAWN_MANAGE')
+                }]
+            };
+        }
+    } else if (input.random) {
+        let candidates = listLyrianEncounterPresets();
+        if (input.difficulty) {
+            const filtered = candidates.filter(e => e.difficulty === input.difficulty);
+            if (filtered.length > 0) candidates = filtered;
+        }
+        if (candidates.length > 0) {
+            presetData = candidates[Math.floor(Math.random() * candidates.length)];
+        }
+    }
+
+    if (!presetData) {
+        return {
+            content: [{
+                type: 'text',
+                text: RichFormatter.error('spawn_lyrian_encounter requires preset (or random=true)') +
+                    RichFormatter.embedJson({ error: true, message: 'No matching Lyrian encounter' }, 'SPAWN_MANAGE')
+            }]
+        };
+    }
+
+    // Party-balance budget (RB L1620-1624): roster cost vs party budget.
+    const partySpiritCore = input.partySpiritCore ?? presetData.partySpiritCore;
+    const difficulty: LyrianEncounterDifficulty = input.difficulty ?? 'medium';
+    const budget = calculateLyrianEncounterBudget(input.partySize, partySpiritCore, difficulty);
+    const rosterEvaluation = evaluateLyrianEncounterRoster(presetData.participants, input.partySize, partySpiritCore, difficulty);
+
+    // Pre-validate the whole roster before mutating anything (all-or-nothing).
+    for (const member of presetData.participants) {
+        if (!generateLyrianEnemy(member.template, { partySpiritCore })) {
+            return {
+                content: [{
+                    type: 'text',
+                    text: RichFormatter.error(`Unknown Lyrian enemy template in roster: ${member.template}`) +
+                        RichFormatter.embedJson({ error: true, message: `Unknown Lyrian template: ${member.template}` }, 'SPAWN_MANAGE')
+                }]
+            };
+        }
+    }
+
+    // Spawn each roster member: persisted Lyrian sheet + Lyrian combat state.
+    const participants: CombatParticipant[] = [];
+    const createdCharacterIds: string[] = [];
+    let enemyIndex = 0;
+
+    for (const member of presetData.participants) {
+        const count = member.count ?? 1;
+        for (let i = 0; i < count; i++) {
+            const generated = generateLyrianEnemy(member.template, { partySpiritCore })!;
+            const enemyPreset = getLyrianEnemyPreset(member.template)!;
+            const characterId = randomUUID();
+            // Deterministic battle-line layout unless the roster pins a position.
+            const pos = member.position
+                ? parsePosition(member.position)
+                : { x: 6 + (enemyIndex % 8) * 2, y: 5 + Math.floor(enemyIndex / 8) };
+            const name = count > 1
+                ? `${member.name ?? generated.name} ${i + 1}`
+                : (member.name ?? generated.name);
+
+            charRepo.create(buildLyrianEnemyCharacter({
+                id: characterId,
+                name,
+                generated,
+                characterType: 'enemy',
+                position: pos,
+                createdAt: now,
+                updatedAt: now
+            }) as any);
+            createdCharacterIds.push(characterId);
+
+            const derived = generated.derived;
+            participants.push({
+                id: characterId,
+                name,
+                hp: derived.maxHp,
+                maxHp: derived.maxHp,
+                initiativeBonus: derived.initiativeBonus,
+                isEnemy: true,
+                conditions: [],
+                position: pos,
+                size: enemyPreset.size ?? 'medium',
+                movementSpeed: derived.speed,
+                movementRemaining: derived.speed,
+                // P11.2: full Lyrian participant state — the engine and the
+                // persisted tokens carry tier-correct AP/RP/mana + derived values.
+                unitTier: generated.unitTier,
+                mainStats: generated.mainStats,
+                ap: derived.maxAp,
+                maxAp: derived.maxAp,
+                rp: derived.maxRp,
+                maxRp: derived.maxRp,
+                mana: derived.maxMana,
+                maxMana: derived.maxMana,
+                evasion: derived.evasion,
+                dodgeEvasion: derived.dodgeEvasion,
+                guard: derived.guard,
+                blockGuard: derived.blockGuard,
+                potency: derived.potency,
+                speed: derived.speed
+            });
+            enemyIndex += 1;
+        }
+    }
+
+    // Add party members if provided (Lyrian PCs keep their own sheets; the
+    // party query does not join main_stats_json, so initiative falls back to
+    // the legacy DEX modifier when no 5e stats exist).
+    if (input.partyId) {
+        const party = partyRepo.getPartyWithMembers(input.partyId);
+        if (party && party.members) {
+            const positions = input.partyPositions || [];
+            for (let i = 0; i < party.members.length; i++) {
+                const member = party.members[i];
+                const char = member.character;
+                const pos = positions[i] ? parsePosition(positions[i]) : { x: 8 + i * 2, y: 11 };
+                const dexMod = typeof char.stats?.dex === 'number'
+                    ? Math.floor((char.stats.dex - 10) / 2)
+                    : 0;
+
+                participants.push({
+                    id: char.id,
+                    name: char.name,
+                    hp: char.hp,
+                    maxHp: char.maxHp,
+                    ac: char.ac ?? 10,
+                    initiativeBonus: dexMod,
+                    isEnemy: false,
+                    conditions: [],
+                    position: pos,
+                    size: 'medium',
+                    movementSpeed: 20,
+                    movementRemaining: 20,
+                    resistances: [],
+                    vulnerabilities: [],
+                    immunities: []
+                });
+            }
+        }
+    }
+
+    // Create the encounter (Lyrian ruleset: 1d4 initiative, AP/RP economy).
+    const encounterId = `encounter-${input.seed || randomUUID()}-${Date.now()}`;
+    const namespacedId = `${ctx.sessionId}:${encounterId}`;
+    const engine = new CombatEngine(input.seed || randomUUID());
+    const encounterState = engine.startEncounter(participants, { ruleset: 'lyrian' });
+    combatManager.create(namespacedId, engine);
+
+    // Save to database (tokens carry the Lyrian participant state).
+    encounterRepo.create({
+        id: encounterId,
+        tokens: encounterState.participants.map((p: CombatParticipant) => ({
+            id: p.id,
+            name: p.name,
+            initiativeBonus: p.initiativeBonus,
+            initiative: p.initiative,
+            isEnemy: p.isEnemy,
+            hp: p.hp,
+            maxHp: p.maxHp,
+            conditions: p.conditions,
+            position: p.position,
+            movementSpeed: p.movementSpeed ?? 20,
+            size: p.size ?? 'medium',
+            ...lyrianParticipantStateFields(p)
+        })),
+        round: encounterState.round,
+        activeTokenId: encounterState.turnOrder[encounterState.currentTurnIndex],
+        status: 'active',
+        ruleset: 'lyrian',
+        terrain: { obstacles: [] },
+        props: [],
+        gridBounds: { minX: 0, maxX: 20, minY: 0, maxY: 20 },
+        createdAt: now,
+        updatedAt: now
+    });
+
+    const asciiMap = generateEncounterMap({ state: encounterState }, 20, 20);
+
+    let output = RichFormatter.header('Lyrian Encounter Spawned', '⚔️');
+    output += RichFormatter.keyValue({
+        'ID': encounterId,
+        'Preset': presetData.name,
+        'Danger Level': presetData.dangerLevel,
+        'Party SC': partySpiritCore,
+        'Budget (PC-equivalents)': `${budget.pcEquivalentBudget} (${difficulty})`,
+        'Roster Cost (PC-equivalents)': rosterEvaluation.rosterPcEquivalents,
+        'Meets Budget': rosterEvaluation.meetsBudget ? 'yes' : 'no',
+        'Enemies': participants.filter(p => p.isEnemy).length,
+        'Allies': participants.filter(p => !p.isEnemy).length,
+        'Round': encounterState.round
+    });
+    if (presetData.encounterStart) {
+        output += RichFormatter.section('Encounter Start');
+        output += presetData.encounterStart + '\n';
+    }
+    if (presetData.reinforcements) {
+        output += RichFormatter.section('Reinforcements');
+        output += `${presetData.reinforcements.perRound} per round (max ${presetData.reinforcements.max}): ${presetData.reinforcements.trigger}\n`;
+    }
+
+    output += RichFormatter.section('Battle Map');
+    output += '```\n' + asciiMap + '\n```\n';
+
+    output += RichFormatter.section('Turn Order');
+    const turnRows = encounterState.participants.map((p: CombatParticipant, i: number) => [
+        i === encounterState.currentTurnIndex ? '►' : '',
+        p.name,
+        (p.initiative ?? 0).toString(),
+        `${p.hp}/${p.maxHp}`,
+        p.isEnemy ? 'Enemy' : 'Ally'
+    ]);
+    output += RichFormatter.table(['', 'Name', 'Init', 'HP', 'Side'], turnRows);
+
+    const result = {
+        success: true,
+        actionType: 'spawn_lyrian_encounter',
+        encounterId,
+        preset: presetData.id,
+        presetName: presetData.name,
+        dangerLevel: presetData.dangerLevel,
+        difficulty,
+        partySpiritCore,
+        budget,
+        rosterEvaluation,
+        characterIds: createdCharacterIds,
+        round: encounterState.round,
+        participants: encounterState.participants.map((p: CombatParticipant) => ({
+            id: p.id,
+            name: p.name,
+            hp: p.hp,
+            maxHp: p.maxHp,
+            initiative: p.initiative,
+            isEnemy: p.isEnemy,
+            position: p.position
+        })),
+        turnOrder: encounterState.turnOrder,
+        currentTurnIndex: encounterState.currentTurnIndex
+    };
+
+    output += RichFormatter.embedJson(result, 'SPAWN_MANAGE');
+
+    return { content: [{ type: 'text', text: output }] };
+}
+
 // Main handler
 export async function handleSpawnManage(args: unknown, ctx: SessionContext): Promise<McpResponse> {
     const input = SpawnManageInputSchema.parse(args);
@@ -1105,6 +1726,14 @@ export async function handleSpawnManage(args: unknown, ctx: SessionContext): Pro
             return handleSpawnPresetLocation(input, ctx);
         case 'spawn_tactical':
             return handleSpawnTactical(input, ctx);
+        case 'spawn_lyrian_enemy':
+            return handleSpawnLyrianEnemy(input, ctx);
+        case 'spawn_lyrian_encounter':
+            return handleSpawnLyrianEncounter(input, ctx);
+        case 'list_presets':
+            return handleListPresets(input, ctx);
+        case 'budget_check':
+            return handleBudgetCheck(input, ctx);
         default:
             return {
                 content: [{
@@ -1132,15 +1761,23 @@ export const SpawnManageTool = {
 ⚔️ TACTICAL COMBAT:
 - spawn_tactical: Custom combat setup with positioned participants and terrain patterns
 
+🐉 LYRIAN CHRONICLES v0.13.3 (party-balance budgets, RB "Making Enemies"):
+- spawn_lyrian_enemy: Single Lyrian enemy scaled to party Spirit Core (full Lyrian sheet + derived stats)
+- spawn_lyrian_encounter: Lyrian encounter from LYRIAN_ENCOUNTER_PRESETS (Fort Caen: goblin_ambush, hobgoblin_patrol, hooge_farkers_lair) with budget validation
+- list_presets: List Lyrian encounter + enemy presets (plus legacy 5e counts)
+- budget_check: Party-balance budget check — 1 PC = 1 Heroic = 4 Grunts; 1 Boss = 4 PCs
+- spawn_encounter routes Lyrian-only preset IDs automatically (or pass ruleset: 'lyrian')
+
 📋 TEMPLATES: goblin, orc, skeleton, zombie, bandit, wolf, bear, etc.
+Lyrian enemies: hobgoblin_fighter, hobgoblin_tactician, hooge_farker, bandit_grunt, dire_wolf, wyvern, astra_fiend, armata_colossus, ...
 Terrain patterns: arena, canyon, river_valley, mountain_pass, maze
 
 🔄 WORKFLOW:
-1. spawn_encounter/spawn_tactical creates combat → Returns encounterId
+1. spawn_encounter/spawn_tactical/spawn_lyrian_encounter creates combat → Returns encounterId
 2. Use combat_action for attacks, combat_map for visualization
 3. Use corpse_manage after combat ends
 
-Actions: spawn_character, spawn_location, spawn_encounter, spawn_preset_location, spawn_tactical`,
+Actions: spawn_character, spawn_location, spawn_encounter, spawn_preset_location, spawn_tactical, spawn_lyrian_enemy, spawn_lyrian_encounter, list_presets, budget_check`,
     actionSchemas: SpawnManageActionSchemas,
     inputSchema: SpawnManageInputSchema
 };

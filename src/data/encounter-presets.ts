@@ -8,11 +8,29 @@
  *   getEncounterPreset('goblin_ambush') -> full encounter config
  *   scaleEncounter(preset, partyLevel, partySize) -> adjusted for difficulty
  *
+ * Lyrian Chronicles v0.13.3 (P11.2): the Lyrian section below adds the
+ * party-balance budget calculator (RB "Making Enemies": 1 PC = 1 Heroic =
+ * 4 Grunts; 1 Boss = 4 PCs), the canonical LYRIAN_ENCOUNTER_PRESETS
+ * roster (Fort Caen module verbatim + staples across Danger F-C) and the
+ * lookup/evaluation helpers. The legacy 5e section above stays intact
+ * (@deprecated, Remove in Phase 12.4) until the 5e surface is cut.
+ *
  * @module data/encounter-presets
  */
 
+import { normalizeInput } from '../utils/fuzzy-enum.js';
+import {
+    getLyrianEnemyPreset,
+    lyrianDangerLevelForSpiritCore,
+    LYRIAN_BASELINE_PARTY_SPIRIT_CORE,
+    LYRIAN_DANGER_LEVEL_SC_RANGES,
+    type LyrianDangerLevel,
+    type LyrianUnitTier,
+} from './creature-presets.js';
+
 /**
  * Participant in an encounter preset
+ * @deprecated Remove in Phase 12.4 — superseded by LyrianEncounterParticipant (P11.2).
  */
 export interface EncounterParticipant {
     template: string;       // Creature template (e.g., "goblin:archer")
@@ -23,6 +41,7 @@ export interface EncounterParticipant {
 
 /**
  * Terrain configuration for an encounter
+ * @deprecated Remove in Phase 12.4 — legacy 5e terrain shape (P11.2).
  */
 export interface EncounterTerrain {
     obstacles?: string[];           // Blocking terrain "x,y"
@@ -33,6 +52,7 @@ export interface EncounterTerrain {
 
 /**
  * Complete encounter preset
+ * @deprecated Remove in Phase 12.4 — superseded by LyrianEncounterPreset (P11.2).
  */
 export interface EncounterPreset {
     id: string;
@@ -51,6 +71,10 @@ export interface EncounterPreset {
 // GOBLINOID ENCOUNTERS
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * D&D 5e SRD encounter presets.
+ * @deprecated Remove in Phase 12.4 — superseded by LYRIAN_ENCOUNTER_PRESETS (P11.2).
+ */
 export const ENCOUNTER_PRESETS: Record<string, EncounterPreset> = {
     goblin_ambush: {
         id: 'goblin_ambush',
@@ -556,6 +580,7 @@ export const ENCOUNTER_PRESETS: Record<string, EncounterPreset> = {
 
 /**
  * Get an encounter preset by ID
+ * @deprecated Remove in Phase 12.4 — superseded by getLyrianEncounterPreset (P11.2).
  */
 export function getEncounterPreset(id: string): EncounterPreset | null {
     const normalized = id.toLowerCase().replace(/[\s-]/g, '_');
@@ -564,6 +589,7 @@ export function getEncounterPreset(id: string): EncounterPreset | null {
 
 /**
  * List all encounter presets
+ * @deprecated Remove in Phase 12.4 — superseded by listLyrianEncounterPresets (P11.2).
  */
 export function listEncounterPresets(): string[] {
     return Object.keys(ENCOUNTER_PRESETS);
@@ -571,6 +597,7 @@ export function listEncounterPresets(): string[] {
 
 /**
  * Get encounters by difficulty
+ * @deprecated Remove in Phase 12.4 — legacy 5e surface (P11.2).
  */
 export function getEncountersByDifficulty(difficulty: EncounterPreset['difficulty']): EncounterPreset[] {
     return Object.values(ENCOUNTER_PRESETS).filter(e => e.difficulty === difficulty);
@@ -578,6 +605,7 @@ export function getEncountersByDifficulty(difficulty: EncounterPreset['difficult
 
 /**
  * Get encounters by tag
+ * @deprecated Remove in Phase 12.4 — legacy 5e surface (P11.2).
  */
 export function getEncountersByTag(tag: string): EncounterPreset[] {
     const normalizedTag = tag.toLowerCase();
@@ -588,6 +616,8 @@ export function getEncountersByTag(tag: string): EncounterPreset[] {
 
 /**
  * Get encounters suitable for a party level
+ * @deprecated Remove in Phase 12.4 — Lyrian encounters scale by party
+ * Spirit Core, not 5e level (P11.2).
  */
 export function getEncountersForLevel(level: number): EncounterPreset[] {
     return Object.values(ENCOUNTER_PRESETS).filter(e =>
@@ -598,6 +628,8 @@ export function getEncountersForLevel(level: number): EncounterPreset[] {
 /**
  * Scale an encounter for party size/level
  * Returns a modified copy with adjusted creature counts
+ * @deprecated Remove in Phase 12.4 — Lyrian encounters scale through
+ * calculateLyrianEncounterBudget (P11.2).
  */
 export function scaleEncounter(
     preset: EncounterPreset,
@@ -634,6 +666,7 @@ export function scaleEncounter(
 
 /**
  * Get a random encounter for the given criteria
+ * @deprecated Remove in Phase 12.4 — legacy 5e surface (P11.2).
  */
 export function getRandomEncounter(options?: {
     difficulty?: EncounterPreset['difficulty'];
@@ -664,4 +697,475 @@ export function getRandomEncounter(options?: {
     if (candidates.length === 0) return null;
 
     return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN CHRONICLES v0.13.3 — PARTY-BALANCE ENCOUNTER BUDGETS (P11.2)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Canon (rulebook-0.13.3.md):
+//   - §Enemies L1616-1618: danger levels are party Spirit Core bands —
+//     "F: 800-2000 E: 2000-3000 D: 3000-4000 C: 4000-5000".
+//   - §Making Enemies L1620-1624: "you should consider 1 player equal to
+//     1 heroic enemy or 4 grunts. Bosses are equal to 4 players." +
+//     "If you wish to make more challenging or easier encounters, you can
+//     add or subtract enemies." The engine encodes that as difficulty
+//     multipliers (easy 0.5 / medium 1 / hard 1.5 / deadly 2) on the
+//     party-size budget; the ratios themselves are canon.
+//   - Individual enemy stat scaling with party SC (+1 total per ~800 SC
+//     above the SC 1000 baseline) lives in generateLyrianEnemy (P11.1).
+//   - Fort Caen module blocks: docs/fort-caen/fort-caen-bootstrap.json
+//     scenes 3/5 combat rosters + bestiary (module party = SC 1000 →
+//     danger F; conversion notes L521).
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Party-balance ratios (RB L1620-1624)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Canonical Lyrian party-balance ratios (RB L1622: "1 player equal to 1
+ * heroic enemy or 4 grunts. Bosses are equal to 4 players.").
+ */
+export const LYRIAN_PARTY_BALANCE_RATIOS = {
+    /** 1 PC = 1 heroic enemy. */
+    pcPerHeroic: 1,
+    /** 1 heroic enemy = 4 grunts (RB L1640). */
+    gruntPerHeroic: 4,
+    /** 1 boss = 4 PCs. */
+    pcPerBoss: 4,
+} as const;
+
+/**
+ * PC-equivalents per enemy unit tier, derived from the canon ratios:
+ * grunt 1/4, heroic 1, boss 4.
+ */
+export const LYRIAN_TIER_PC_EQUIVALENTS: Record<LyrianUnitTier, number> = {
+    grunt: LYRIAN_PARTY_BALANCE_RATIOS.pcPerHeroic / LYRIAN_PARTY_BALANCE_RATIOS.gruntPerHeroic,
+    heroic: LYRIAN_PARTY_BALANCE_RATIOS.pcPerHeroic,
+    boss: LYRIAN_PARTY_BALANCE_RATIOS.pcPerBoss,
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Difficulty scaling (RB L1624: "add or subtract enemies")
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type LyrianEncounterDifficulty = 'easy' | 'medium' | 'hard' | 'deadly';
+
+/**
+ * Difficulty multipliers on the party budget. Canon fixes only the ratios;
+ * the 0.5/1/1.5/2 ladder is the engine's encoding of "add or subtract
+ * enemies" (design call, P11.2).
+ */
+export const LYRIAN_DIFFICULTY_BUDGET_MULTIPLIERS: Record<LyrianEncounterDifficulty, number> = {
+    easy: 0.5,
+    medium: 1,
+    hard: 1.5,
+    deadly: 2,
+};
+
+export interface LyrianEncounterBudget {
+    partySize: number;
+    partySpiritCore: number;
+    /** Danger band the party Spirit Core falls into (RB L1616-1618). */
+    dangerLevel: LyrianDangerLevel;
+    /** Canonical party SC band for that danger level. */
+    dangerLevelScBand: { min: number; max: number };
+    difficulty: LyrianEncounterDifficulty;
+    /** The canon ratios this budget enforces. */
+    ratios: typeof LYRIAN_PARTY_BALANCE_RATIOS;
+    /** Enemy budget in PC-equivalents: partySize x difficulty multiplier. */
+    pcEquivalentBudget: number;
+    /** The same budget in grunt-equivalents (x4). */
+    gruntEquivalentBudget: number;
+    /** The same budget in boss-equivalents (/4). */
+    bossEquivalentBudget: number;
+}
+
+/**
+ * Calculate the Lyrian party-balance budget for a party (P11.2).
+ *
+ * - 1 PC = 1 heroic = 4 grunts; 1 boss = 4 PCs (RB L1622).
+ * - The difficulty multiplier scales the budget ("add or subtract enemies",
+ *   RB L1624); defaults: medium difficulty, SC 1000 baseline.
+ * - dangerLevel + SC band come from lyrianDangerLevelForSpiritCore (P11.1).
+ */
+export function calculateLyrianEncounterBudget(
+    partySize: number,
+    partySpiritCore: number = LYRIAN_BASELINE_PARTY_SPIRIT_CORE,
+    difficulty: LyrianEncounterDifficulty = 'medium',
+): LyrianEncounterBudget {
+    const dangerLevel = lyrianDangerLevelForSpiritCore(partySpiritCore);
+    const pcEquivalentBudget = partySize * LYRIAN_DIFFICULTY_BUDGET_MULTIPLIERS[difficulty];
+    return {
+        partySize,
+        partySpiritCore,
+        dangerLevel,
+        dangerLevelScBand: { ...LYRIAN_DANGER_LEVEL_SC_RANGES[dangerLevel] },
+        difficulty,
+        ratios: LYRIAN_PARTY_BALANCE_RATIOS,
+        pcEquivalentBudget,
+        gruntEquivalentBudget: pcEquivalentBudget * LYRIAN_PARTY_BALANCE_RATIOS.gruntPerHeroic,
+        bossEquivalentBudget: pcEquivalentBudget / LYRIAN_PARTY_BALANCE_RATIOS.pcPerBoss,
+    };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lyrian encounter presets
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** One roster member of a Lyrian encounter. */
+export interface LyrianEncounterParticipant {
+    /** Lyrian enemy preset id / name / bootstrap sourceId / category. */
+    template: string;
+    count?: number;
+    name?: string;
+    position?: string;
+}
+
+/**
+ * A canonical Lyrian encounter (P11.2). Fort Caen entries mirror the
+ * bootstrap JSON scene rosters; staples are engine design within the canon
+ * danger bands. `difficulty` is the roster's own party-balance difficulty
+ * (validate with evaluateLyrianEncounterRoster).
+ */
+export interface LyrianEncounterPreset {
+    id: string;
+    name: string;
+    description: string;
+    dangerLevel: LyrianDangerLevel;
+    /** Party Spirit Core the encounter is balanced against. */
+    partySpiritCore: number;
+    difficulty: LyrianEncounterDifficulty;
+    /** Fort Caen bootstrap scene id when the encounter mirrors a module scene. */
+    sourceSceneId?: string;
+    participants: LyrianEncounterParticipant[];
+    /** Module-printed encounter-start instruction. */
+    encounterStart?: string;
+    /** Module reinforcement waves (Hooge Farker's lair). */
+    reinforcements?: { perRound: string; max: number; trigger: string };
+    tags: string[];
+    narrativeHook?: string;
+}
+
+/**
+ * Canonical Lyrian encounter roster (P11.2).
+ *
+ * Fort Caen module (docs/fort-caen/fort-caen-bootstrap.json; the module
+ * party starts at SC 1000 → danger F):
+ *   - goblin_ambush = scene 3 "Ambush in the Woods" roster verbatim
+ *     (2x Hobgoblin Fighter + 1x Hobgoblin Tactician).
+ *   - hobgoblin_patrol = the module's standing hobgoblin crew patrol
+ *     (fighters under one elite Tactician).
+ *   - hooge_farkers_lair = scene 5 climax roster + reinforcement waves
+ *     (Hooge Farker + 5 fighters; reserves 1-2/round up to 6).
+ *
+ * Staples span Danger F-C across bandit / beast / fiend / armatae. Every
+ * preset's `difficulty` is its roster's party-balance difficulty for a
+ * 4-PC party at its own `partySpiritCore` (the suite pins that invariant).
+ */
+export const LYRIAN_ENCOUNTER_PRESETS: Record<string, LyrianEncounterPreset> = {
+    // ─────────────────────────────────────────────────────────────────────────
+    // FORT CAEN MODULE — docs/fort-caen/fort-caen-bootstrap.json
+    // ─────────────────────────────────────────────────────────────────────────
+    goblin_ambush: {
+        id: 'goblin_ambush',
+        name: 'Goblin Ambush',
+        description: 'Fort Caen scene 3 "Ambush in the Woods": hobgoblins burst from the foliage around the broken caravan, one elite Tactician coordinating via Stratagem: Lightning.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'easy',
+        sourceSceneId: 'scene-3-ambush-in-the-woods',
+        participants: [
+            { template: 'hobgoblin_fighter', count: 2 },
+            { template: 'hobgoblin_tactician', count: 1 },
+        ],
+        encounterStart: 'Hobgoblin Tactician uses Stratagem: Lightning immediately.',
+        tags: ['fort-caen', 'hobgoblin', 'ambush', 'forest', 'caravan'],
+        narrativeHook: 'Dense canopy, shifting light, unsettling silence — then savage war cries as hobgoblins burst from the foliage. The party is surrounded.',
+    },
+
+    hobgoblin_patrol: {
+        id: 'hobgoblin_patrol',
+        name: 'Hobgoblin Patrol',
+        description: 'A marching patrol of the Fort Caen hobgoblin crew: four fighters under one elite Tactician — the module\'s standing crew shape on the road.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'easy',
+        participants: [
+            { template: 'hobgoblin_fighter', count: 4 },
+            { template: 'hobgoblin_tactician', count: 1 },
+        ],
+        encounterStart: 'Hobgoblin Tactician uses Stratagem: Lightning.',
+        tags: ['fort-caen', 'hobgoblin', 'patrol', 'road'],
+        narrativeHook: 'The marching boots of hobgoblins echo down the road. Their tactician barks orders.',
+    },
+
+    hooge_farkers_lair: {
+        id: 'hooge_farkers_lair',
+        name: "Hooge Farker's Lair",
+        description: 'Fort Caen scene 5 climax: Hooge Farker on his throne of caravan parts inside the hobgoblin camp, five fighters swarming, reserve waves arriving.',
+        dangerLevel: 'F',
+        partySpiritCore: 1000,
+        difficulty: 'hard',
+        sourceSceneId: 'scene-5-climax-meeting-hooge',
+        participants: [
+            { template: 'hooge_farker', count: 1 },
+            { template: 'hobgoblin_fighter', count: 5 },
+        ],
+        encounterStart: 'Stratagem: Lightning via Hooge; goblins swarm immediately. Hooge acts early (initiative +6).',
+        reinforcements: {
+            perRound: '1-2',
+            max: 6,
+            trigger: 'Party swiftly defeating goblins or Hooge taking high damage',
+        },
+        tags: ['fort-caen', 'hobgoblin', 'boss', 'climax', 'lair', 'reinforcements'],
+        narrativeHook: '"So, you\'ve managed to track me down. But do you really think you have what it takes to best me and my loyal cohorts?"',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // BANDITS
+    // ─────────────────────────────────────────────────────────────────────────
+    bandit_roadblock: {
+        id: 'bandit_roadblock',
+        name: 'Bandit Roadblock',
+        description: 'Road bandits demand toll on the northern trade routes: four grunts plus their captain.',
+        dangerLevel: 'F',
+        partySpiritCore: 1200,
+        difficulty: 'easy',
+        participants: [
+            { template: 'bandit_grunt', count: 4 },
+            { template: 'bandit_captain', count: 1 },
+        ],
+        tags: ['bandit', 'road', 'roadblock'],
+        narrativeHook: '"Your gold or your life!" The captain cracks his knuckles.',
+    },
+
+    bandit_camp: {
+        id: 'bandit_camp',
+        name: 'Bandit Camp',
+        description: 'Raiding the bandit encampment: two captains over eight grunts.',
+        dangerLevel: 'E',
+        partySpiritCore: 2500,
+        difficulty: 'medium',
+        participants: [
+            { template: 'bandit_captain', count: 2 },
+            { template: 'bandit_grunt', count: 8 },
+        ],
+        tags: ['bandit', 'camp', 'raid'],
+        narrativeHook: 'Campfires ring the palisade. Whistles cut through the dark.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // BEASTS
+    // ─────────────────────────────────────────────────────────────────────────
+    beast_pack: {
+        id: 'beast_pack',
+        name: 'Beast Pack',
+        description: 'Four dire wolves and a tusked boar hunting the same kill.',
+        dangerLevel: 'F',
+        partySpiritCore: 1200,
+        difficulty: 'easy',
+        participants: [
+            { template: 'dire_wolf', count: 4 },
+            { template: 'forest_boar', count: 1 },
+        ],
+        tags: ['beast', 'pack', 'forest'],
+        narrativeHook: 'Yellow eyes gleam in the darkness. The pack has found its prey.',
+    },
+
+    canopy_ambush: {
+        id: 'canopy_ambush',
+        name: 'Canopy Ambush',
+        description: 'Giant spiders drop from webbed canopy onto the party.',
+        dangerLevel: 'D',
+        partySpiritCore: 3500,
+        difficulty: 'medium',
+        participants: [
+            { template: 'giant_spider', count: 4 },
+        ],
+        tags: ['beast', 'spider', 'canopy', 'ambush'],
+        narrativeHook: 'Webs cover everything. Something large moves in the darkness above...',
+    },
+
+    wyvern_aerie: {
+        id: 'wyvern_aerie',
+        name: 'Wyvern Aerie',
+        description: 'An apex aerial predator defends its cliff aerie — a boss-scale threat for a Danger C party.',
+        dangerLevel: 'C',
+        partySpiritCore: 4500,
+        difficulty: 'medium',
+        participants: [
+            { template: 'wyvern', count: 1 },
+        ],
+        tags: ['beast', 'wyvern', 'aerie', 'boss'],
+        narrativeHook: 'A screech splits the mountain air. The shadow dives.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // FIENDS (RB L1665: Astra Corruption stage 7 — "replaced by a Fiend")
+    // ─────────────────────────────────────────────────────────────────────────
+    astra_breach: {
+        id: 'astra_breach',
+        name: 'Astra Breach',
+        description: 'Lesser fiends pour through a torn astra seam — the forms corrupted souls take short of full Fiendhood (RB L1665).',
+        dangerLevel: 'D',
+        partySpiritCore: 3500,
+        difficulty: 'medium',
+        participants: [
+            { template: 'lesser_fiend', count: 4 },
+        ],
+        tags: ['fiend', 'astra', 'breach'],
+        narrativeHook: 'The air splits like glass. Hellfire light spills through.',
+    },
+
+    astra_fiend_lair: {
+        id: 'astra_fiend_lair',
+        name: 'Astra Fiend Lair',
+        description: 'The catastrophic end state: an Astra Fiend commands two lesser fiends at the heart of the corruption.',
+        dangerLevel: 'C',
+        partySpiritCore: 4500,
+        difficulty: 'hard',
+        participants: [
+            { template: 'astra_fiend', count: 1 },
+            { template: 'lesser_fiend', count: 2 },
+        ],
+        tags: ['fiend', 'astra', 'lair', 'boss'],
+        narrativeHook: 'Black veins pulse from the rift. Something looks back.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ARMATAE (RB L814: "mindless or unliving... not mounts"; RB L954 pilot)
+    // ─────────────────────────────────────────────────────────────────────────
+    armatae_watcher_patrol: {
+        id: 'armatae_watcher_patrol',
+        name: 'Armatae Watcher Patrol',
+        description: 'Piloted iron sentinels hold the old road — mindless and unliving, they never break formation (RB L814, L954).',
+        dangerLevel: 'D',
+        partySpiritCore: 3500,
+        difficulty: 'medium',
+        participants: [
+            { template: 'armata_sentinel', count: 4 },
+        ],
+        tags: ['armatae', 'patrol', 'iron', 'construct'],
+        narrativeHook: 'Iron footsteps keep time. Hatch-sealed visors scan the road.',
+    },
+
+    armata_colossus_siege: {
+        id: 'armata_colossus_siege',
+        name: 'Armata Colossus Siege',
+        description: 'A siege colossus advances in a straight line behind its sentinel escort (RB L954 GM example).',
+        dangerLevel: 'C',
+        partySpiritCore: 4500,
+        difficulty: 'hard',
+        participants: [
+            { template: 'armata_colossus', count: 1 },
+            { template: 'armata_sentinel', count: 2 },
+        ],
+        tags: ['armatae', 'colossus', 'siege', 'boss'],
+        narrativeHook: 'The ground keeps time. Siege claws part the treeline.',
+    },
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lookup helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Get a Lyrian encounter preset by id (normalized: case/space/dash
+ * insensitive, same normalization as the legacy 5e helpers).
+ */
+export function getLyrianEncounterPreset(id: string): LyrianEncounterPreset | null {
+    const normalized = normalizeInput(id);
+    for (const preset of Object.values(LYRIAN_ENCOUNTER_PRESETS)) {
+        if (normalizeInput(preset.id) === normalized) {
+            return preset;
+        }
+    }
+    return null;
+}
+
+export interface LyrianEncounterPresetFilter {
+    dangerLevel?: LyrianDangerLevel;
+    difficulty?: LyrianEncounterDifficulty;
+}
+
+/**
+ * List Lyrian encounter presets (roster order), optionally filtered by
+ * danger level / difficulty.
+ */
+export function listLyrianEncounterPresets(filter: LyrianEncounterPresetFilter = {}): LyrianEncounterPreset[] {
+    return Object.values(LYRIAN_ENCOUNTER_PRESETS).filter(preset =>
+        (filter.dangerLevel === undefined || preset.dangerLevel === filter.dangerLevel)
+        && (filter.difficulty === undefined || preset.difficulty === filter.difficulty),
+    );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Roster budget evaluation (P11.2)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface LyrianRosterEvaluation {
+    /** Per-roster-member tier + PC-equivalent cost (unknown templates: 0). */
+    breakdown: Array<{
+        template: string;
+        count: number;
+        unitTier: LyrianUnitTier | undefined;
+        pcEquivalents: number;
+    }>;
+    /** Roster total in PC-equivalents (grunt 0.25 / heroic 1 / boss 4). */
+    rosterPcEquivalents: number;
+    budget: LyrianEncounterBudget;
+    /** rosterPcEquivalents / budget.pcEquivalentBudget. */
+    budgetRatio: number;
+    /** True when the roster fits within the requested difficulty budget. */
+    meetsBudget: boolean;
+    /** The difficulty the roster's per-PC cost maps onto. */
+    effectiveDifficulty: LyrianEncounterDifficulty;
+}
+
+/**
+ * Map a roster's PC-equivalent cost per PC onto the difficulty bands
+ * (inverse of LYRIAN_DIFFICULTY_BUDGET_MULTIPLIERS; RB L1624 "add or
+ * subtract enemies").
+ */
+export function lyrianDifficultyForRosterRatio(perPcCost: number): LyrianEncounterDifficulty {
+    if (perPcCost <= LYRIAN_DIFFICULTY_BUDGET_MULTIPLIERS.easy) return 'easy';
+    if (perPcCost <= LYRIAN_DIFFICULTY_BUDGET_MULTIPLIERS.medium) return 'medium';
+    if (perPcCost <= LYRIAN_DIFFICULTY_BUDGET_MULTIPLIERS.hard) return 'hard';
+    return 'deadly';
+}
+
+/**
+ * Evaluate an encounter roster against the party-balance budget: every
+ * member resolves through getLyrianEnemyPreset to its unit tier, tiers
+ * convert at the canon ratios (1 PC = 1 heroic = 4 grunts; 1 boss = 4 PCs),
+ * and the total is checked against partySize x difficulty multiplier.
+ */
+export function evaluateLyrianEncounterRoster(
+    roster: readonly LyrianEncounterParticipant[],
+    partySize: number,
+    partySpiritCore: number = LYRIAN_BASELINE_PARTY_SPIRIT_CORE,
+    difficulty: LyrianEncounterDifficulty = 'medium',
+): LyrianRosterEvaluation {
+    const breakdown: LyrianRosterEvaluation['breakdown'] = [];
+    let rosterPcEquivalents = 0;
+    for (const member of roster) {
+        const count = member.count ?? 1;
+        const preset = getLyrianEnemyPreset(member.template);
+        // Unresolvable templates contribute 0 and surface in the breakdown.
+        const pcEquivalents = preset ? count * LYRIAN_TIER_PC_EQUIVALENTS[preset.unitTier] : 0;
+        breakdown.push({ template: member.template, count, unitTier: preset?.unitTier, pcEquivalents });
+        rosterPcEquivalents += pcEquivalents;
+    }
+
+    const budget = calculateLyrianEncounterBudget(partySize, partySpiritCore, difficulty);
+    return {
+        breakdown,
+        rosterPcEquivalents,
+        budget,
+        budgetRatio: budget.pcEquivalentBudget > 0 ? rosterPcEquivalents / budget.pcEquivalentBudget : 0,
+        meetsBudget: rosterPcEquivalents <= budget.pcEquivalentBudget,
+        effectiveDifficulty: lyrianDifficultyForRosterRatio(rosterPcEquivalents / Math.max(1, partySize)),
+    };
 }
