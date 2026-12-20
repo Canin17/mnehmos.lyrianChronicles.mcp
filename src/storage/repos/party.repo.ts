@@ -5,6 +5,7 @@ import {
     PartyWithMembers,
     PartyMemberWithCharacter,
     MemberRole,
+    LyrianPartyRole,
     PartyStatus
 } from '../../schema/party.js';
 
@@ -23,6 +24,7 @@ interface PartyRow {
     position_x: number | null;
     position_y: number | null;
     current_poi: string | null;
+    arc_phase: string | null;
 }
 
 interface PartyMemberRow {
@@ -30,6 +32,7 @@ interface PartyMemberRow {
     party_id: string;
     character_id: string;
     role: string;
+    lyrian_role: string | null;
     is_active: number;
     position: number | null;
     share_percentage: number;
@@ -53,7 +56,23 @@ interface PartyMemberWithCharacterRow extends PartyMemberRow {
 }
 
 export class PartyRepository {
-    constructor(private db: Database.Database) {}
+    constructor(private db: Database.Database) {
+        // P9.4: idempotent Lyrian columns (parties.arc_phase,
+        // party_members.lyrian_role). Same self-check pattern as
+        // EncounterRepository — migrations.ts stays untouched.
+        this.ensureSchema();
+    }
+
+    private ensureSchema(): void {
+        const partyColumns = (this.db.prepare('PRAGMA table_info(parties)').all() as { name: string }[]).map(c => c.name);
+        if (!partyColumns.includes('arc_phase')) {
+            this.db.prepare('ALTER TABLE parties ADD COLUMN arc_phase TEXT').run();
+        }
+        const memberColumns = (this.db.prepare('PRAGMA table_info(party_members)').all() as { name: string }[]).map(c => c.name);
+        if (!memberColumns.includes('lyrian_role')) {
+            this.db.prepare('ALTER TABLE party_members ADD COLUMN lyrian_role TEXT').run();
+        }
+    }
 
     // ========== Party CRUD ==========
 
@@ -62,9 +81,9 @@ export class PartyRepository {
         
         const stmt = this.db.prepare(`
             INSERT INTO parties (id, name, description, world_id, status, current_location, 
-                current_quest_id, formation, position_x, position_y, current_poi, created_at, updated_at, last_played_at)
+                current_quest_id, formation, position_x, position_y, current_poi, arc_phase, created_at, updated_at, last_played_at)
             VALUES (@id, @name, @description, @worldId, @status, @currentLocation, 
-                @currentQuestId, @formation, @positionX, @positionY, @currentPOI, @createdAt, @updatedAt, @lastPlayedAt)
+                @currentQuestId, @formation, @positionX, @positionY, @currentPOI, @arcPhase, @createdAt, @updatedAt, @lastPlayedAt)
         `);
 
         stmt.run({
@@ -79,6 +98,7 @@ export class PartyRepository {
             positionX: validated.positionX ?? null,
             positionY: validated.positionY ?? null,
             currentPOI: validated.currentPOI || null,
+            arcPhase: validated.arcPhase || null,
             createdAt: validated.createdAt,
             updatedAt: validated.updatedAt,
             lastPlayedAt: validated.lastPlayedAt || null,
@@ -132,6 +152,7 @@ export class PartyRepository {
                 name = ?, description = ?, world_id = ?, status = ?, 
                 current_location = ?, current_quest_id = ?, formation = ?,
                 position_x = ?, position_y = ?, current_poi = ?,
+                arc_phase = ?,
                 updated_at = ?, last_played_at = ?
             WHERE id = ?
         `);
@@ -147,6 +168,7 @@ export class PartyRepository {
             validated.positionX ?? null,
             validated.positionY ?? null,
             validated.currentPOI || null,
+            validated.arcPhase || null,
             validated.updatedAt,
             validated.lastPlayedAt || null,
             id
@@ -167,9 +189,9 @@ export class PartyRepository {
         const validated = PartyMemberSchema.parse(member);
 
         const stmt = this.db.prepare(`
-            INSERT INTO party_members (id, party_id, character_id, role, is_active, 
+            INSERT INTO party_members (id, party_id, character_id, role, lyrian_role, is_active, 
                 position, share_percentage, joined_at, notes)
-            VALUES (@id, @partyId, @characterId, @role, @isActive, 
+            VALUES (@id, @partyId, @characterId, @role, @lyrianRole, @isActive, 
                 @position, @sharePercentage, @joinedAt, @notes)
         `);
 
@@ -178,6 +200,7 @@ export class PartyRepository {
             partyId: validated.partyId,
             characterId: validated.characterId,
             role: validated.role,
+            lyrianRole: validated.lyrianRole || null,
             isActive: validated.isActive ? 1 : 0,
             position: validated.position ?? null,
             sharePercentage: validated.sharePercentage,
@@ -207,13 +230,14 @@ export class PartyRepository {
 
         const stmt = this.db.prepare(`
             UPDATE party_members SET 
-                role = ?, is_active = ?, position = ?, 
+                role = ?, lyrian_role = ?, is_active = ?, position = ?, 
                 share_percentage = ?, notes = ?
             WHERE party_id = ? AND character_id = ?
         `);
 
         stmt.run(
             updated.role,
+            updated.lyrianRole || null,
             updated.isActive ? 1 : 0,
             updated.position ?? null,
             updated.sharePercentage,
@@ -295,7 +319,7 @@ export class PartyRepository {
         // Get all members with their character data
         const stmt = this.db.prepare(`
             SELECT 
-                pm.id, pm.party_id, pm.character_id, pm.role, pm.is_active, 
+                pm.id, pm.party_id, pm.character_id, pm.role, pm.lyrian_role, pm.is_active, 
                 pm.position, pm.share_percentage, pm.joined_at, pm.notes,
                 c.id as char_id, c.name as char_name, c.stats, c.hp, c.max_hp, 
                 c.ac, c.level, c.behavior, c.character_type, c.race, c.character_class
@@ -315,6 +339,7 @@ export class PartyRepository {
             partyId: row.party_id,
             characterId: row.character_id,
             role: row.role as MemberRole,
+            lyrianRole: (row.lyrian_role as LyrianPartyRole | null) ?? undefined,
             isActive: row.is_active === 1,
             position: row.position ?? undefined,
             sharePercentage: row.share_percentage,
@@ -479,6 +504,7 @@ export class PartyRepository {
             positionX: (row as any).position_x ?? undefined,
             positionY: (row as any).position_y ?? undefined,
             currentPOI: (row as any).current_poi ?? undefined,
+            arcPhase: (row as any).arc_phase ?? undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
             lastPlayedAt: row.last_played_at ?? undefined,
@@ -491,6 +517,7 @@ export class PartyRepository {
             partyId: row.party_id,
             characterId: row.character_id,
             role: row.role,
+            lyrianRole: (row as any).lyrian_role ?? undefined,
             isActive: row.is_active === 1,
             position: row.position ?? undefined,
             sharePercentage: row.share_percentage,

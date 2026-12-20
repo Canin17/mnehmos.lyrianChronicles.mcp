@@ -18,6 +18,11 @@
  * - move_party -> action: 'move'
  * - get_party_position -> action: 'get_position'
  * - get_parties_in_region -> action: 'get_in_region'
+ *
+ * P9.4 (Lyrian v0.13.3):
+ * - assign Lyrian meta role -> action: 'assign_role' (§Party Roles)
+ * - set/get Lyrian arc phase -> actions: 'set_arc_phase'/'get_arc_phase' (§Gameplay Flow)
+ * - add_member/update_member accept `lyrianRole`; update accepts `arcPhase`
  */
 
 import { z } from 'zod';
@@ -31,8 +36,18 @@ import {
     Party,
     PartyMember,
     PartyStatusSchema,
-    PartyContext
+    PartyContext,
+    LyrianPartyRoleSchema,
+    LyrianArcPhaseSchema,
+    LYRIAN_PARTY_ROLES,
+    LYRIAN_ARC_PHASES,
+    LYRIAN_ARC_PHASE_ORDER
 } from '../../schema/party.js';
+import {
+    startInterlude,
+    endInterlude,
+    type LyrianInterludeState
+} from '../../engine/lyrian/interlude.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
 
@@ -43,6 +58,7 @@ import { RichFormatter } from '../utils/formatter.js';
 const ACTIONS = [
     'create', 'get', 'list', 'update', 'delete',
     'add_member', 'remove_member', 'update_member', 'set_leader', 'set_active', 'get_members',
+    'assign_role', 'set_arc_phase', 'get_arc_phase',
     'get_context', 'get_unassigned',
     'move', 'get_position', 'get_in_region'
 ] as const;
@@ -99,7 +115,9 @@ const UpdateSchema = z.object({
     description: z.string().optional(),
     currentLocation: z.string().optional(),
     formation: z.string().optional(),
-    status: PartyStatusSchema.optional()
+    status: PartyStatusSchema.optional(),
+    // P9.4: Lyrian arc phase tracking
+    arcPhase: LyrianArcPhaseSchema.optional()
 });
 
 const DeleteSchema = z.object({
@@ -112,6 +130,8 @@ const AddMemberSchema = z.object({
     partyId: z.string(),
     characterId: z.string(),
     role: memberRoleSchema().optional().default('member'),
+    // P9.4: Lyrian meta role (independent of the legacy junction role)
+    lyrianRole: LyrianPartyRoleSchema.optional(),
     position: z.number().int().optional(),
     notes: z.string().optional()
 });
@@ -127,6 +147,8 @@ const UpdateMemberSchema = z.object({
     partyId: z.string(),
     characterId: z.string(),
     role: memberRoleSchema().optional(),
+    // P9.4: Lyrian meta role
+    lyrianRole: LyrianPartyRoleSchema.optional(),
     position: z.number().int().optional(),
     sharePercentage: z.number().int().min(0).max(100).optional(),
     notes: z.string().optional()
@@ -180,6 +202,33 @@ const GetInRegionSchema = z.object({
     x: z.number().int(),
     y: z.number().int(),
     radiusSquares: z.number().int().optional().default(3)
+});
+
+// ── P9.4: Lyrian party roles & arc phase ───────────────────────────────────
+
+const AssignRoleSchema = z.object({
+    action: z.literal('assign_role'),
+    partyId: z.string().describe('Party ID'),
+    characterId: z.string().describe('Member to assign the Lyrian meta role to'),
+    lyrianRole: LyrianPartyRoleSchema.describe(
+        'Lyrian meta role: captain, quartermaster, information_officer, historian (standard 1-4 players) or vice_captain, battle_tactician (extended 5+ players)'
+    )
+});
+
+const SetArcPhaseSchema = z.object({
+    action: z.literal('set_arc_phase'),
+    partyId: z.string().describe('Party ID'),
+    arcPhase: LyrianArcPhaseSchema.describe(
+        'Lyrian arc phase: prologue, travel_mystery, conflict, rest, climax, interlude'
+    ),
+    ipGranted: z.number().int().min(0).optional().describe(
+        'Interlude Points granted when ENTERING interlude (EP mirrors 1:1). Default 1.'
+    )
+});
+
+const GetArcPhaseSchema = z.object({
+    action: z.literal('get_arc_phase'),
+    partyId: z.string().describe('Party ID')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -332,6 +381,7 @@ async function handleAddMember(args: z.infer<typeof AddMemberSchema>): Promise<o
         partyId: args.partyId,
         characterId: args.characterId,
         role: args.role || 'member',
+        lyrianRole: args.lyrianRole,
         isActive: false,
         position: args.position,
         sharePercentage: 100,
@@ -347,6 +397,8 @@ async function handleAddMember(args: z.infer<typeof AddMemberSchema>): Promise<o
         member,
         characterName: character.name,
         partyName: party.name,
+        // P9.4: role duties guidance when a Lyrian meta role was assigned
+        ...(member.lyrianRole ? { roleInfo: LYRIAN_PARTY_ROLES[member.lyrianRole] } : {}),
         message: `${character.name} joined ${party.name}!`
     };
 }
@@ -373,8 +425,12 @@ async function handleUpdateMember(args: z.infer<typeof UpdateMemberSchema>): Pro
     const updated = partyRepo.updateMember(partyId, characterId, updates);
     if (!updated) throw new Error('Member not found in party');
 
+    // P9.4: role duties guidance when a Lyrian meta role was assigned
+    const roleInfo = updated.lyrianRole ? LYRIAN_PARTY_ROLES[updated.lyrianRole] : undefined;
+
     return {
         ...updated,
+        ...(roleInfo ? { roleInfo } : {}),
         success: true,
         message: 'Member updated successfully'
     };
@@ -577,6 +633,170 @@ async function handleGetInRegion(args: z.infer<typeof GetInRegionSchema>): Promi
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// P9.4 — LYRIAN PARTY ROLES & ARC PHASE
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * assign_role — "Party roles are meta roles that are assigned to each
+ * member. Each role has specific responsibilities." (§Party Roles, L1524).
+ * Independent of the legacy junction `role` (leader/member/...), which is
+ * @deprecated until Phase 12.4.
+ */
+async function handleAssignRole(args: z.infer<typeof AssignRoleSchema>): Promise<object> {
+    const { partyRepo, charRepo } = ensureDb();
+
+    const party = partyRepo.findById(args.partyId);
+    if (!party) throw new Error(`Party not found: ${args.partyId}`);
+
+    const member = partyRepo.findMember(args.partyId, args.characterId);
+    if (!member) throw new Error('Character is not a member of this party');
+
+    const character = charRepo.findById(args.characterId);
+    const previousLyrianRole = member.lyrianRole ?? null;
+
+    const updated = partyRepo.updateMember(args.partyId, args.characterId, {
+        lyrianRole: args.lyrianRole
+    });
+    if (!updated) throw new Error('Member not found in party');
+    partyRepo.touchParty(args.partyId);
+
+    const roleInfo = LYRIAN_PARTY_ROLES[args.lyrianRole];
+    return {
+        success: true,
+        partyId: args.partyId,
+        partyName: party.name,
+        characterId: args.characterId,
+        characterName: character?.name,
+        previousLyrianRole,
+        lyrianRole: args.lyrianRole,
+        roleInfo,
+        message: `${character?.name ?? args.characterId} assigned as ${roleInfo.name} (${roleInfo.tier} role)`
+    };
+}
+
+/**
+ * set_arc_phase — track the episodic Lyrian arc phase (§Gameplay Flow,
+ * L1577-1620): prologue → travel_mystery → conflict → rest → climax →
+ * interlude. Entering interlude grants Interlude Points with matching
+ * Errand Points 1:1 ("you gain 1 Errand Point (EP) whenever you gain an
+ * Interlude Point", L1014, via the P10.1 interlude engine); leaving
+ * interlude discards unspent points ("lost at the start of the next arc",
+ * L982).
+ */
+async function handleSetArcPhase(args: z.infer<typeof SetArcPhaseSchema>): Promise<object> {
+    const { partyRepo, charRepo } = ensureDb();
+
+    const party = partyRepo.findById(args.partyId);
+    if (!party) throw new Error(`Party not found: ${args.partyId}`);
+
+    const previousPhase = party.arcPhase ?? null;
+    const nextPhase = args.arcPhase;
+
+    const updated = partyRepo.update(args.partyId, { arcPhase: nextPhase });
+    if (!updated) throw new Error(`Party not found: ${args.partyId}`);
+    partyRepo.touchParty(args.partyId);
+
+    const memberChars = partyRepo.findMembersByParty(args.partyId)
+        .map(m => charRepo.findById(m.characterId))
+        .filter((c): c is NonNullable<typeof c> => c !== null);
+
+    let interludeEconomy: Record<string, unknown> | null = null;
+    const entering = nextPhase === 'interlude';
+    const leaving = previousPhase === 'interlude' && nextPhase !== 'interlude';
+
+    if (entering) {
+        const ipGranted = args.ipGranted ?? 1;
+        const grants = memberChars.map(char => {
+            const state = startInterlude(char.id, { ipGranted });
+            charRepo.update(char.id, {
+                interludePoints: state.interludePoints,
+                errandPoints: state.errandPoints
+            });
+            return {
+                characterId: char.id,
+                name: char.name,
+                interludePoints: state.interludePoints,
+                errandPoints: state.errandPoints
+            };
+        });
+        interludeEconomy = {
+            entered: true,
+            ipGranted,
+            // "you gain 1 Errand Point (EP) whenever you gain an Interlude
+            // Point" (L1014) — EP mirrors the IP grant 1:1.
+            epGranted: ipGranted,
+            members: grants
+        };
+    } else if (leaving) {
+        const cleared = memberChars.map(char => {
+            // Reconstruct the engine state from persisted character points.
+            const state: LyrianInterludeState = {
+                actorId: char.id,
+                active: true,
+                interludePoints: char.interludePoints ?? 0,
+                errandPoints: char.errandPoints ?? 0,
+                ipGranted: 0,
+                epGranted: 0,
+                errandsTakenThisInterlude: 0,
+                log: []
+            };
+            const result = endInterlude(state);
+            charRepo.update(char.id, {
+                interludePoints: result.state.interludePoints,
+                errandPoints: result.state.errandPoints
+            });
+            return {
+                characterId: char.id,
+                name: char.name,
+                discardedInterludePoints: result.discarded.interludePoints,
+                discardedErrandPoints: result.discarded.errandPoints
+            };
+        });
+        interludeEconomy = {
+            entered: false,
+            discarded: {
+                interludePoints: cleared.reduce((sum, c) => sum + c.discardedInterludePoints, 0),
+                errandPoints: cleared.reduce((sum, c) => sum + c.discardedErrandPoints, 0)
+            },
+            members: cleared
+        };
+    }
+
+    return {
+        success: true,
+        partyId: args.partyId,
+        partyName: party.name,
+        previousArcPhase: previousPhase,
+        arcPhase: nextPhase,
+        guidance: LYRIAN_ARC_PHASES[nextPhase],
+        phaseOrder: LYRIAN_ARC_PHASE_ORDER,
+        ...(interludeEconomy ? { interludeEconomy } : {}),
+        message: `Arc phase set to ${LYRIAN_ARC_PHASES[nextPhase].name}`
+    };
+}
+
+/** get_arc_phase — current phase + guidance + canonical phase order. */
+async function handleGetArcPhase(args: z.infer<typeof GetArcPhaseSchema>): Promise<object> {
+    const { partyRepo } = ensureDb();
+
+    const party = partyRepo.findById(args.partyId);
+    if (!party) throw new Error(`Party not found: ${args.partyId}`);
+
+    const arcPhase = party.arcPhase ?? null;
+    return {
+        success: true,
+        partyId: args.partyId,
+        partyName: party.name,
+        arcPhase,
+        guidance: arcPhase ? LYRIAN_ARC_PHASES[arcPhase] : null,
+        phaseOrder: LYRIAN_ARC_PHASE_ORDER,
+        message: arcPhase
+            ? `Party arc phase: ${LYRIAN_ARC_PHASES[arcPhase].name}`
+            : 'No arc phase set yet'
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ACTION ROUTER
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -676,6 +896,24 @@ const definitions: Record<PartyAction, ActionDefinition> = {
         handler: handleGetInRegion,
         aliases: ['nearby', 'in_area', 'find_parties'],
         description: 'Get parties in a region'
+    },
+    assign_role: {
+        schema: AssignRoleSchema,
+        handler: handleAssignRole,
+        aliases: ['role', 'assign', 'set_lyrian_role'],
+        description: 'Assign a Lyrian meta role (captain, quartermaster, information_officer, historian, vice_captain, battle_tactician) to a member; returns the role duties'
+    },
+    set_arc_phase: {
+        schema: SetArcPhaseSchema,
+        handler: handleSetArcPhase,
+        aliases: ['arc_phase', 'set_phase', 'phase'],
+        description: 'Set the Lyrian arc phase (prologue, travel_mystery, conflict, rest, climax, interlude); entering interlude grants IP/EP, leaving clears unspent IP'
+    },
+    get_arc_phase: {
+        schema: GetArcPhaseSchema,
+        handler: handleGetArcPhase,
+        aliases: ['arc', 'current_phase', 'phase_status'],
+        description: 'Get the party current arc phase with guidance and the canonical phase order'
     }
 };
 
@@ -703,13 +941,18 @@ export const PartyManageTool = {
 - set_active: Switch POV character for narrative focus
 - get_context: AI-friendly party summary for story generation
 
+🎭 LYRIAN PARTY ROLES & ARC (v0.13.3):
+- assign_role: Assign Lyrian meta roles — captain, quartermaster, information_officer, historian (standard 1-4 players) or vice_captain, battle_tactician (extended 5+); returns role duties
+- set_arc_phase / get_arc_phase: Track the episodic arc phase — prologue → travel_mystery → conflict → rest → climax → interlude; entering interlude grants IP/EP (1:1), leaving clears unspent IP
+- add_member / update_member also accept lyrianRole; update also accepts arcPhase
+
 🗺️ TRAVEL:
 - move: Relocate party on world map (requires worldId)
 - get_position: Query current party location
 - get_in_region: Find nearby parties
 
-Actions: create, get, list, update, delete, add_member, remove_member, update_member, set_leader, set_active, get_members, get_context, get_unassigned, move, get_position, get_in_region
-Aliases: new/form->create, join/recruit->add_member, leader->set_leader, active/pov->set_active, roster->get_members, travel/goto->move`,
+Actions: create, get, list, update, delete, add_member, remove_member, update_member, set_leader, set_active, get_members, assign_role, set_arc_phase, get_arc_phase, get_context, get_unassigned, move, get_position, get_in_region
+Aliases: new/form->create, join/recruit->add_member, leader->set_leader, active/pov->set_active, roster->get_members, travel/goto->move, role->assign_role, arc_phase->set_arc_phase, arc->get_arc_phase`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe('Action to perform'),
@@ -726,6 +969,10 @@ Aliases: new/form->create, join/recruit->add_member, leader->set_leader, active/
         // Member fields
         characterId: z.string().optional(),
         role: memberRoleSchema().optional(),
+        // P9.4 Lyrian fields (declare at BOTH schema layers or they strip)
+        lyrianRole: LyrianPartyRoleSchema.optional(),
+        arcPhase: LyrianArcPhaseSchema.optional(),
+        ipGranted: z.number().int().min(0).optional(),
         position: z.number().int().optional(),
         sharePercentage: z.number().int().optional(),
         notes: z.string().optional(),
@@ -913,6 +1160,49 @@ export async function handlePartyManage(args: unknown, _ctx: SessionContext): Pr
                 output += RichFormatter.table(['Party', 'Location', 'Position'], rows);
             } else {
                 output += '*No parties found in this area*\n';
+            }
+        } else if (action === 'assign_role' || action === 'role' || action === 'assign') {
+            output = RichFormatter.header('Lyrian Role Assigned', '🎭');
+            output += RichFormatter.keyValue({
+                'Character': data.characterName || data.characterId,
+                'Role': data.roleInfo?.name || data.lyrianRole,
+                'Tier': data.roleInfo?.tier || 'unknown'
+            });
+            if (data.roleInfo?.duties) {
+                output += RichFormatter.section('Duties');
+                output += `${data.roleInfo.duties}\n`;
+            }
+            if (data.roleInfo?.greatFor) {
+                output += `*Great for: ${data.roleInfo.greatFor}*\n`;
+            }
+        } else if (action === 'set_arc_phase' || action === 'arc_phase' || action === 'set_phase' || action === 'phase') {
+            output = RichFormatter.header(`Arc Phase: ${data.phaseName || data.arcPhase}`, '🎬');
+            output += RichFormatter.keyValue({
+                'Party': data.partyName,
+                'Previous': data.previousArcPhase || 'None',
+                'Current': data.arcPhase
+            });
+            if (data.guidance?.guidance) {
+                output += RichFormatter.section('Phase Guidance');
+                output += `${data.guidance.guidance}\n`;
+            }
+            if (data.interludeEconomy?.entered) {
+                output += `\n*Interlude begins: ${data.interludeEconomy.ipGranted} IP + ${data.interludeEconomy.epGranted} EP granted per member.*\n`;
+            } else if (data.interludeEconomy && data.interludeEconomy.entered === false) {
+                output += `\n*Interlude ends: ${data.interludeEconomy.discarded?.interludePoints ?? 0} IP + ${data.interludeEconomy.discarded?.errandPoints ?? 0} EP discarded (lost at the start of the next arc).*\n`;
+            }
+        } else if (action === 'get_arc_phase' || action === 'arc' || action === 'current_phase' || action === 'phase_status') {
+            output = RichFormatter.header(`Arc Phase: ${data.arcPhase || 'Not set'}`, '🎬');
+            output += RichFormatter.keyValue({
+                'Party': data.partyName,
+                'Phase': data.arcPhase || 'None'
+            });
+            if (data.guidance?.guidance) {
+                output += RichFormatter.section('Phase Guidance');
+                output += `${data.guidance.guidance}\n`;
+            }
+            if (data.phaseOrder?.length) {
+                output += `\n*Canonical order: ${data.phaseOrder.join(' → ** → ')}*\n`;
             }
         } else {
             // Fallback for unknown actions

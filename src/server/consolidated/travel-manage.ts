@@ -1,7 +1,7 @@
 /**
  * Consolidated travel_manage tool
  * Replaces: travel_to_location, loot_encounter, rest_party
- * 3 tools → 1 tool with 3 actions
+ * 3 tools → 1 tool with 4 actions (travel_stealthily added in P9.4)
  */
 
 import { z } from 'zod';
@@ -16,12 +16,18 @@ import { PoiRepository } from '../../storage/repos/poi.repo.js';
 import { SessionContext } from '../types.js';
 import { recoverHitDice, spendHitDice } from '../../engine/rest/hit-dice.js';
 import { restoreAllSpellSlots, getSpellcastingConfig } from '../../engine/magic/spell-validator.js';
+// P9.4: Lyrian stealthy travel (rulebook §Traveling Stealthily, L1486-1494)
+import {
+    resolvePartyStealthCheck,
+    resolveSocialSkillCheck
+} from '../../engine/social/stealth-perception.js';
+import { LYRIAN_STARVATION_TRAVEL_SPEED_PENALTY } from '../../engine/lyrian/sustenance.js';
 
 export interface McpResponse {
     content: Array<{ type: 'text'; text: string }>;
 }
 
-const ACTIONS = ['travel', 'loot', 'rest'] as const;
+const ACTIONS = ['travel', 'loot', 'rest', 'travel_stealthily'] as const;
 
 type TravelAction = typeof ACTIONS[number];
 
@@ -39,7 +45,10 @@ const ALIASES: Record<string, TravelAction> = {
     'rest_party': 'rest',
     'long_rest': 'rest',
     'short_rest': 'rest',
-    'camp': 'rest'
+    'camp': 'rest',
+    'stealth_travel': 'travel_stealthily',
+    'sneak': 'travel_stealthily',
+    'move_stealthily': 'travel_stealthily'
 };
 
 function ensureDb() {
@@ -56,7 +65,7 @@ function ensureDb() {
 
 // Input schema
 const TravelManageInputSchema = z.object({
-    action: z.string().describe('Action: travel, loot, rest'),
+    action: z.string().describe('Action: travel, loot, rest, travel_stealthily'),
 
     // travel fields
     partyId: z.string().optional().describe('Party ID'),
@@ -64,6 +73,13 @@ const TravelManageInputSchema = z.object({
     enterLocation: z.boolean().optional().default(false).describe('Enter POI room network'),
     autoDiscover: z.boolean().optional().default(false).describe('Skip discovery check'),
     discoveringCharacterId: z.string().optional().describe('Character making discovery check'),
+
+    // P9.4: stealthy travel fields (§Traveling Stealthily, L1486-1494)
+    stealth: z.boolean().optional().describe('Move stealthily: half speed + group Stealth check'),
+    observerIds: z.array(z.string()).optional().describe('Character IDs of observers trying to spot the party (NPCs use passive Perception 10 + bonus)'),
+    scoutId: z.string().optional().describe('Party member traveling separately as a scout (rolls Stealth individually)'),
+    scoutDistanceFeet: z.number().int().positive().optional().describe('Scout separation distance in feet (canonical minimum: 300ft outside urban areas)'),
+    seed: z.string().optional().describe('Deterministic seed for the stealth rolls'),
 
     // loot fields
     encounterId: z.string().optional().describe('Encounter ID to loot'),
@@ -110,12 +126,174 @@ const TravelManageActionSchemas = {
         }),
         aliases: ['rest_party', 'long_rest', 'short_rest', 'camp'],
         description: 'Rest the party'
+    },
+    travel_stealthily: {
+        schema: TravelManageInputSchema.extend({
+            action: z.literal('travel_stealthily'),
+            partyId: z.string().describe('Party ID'),
+            poiId: z.string().optional().describe('Optional POI ID destination')
+        }),
+        aliases: ['stealth_travel', 'sneak', 'move_stealthily'],
+        description: 'Stealthy travel: half speed (starvation -25% more), group Stealth check (average of highest & lowest, rounded down) vs observer Perception (NPCs: passive 10 + bonus); optional scout separation (canonical 300ft)'
     }
 };
 
 // Action handlers
-async function handleTravel(input: TravelManageInput, _ctx: SessionContext): Promise<McpResponse> {
-    if (!input.partyId || !input.poiId) {
+
+/**
+ * Canon (§Traveling Stealthily, L1486-1494):
+ * - "a group moves at half speed" → stealthSpeedMultiplier = 0.5
+ * - §Starvation (L1522): "travel speed is decreased by 25%" at any
+ *   starvation level (P9.2 sustenance constant) → additional ×0.75
+ * - "you take the average of the highest and lowest check and use that as
+ *   your group's stealth" (rounded down — general rules)
+ * - "For NPC's, it's recommended to just use 10 + Perception bonus"
+ * - "If no perception check beats the other party's stealth, they are
+ *   surprised."
+ * - Scout: "staying a far enough distance away from the party (300ft+ when
+ *   traveling outside, may be less when traveling in an urban area)...
+ *   roll their stealth individually... separate from the main group should
+ *   a fight break out."
+ */
+const LYRIAN_SCOUT_SEPARATION_FT = 300;
+
+interface StealthyTravelReport {
+    speed: {
+        baseSpeedMultiplier: number;
+        stealthSpeedMultiplier: number;
+        starvationPenaltyApplied: boolean;
+        starvingMembers: string[];
+        starvationSpeedMultiplier: number;
+        effectiveSpeedMultiplier: number;
+        travelTimeMultiplier: number;
+    };
+    stealth: {
+        members: Array<{
+            characterId: string;
+            name: string;
+            roll: number;
+            modifier: number;
+            total: number;
+        }>;
+        partyStealth: number;
+        observers: Array<{
+            characterId: string;
+            name: string;
+            passive: boolean;
+            perceptionTotal: number;
+            spotted: boolean;
+        }>;
+        surprised: boolean;
+    };
+    scout: {
+        scoutId: string;
+        scoutName: string;
+        distanceFeet: number | null;
+        canonicalMinimumFt: number;
+        meetsCanonicalSeparation: boolean | null;
+        rollsIndividually: boolean;
+        individualStealthTotal: number;
+        note: string;
+    } | null;
+}
+
+function computeStealthySpeed(memberChars: Array<{ name: string; starvationLevel?: number }>) {
+    const starving = memberChars.filter(c => (c.starvationLevel ?? 0) > 0);
+    const starvationApplied = starving.length > 0;
+    // "When traveling stealthily, a group moves at half speed." (L1488)
+    const stealthMultiplier = 0.5;
+    // "When you have a level of starvation... travel speed is decreased by
+    // 25%." (L1522)
+    const starvationMultiplier = starvationApplied ? 1 - LYRIAN_STARVATION_TRAVEL_SPEED_PENALTY : 1;
+    const effective = stealthMultiplier * starvationMultiplier;
+    return {
+        baseSpeedMultiplier: 1,
+        stealthSpeedMultiplier: stealthMultiplier,
+        starvationPenaltyApplied: starvationApplied,
+        starvingMembers: starving.map(c => c.name),
+        starvationSpeedMultiplier: starvationMultiplier,
+        effectiveSpeedMultiplier: effective,
+        travelTimeMultiplier: Math.round((1 / effective) * 100) / 100
+    };
+}
+
+function computeStealthyTravel(
+    party: { members?: Array<{ characterId: string }> },
+    input: TravelManageInput,
+    charRepo: CharacterRepository
+): { error: true; message: string } | { report: StealthyTravelReport } {
+    const memberChars = (party.members ?? [])
+        .map(m => charRepo.findById(m.characterId))
+        .filter((c): c is NonNullable<typeof c> => c !== null);
+
+    // Scout separation — the scout travels separately and "rolls their
+    // stealth individually", so they leave the group average.
+    let scout: StealthyTravelReport['scout'] = null;
+    let groupChars = memberChars;
+    if (input.scoutId) {
+        const scoutChar = memberChars.find(c => c.id === input.scoutId);
+        if (!scoutChar) {
+            return {
+                error: true,
+                message: `Scout ${input.scoutId} is not a member of the party`
+            };
+        }
+        const distance = input.scoutDistanceFeet ?? null;
+        const individual = resolveSocialSkillCheck(scoutChar, 'stealth', {
+            dc: 0,
+            seed: input.seed ? `${input.seed}:scout` : undefined
+        });
+        scout = {
+            scoutId: scoutChar.id,
+            scoutName: scoutChar.name,
+            distanceFeet: distance,
+            canonicalMinimumFt: LYRIAN_SCOUT_SEPARATION_FT,
+            meetsCanonicalSeparation: distance !== null ? distance >= LYRIAN_SCOUT_SEPARATION_FT : null,
+            rollsIndividually: true,
+            individualStealthTotal: individual.total,
+            note: 'A separate scout "rolls their stealth individually" and is "separate from the main group should a fight break out" (§Traveling Stealthily).'
+        };
+        groupChars = memberChars.filter(c => c.id !== input.scoutId);
+    }
+
+    const observers = (input.observerIds ?? [])
+        .map(id => charRepo.findById(id))
+        .filter((c): c is NonNullable<typeof c> => c !== null);
+
+    const stealth = resolvePartyStealthCheck(groupChars, observers, {
+        seed: input.seed
+    });
+
+    return {
+        report: {
+            speed: computeStealthySpeed(memberChars),
+            stealth: {
+                members: stealth.members.map((m, i) => ({
+                    characterId: m.characterId,
+                    name: groupChars[i]?.name ?? m.characterId,
+                    roll: m.check.roll,
+                    modifier: m.check.total - m.check.roll,
+                    total: m.check.total
+                })),
+                partyStealth: stealth.partyStealth,
+                observers: stealth.observers.map((o, i) => ({
+                    characterId: o.characterId,
+                    name: observers[i]?.name ?? o.characterId,
+                    passive: o.passive,
+                    perceptionTotal: o.perceptionTotal,
+                    spotted: o.spotted
+                })),
+                surprised: stealth.surprised
+            },
+            scout
+        }
+    };
+}
+
+async function handleTravel(input: TravelManageInput, _ctx: SessionContext, actionType: TravelAction = 'travel'): Promise<McpResponse> {
+    const stealthy = input.stealth === true || actionType === 'travel_stealthily';
+
+    if (!input.partyId || (!input.poiId && !stealthy)) {
         return {
             content: [{
                 type: 'text',
@@ -125,7 +303,7 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext): Pro
         };
     }
 
-    const { partyRepo, spatialRepo, poiRepo } = ensureDb();
+    const { partyRepo, charRepo, spatialRepo, poiRepo } = ensureDb();
 
     // Get party
     const party = partyRepo.getPartyWithMembers(input.partyId);
@@ -137,6 +315,64 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext): Pro
                     RichFormatter.embedJson({ error: true, message: 'Party not found' }, 'TRAVEL_MANAGE')
             }]
         };
+    }
+
+    // P9.4: stealthy travel resolution (pure — rolls + speed math, no state)
+    let stealthyTravel: StealthyTravelReport | null = null;
+    if (stealthy) {
+        const computed = computeStealthyTravel(party, input, charRepo);
+        if ('error' in computed) {
+            return {
+                content: [{
+                    type: 'text',
+                    text: RichFormatter.error(computed.message) +
+                        RichFormatter.embedJson({ error: true, message: computed.message }, 'TRAVEL_MANAGE')
+                }]
+            };
+        }
+        stealthyTravel = computed.report;
+    }
+
+    const formatStealthySection = (): string => {
+        if (!stealthyTravel) return '';
+        let out = RichFormatter.section('Stealthy Travel');
+        const s = stealthyTravel.speed;
+        out += `Speed: ×${s.effectiveSpeedMultiplier} (stealth ×${s.stealthSpeedMultiplier}${s.starvationPenaltyApplied ? ` × starvation ×${s.starvationSpeedMultiplier} (${s.starvingMembers.join(', ')})` : ''}) — travel time ×${s.travelTimeMultiplier}\n`;
+        out += `Party Stealth: ${stealthyTravel.stealth.partyStealth} (average of highest & lowest check, rounded down)\n`;
+        for (const observer of stealthyTravel.stealth.observers) {
+            out += `Observer ${observer.name}: ${observer.passive ? 'passive ' : ''}Perception ${observer.perceptionTotal} — ${observer.spotted ? 'SPOTTED the party' : 'failed to spot'}\n`;
+        }
+        if (stealthyTravel.stealth.observers.length > 0) {
+            out += stealthyTravel.stealth.surprised
+                ? '*No observer beat the party\'s stealth — they are surprised.*\n'
+                : '*At least one observer spotted the party.*\n';
+        }
+        if (stealthyTravel.scout) {
+            const sc = stealthyTravel.scout;
+            out += `Scout ${sc.scoutName}: ${sc.distanceFeet ?? '?'}ft separation (canonical minimum ${sc.canonicalMinimumFt}ft — ${sc.meetsCanonicalSeparation === null ? 'distance not declared' : sc.meetsCanonicalSeparation ? 'meets canonical separation' : 'BELOW canonical separation'}), individual Stealth total ${sc.individualStealthTotal}\n`;
+        }
+        return out;
+    };
+
+    // Stealth-only resolution (no destination declared)
+    if (!input.poiId) {
+        let output = RichFormatter.header('Stealthy Travel Resolved', '🥷');
+        output += RichFormatter.keyValue({
+            'Party': party.name,
+            'Mode': 'stealthy'
+        });
+        output += formatStealthySection();
+
+        const result = {
+            success: true,
+            actionType,
+            partyId: input.partyId,
+            partyName: party.name,
+            stealthyTravel,
+            message: 'Stealthy travel resolved'
+        };
+        output += RichFormatter.embedJson(result, 'TRAVEL_MANAGE');
+        return { content: [{ type: 'text', text: output }] };
     }
 
     // Get POI
@@ -206,13 +442,16 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext): Pro
         enteredRoom = spatialRepo.findRoomsByNetwork(poi.networkId)[0] || null;
     }
 
-    let output = RichFormatter.header('Travel Complete', '🚶');
+    let output = RichFormatter.header('Travel Complete', stealthy ? '🥷' : '🚶');
     output += RichFormatter.keyValue({
         'Party': party.name,
         'Destination': poi.name,
         'Type': poi.type,
-        'Position': `(${poi.x}, ${poi.y})`
+        'Position': `(${poi.x}, ${poi.y})`,
+        ...(stealthy ? { 'Mode': 'stealthy (half speed)' } : {})
     });
+
+    output += formatStealthySection();
 
     if (discoveryRoll !== null) {
         output += `\n*Discovery check: ${discoveryRoll} - Success!*\n`;
@@ -228,7 +467,7 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext): Pro
 
     const result = {
         success: true,
-        actionType: 'travel',
+        actionType,
         partyId: input.partyId,
         partyName: party.name,
         destination: {
@@ -239,7 +478,8 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext): Pro
         },
         discoveryRoll,
         discovered: true,
-        enteredRoom: enteredRoom ? { id: enteredRoom.id, name: enteredRoom.name } : null
+        enteredRoom: enteredRoom ? { id: enteredRoom.id, name: enteredRoom.name } : null,
+        ...(stealthyTravel ? { stealthyTravel } : {})
     };
 
     output += RichFormatter.embedJson(result, 'TRAVEL_MANAGE');
@@ -558,6 +798,8 @@ export async function handleTravelManage(args: unknown, _ctx: SessionContext): P
     switch (matchResult.matched) {
         case 'travel':
             return handleTravel(input, _ctx);
+        case 'travel_stealthily':
+            return handleTravel(input, _ctx, 'travel_stealthily');
         case 'loot':
             return handleLoot(input, _ctx);
         case 'rest':
@@ -583,6 +825,13 @@ export const TravelManageTool = {
 2. On arrival, random encounter chance based on danger level
 3. Use enterLocation: true to automatically enter the destination
 
+🥷 STEALTHY TRAVEL (Lyrian v0.13.3, §Traveling Stealthily):
+- travel with stealth: true, or the travel_stealthily action
+- "a group moves at half speed" — travel time doubles (starvation: -25% speed more)
+- Everyone rolls Stealth; group stealth = average of the highest & lowest check, rounded down
+- Observers (observerIds) spot the party: NPCs use passive Perception (10 + bonus); no observer beats the stealth → they are surprised
+- Optional scout separation (scoutId + scoutDistanceFeet): canonical minimum 300ft; the scout rolls Stealth individually
+
 💰 POST-COMBAT LOOT:
 After combat ends, use loot action to:
 - Collect all items from corpses in encounter
@@ -596,8 +845,8 @@ After combat ends, use loot action to:
 🔄 TYPICAL FLOW:
 combat_manage (end) → travel_manage (loot) → travel_manage (rest) → travel_manage (travel)
 
-Actions: travel, loot, rest
-Aliases: move→travel, collect→loot, camp→rest`,
+Actions: travel, loot, rest, travel_stealthily
+Aliases: move→travel, collect→loot, camp→rest, sneak→travel_stealthily`,
     actionSchemas: TravelManageActionSchemas,
     inputSchema: TravelManageInputSchema
 };
