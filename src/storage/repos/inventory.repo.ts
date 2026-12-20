@@ -9,9 +9,21 @@ import {
     LYRIAN_MATERIAL_STACK_CAP,
 } from '../../engine/lyrian/burden.js';
 
+/**
+ * AF-12: Database instances this module has already schema-ensured. The
+ * constructor used to run `PRAGMA table_info` + the guarded ALTER on every
+ * `new InventoryRepository(getDb())` (a per-call hot path); keying by db
+ * instance runs it once per connection. A fresh `new Database(':memory:')` is
+ * a distinct object reference, so fresh in-memory test databases still migrate.
+ */
+const schemaEnsuredDbs = new WeakSet<Database.Database>();
+
 export class InventoryRepository {
     constructor(private db: Database.Database) {
-        this.ensureSchema();
+        if (!schemaEnsuredDbs.has(db)) {
+            this.ensureSchema();
+            schemaEnsuredDbs.add(db);
+        }
     }
 
     /**

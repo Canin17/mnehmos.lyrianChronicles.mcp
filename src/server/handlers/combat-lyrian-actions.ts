@@ -180,7 +180,7 @@ export const lyrianActionExtraFields = {
     weaponGroup: z.string().optional()
         .describe('Weapon group id (P8.4) — validates the group, applies its AP cost/Pinpoint/two-handed-melee rules'),
     isTwoHanded: z.boolean().optional().describe('Weapon grip override (Two-Handed melee Heavy deals 5d6)'),
-    isProficient: z.boolean().optional().describe('Weapon proficiency (default true; unproficient downgrades to improvised)'),
+    isProficient: z.boolean().optional().describe('Weapon proficiency (omitted = derived from the actor character\'s persisted weaponProficiencies, default proficient; unproficient downgrades to improvised)'),
     dualWield: z.boolean().optional()
         .describe('Dual Wield off-hand: "another light attack with the second weapon for 0 AP" (once per turn)'),
     defenderReaction: z.enum(['dodge', 'block']).optional()
@@ -401,6 +401,29 @@ function characterSubStats(actorId: string): Record<string, number> | undefined 
     }
 }
 
+/**
+ * AF-07: weapon proficiency for an attack whose caller did NOT declare
+ * `isProficient`. Derived from the actor's persisted `weaponProficiencies`
+ * against the declared weapon group (matched case-insensitively; a proficiency
+ * entry covers the group when it equals it or names it as a prefix, so
+ * "Polearms"/"polearm" both match). No character record, or no recorded
+ * proficiencies (the legacy/NPC default `[]`), stays proficient so legacy and
+ * NPC fixtures never silently downgrade to improvised.
+ */
+function characterWeaponProficiency(actorId: string, weaponGroup: string): boolean {
+    try {
+        const charRepo = new CharacterRepository(getDb());
+        const proficiencies = charRepo.findById(actorId)?.weaponProficiencies;
+        if (!proficiencies || proficiencies.length === 0) return true;
+        const group = weaponGroup.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+        return proficiencies
+            .map(entry => entry.trim().toLowerCase().replace(/[^a-z0-9]/g, ''))
+            .some(entry => entry === group || entry.startsWith(group));
+    } catch {
+        return true;
+    }
+}
+
 /** Shared no-target-change result scaffolding for the non-attack actions. */
 function simpleResult(
     _actionName: string,
@@ -506,12 +529,15 @@ function executeLyrianAttack(
 
     // --- Weapon profile (P8.4) ---------------------------------------------
     if (input.weaponGroup) {
+        const weaponGroup = input.weaponGroup;
         const profile = resolveWeaponAttackProfile({
             weapon: {
-                group: input.weaponGroup as LyrianWeaponGroupId | 'unarmed' | 'improvised',
+                group: weaponGroup as LyrianWeaponGroupId | 'unarmed' | 'improvised',
                 isTwoHanded: input.isTwoHanded
             },
-            isProficient: input.isProficient ?? true,
+            // AF-07: an undeclared proficiency is derived from the actor's
+            // persisted weaponProficiencies (defaults to proficient).
+            isProficient: input.isProficient ?? characterWeaponProficiency(actor.id, weaponGroup),
             attackType,
             dualWieldUsedThisTurn: actor.dualWieldUsedThisTurn ?? false
         });

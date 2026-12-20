@@ -360,6 +360,44 @@ describe('classifyLyrianArmorItem — catalog naming (H2-13/H2-14)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// AF-07 — extractEquippedArmorLoadout consults persisted armor proficiencies
+// ---------------------------------------------------------------------------
+
+describe('AF-07: extractEquippedArmorLoadout armor proficiencies', () => {
+  const mediumArmor = [
+    { equipped: true, item: { name: 'Armor (Medium)', type: 'armor' } },
+  ];
+  const shield = [
+    { equipped: true, item: { name: 'Shield', type: 'armor' } },
+  ];
+
+  it('omitted (or empty) armorProficiencies stays proficient — backwards compatibility', () => {
+    expect(extractEquippedArmorLoadout(mediumArmor).armorProficient).toBe(true);
+    expect(extractEquippedArmorLoadout(mediumArmor, []).armorProficient).toBe(true);
+  });
+
+  it('a worn category named in the list stays proficient (case-insensitive / plural / qualified)', () => {
+    expect(extractEquippedArmorLoadout(mediumArmor, ['MEDIUM']).armorProficient).toBe(true);
+    expect(extractEquippedArmorLoadout(mediumArmor, ['Medium Armor']).armorProficient).toBe(true);
+    expect(extractEquippedArmorLoadout(shield, ['shields']).armorProficient).toBe(true);
+  });
+
+  it('a non-proficient armor lowers guard by 1 and raises the evasion penalty by 1', () => {
+    const loadout = extractEquippedArmorLoadout(mediumArmor, ['Light']);
+    expect(loadout.armorProficient).toBe(false);
+
+    const proficient = statsWith(extractEquippedArmorLoadout(mediumArmor, ['Medium']));
+    const unproficient = statsWith(loadout);
+    // Medium: equipment guard 2, evasion penalty 4; BASE_PC Toughness 4 / Agility 5.
+    expect(proficient.guard).toBe(2 + 4);
+    expect(unproficient.guard).toBe(2 + 4 - 1);
+    expect(proficient.evasion).toBe(7 + 5 - 4);
+    expect(unproficient.evasion).toBe(7 + 5 - (4 + 1));
+    expect(unproficient.dodgeEvasion).toBe(20 + 5 - (4 + 1));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Modded item pricing
 // ---------------------------------------------------------------------------
 

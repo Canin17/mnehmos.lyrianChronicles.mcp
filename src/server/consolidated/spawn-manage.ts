@@ -1581,7 +1581,7 @@ async function handleSpawnLyrianEncounter(input: SpawnManageInput, ctx: SessionC
 
                 if (mainStats) {
                     const equippedItems = inventoryRepo.getInventoryWithDetails(char.id).items;
-                    const loadout = extractEquippedArmorLoadout(equippedItems);
+                    const loadout = extractEquippedArmorLoadout(equippedItems, fullChar?.armorProficiencies);
                     const astra = getAstraCorruptionEffects(fullChar?.astraCorruptionLevel ?? 0);
                     const injuryTypes = new Set((fullChar?.injuries ?? []).map((injury) => injury.type));
                     const conditionNames = new Set(
@@ -1601,6 +1601,8 @@ async function handleSpawnLyrianEncounter(input: SpawnManageInput, ctx: SessionC
                         armorBlockValue: loadout.armorBlockValue,
                         shieldBlockBonus: loadout.shieldBlockBonus,
                         armorProficient: loadout.armorProficient,
+                        // AF-08: the persisted burden_limit override is the base limit.
+                        baseBurdenLimit: fullChar?.burdenLimit,
                         headInjury: injuryTypes.has('head'),
                         muscleInjury: injuryTypes.has('muscle'),
                         legInjury: injuryTypes.has('leg'),

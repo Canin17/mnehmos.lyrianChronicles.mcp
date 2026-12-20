@@ -1525,7 +1525,7 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
     );
     const primaryPenalty = astra.primaryStatPenalty;
     const equippedItems = new InventoryRepository(getDb()).getInventoryWithDetails(character.id).items;
-    const loadout = extractEquippedArmorLoadout(equippedItems);
+    const loadout = extractEquippedArmorLoadout(equippedItems, character.armorProficiencies);
 
     return computeLyrianDerivedStats({
         ...(character.mainStats ?? { power: 0, focus: 0, agility: 0, toughness: 0 }),
@@ -1540,6 +1540,8 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
         armorBlockValue: loadout.armorBlockValue,
         shieldBlockBonus: loadout.shieldBlockBonus,
         armorProficient: loadout.armorProficient,
+        // AF-08: the persisted burden_limit override is the sheet's base limit.
+        baseBurdenLimit: character.burdenLimit,
         headInjury: injuryTypes.has('head'),
         muscleInjury: injuryTypes.has('muscle'),
         legInjury: injuryTypes.has('leg'),

@@ -9,7 +9,7 @@
  * weight/capacity/currency paths staying green.
  */
 
-import { getDb } from '../../src/storage/index.js';
+import { getDb, closeDb } from '../../src/storage/index.js';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
 import { ItemRepository } from '../../src/storage/repos/item.repo.js';
 import { InventoryRepository } from '../../src/storage/repos/inventory.repo.js';
@@ -87,17 +87,56 @@ describe('InventoryRepository Lyrian persistence (P8.3)', () => {
             expect(() => new InventoryRepository(db)).not.toThrow();
         });
 
-        it('self-heals a pre-P8.3 database that lacks the column', () => {
+        // AF-12: the ensureSchema guard is a module-level WeakSet keyed by the
+        // Database INSTANCE, so PRAGMA table_info + the guarded ALTER run once
+        // per connection instead of on every repository construction.
+        it('AF-12: constructs twice on the same db cleanly; a fresh db still migrates', () => {
+            // Same instance twice: the guard skips the redundant ensureSchema.
             const db = getDb(':memory:');
-            db.exec('ALTER TABLE inventory_items DROP COLUMN storage_zone');
-            inventoryRepo.addItem(testCharId, swordId, 1);
+            const columnsOf = (d: typeof db) =>
+                d.prepare('PRAGMA table_info(inventory_items)').all() as { name: string }[];
+            expect(() => {
+                new InventoryRepository(db);
+                new InventoryRepository(db);
+            }).not.toThrow();
+            expect(columnsOf(db).map(c => c.name)).toContain('storage_zone');
 
-            // Column is gone; any new repository contact re-adds it.
-            expect(() => new InventoryRepository(db)).not.toThrow();
+            // A fresh connection is a distinct reference the guard has not seen,
+            // so it migrates (migrate leaves storage_zone off; the first repo
+            // contact re-adds it).
+            closeDb();
+            const fresh = getDb(':memory:');
+            expect(columnsOf(fresh).map(c => c.name)).not.toContain('storage_zone');
+            expect(() => new InventoryRepository(fresh)).not.toThrow();
+            expect(columnsOf(fresh).map(c => c.name)).toContain('storage_zone');
+        });
+
+        it('self-heals a pre-P8.3 database that lacks the column', () => {
+            // AF-12: the guard is per Database INSTANCE, so a pre-P8.3 database
+            // is a connection the guard has not seen yet — the first repository
+            // contact on it re-adds the column.
+            closeDb();
+            const db = getDb(':memory:');
+            const charId = randomUUID();
+            new CharacterRepository(db).create({
+                id: charId, name: 'Heal Tester', class: 'fighter', level: 1, race: 'human',
+                hp: 10, maxHp: 10, ac: 10,
+                stats: { str: 14, dex: 12, con: 13, int: 10, wis: 11, cha: 10 },
+                currency: { clim: 0 }, speed: 30,
+                createdAt: now, updatedAt: now
+            });
+            const itemId = randomUUID();
+            new ItemRepository(db).create({
+                id: itemId, name: 'Test Sword', type: 'weapon', weight: 3, value: 15,
+                createdAt: now, updatedAt: now
+            });
+
+            const repo = new InventoryRepository(db);
             const columns = db.prepare('PRAGMA table_info(inventory_items)').all() as { name: string }[];
             expect(columns.map(c => c.name)).toContain('storage_zone');
             // Existing rows default back to the combat zone.
-            expect(inventoryRepo.getInventory(testCharId).items[0].storageZone).toBe('combat');
+            repo.addItem(charId, itemId, 1);
+            expect(repo.getInventory(charId).items[0].storageZone).toBe('combat');
         });
     });
 

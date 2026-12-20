@@ -348,6 +348,23 @@ describe('derived stats / starvation', () => {
     });
 });
 
+describe('derived stats / AF-08 burden limit override', () => {
+    it('honors a baseBurdenLimit override as the base limit (not hardcoded 10)', () => {
+        expect(derived({ baseBurdenLimit: 15 }).burdenLimit).toBe(15);
+        expect(derived({ baseBurdenLimit: 0 }).burdenLimit).toBe(0);
+    });
+
+    it('defaults to the canon 10 when baseBurdenLimit is omitted', () => {
+        expect(derived().burdenLimit).toBe(10);
+    });
+
+    it('starvation still cuts 5 from the override (flat, floored at 0)', () => {
+        expect(derived({ baseBurdenLimit: 15, starvationLevel: 1 }).burdenLimit).toBe(10);
+        expect(derived({ baseBurdenLimit: 15, starvationLevel: 3 }).burdenLimit).toBe(10);
+        expect(derived({ baseBurdenLimit: 4, starvationLevel: 2 }).burdenLimit).toBe(0);
+    });
+});
+
 describe('derived stats / stat modifiers (rules-math)', () => {
     it('flat bonuses apply to the effective stat', () => {
         const stats = derived({ statModifiers: { power: [{ kind: 'flat', value: 2 }] } });

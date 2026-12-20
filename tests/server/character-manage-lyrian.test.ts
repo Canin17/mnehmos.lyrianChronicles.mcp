@@ -873,4 +873,60 @@ describe('character_manage:get / update — Lyrian sheet (P3.8)', () => {
         expect(after.dodgeEvasion).toBe(before.dodgeEvasion - 4);
         expect(after.blockGuard).toBe(before.blockGuard + 8 + 4);
     });
+
+    it('AF-07: the sheet consults persisted armor proficiencies for equipped armor', async () => {
+        const { handleItemManage } = await import('../../src/server/consolidated/item-manage.js');
+        const { handleInventoryManage } = await import('../../src/server/consolidated/inventory-manage.js');
+
+        const created = await createTestPc();
+        const armorId = extractJson((await handleItemManage({
+            action: 'materialize', sourceKey: 'armor--medium-',
+        }, ctx)).content[0].text).item.id;
+        await handleInventoryManage({ action: 'give', characterId: created.id, itemId: armorId, quantity: 1 }, ctx);
+        await handleInventoryManage({ action: 'equip', characterId: created.id, itemId: armorId, slot: 'armor' }, ctx);
+
+        // Baseline: armorProficiencies [] (the create default) stays proficient.
+        const proficient = extractJson((await handleCharacterManage({
+            action: 'get', characterId: created.id,
+        }, ctx)).content[0].text).derivedStats;
+
+        // Record proficiency in Light ONLY — the worn Medium armor is unproficient.
+        await handleCharacterManage({
+            action: 'update', characterId: created.id, armorProficiencies: ['Light'],
+        }, ctx);
+        const unproficient = extractJson((await handleCharacterManage({
+            action: 'get', characterId: created.id,
+        }, ctx)).content[0].text).derivedStats;
+
+        // RB "Proficiency": unproficient armor lowers guard by 1 and raises the
+        // Evasion penalty by 1 (Medium: guard 2, evasion penalty 4).
+        expect(unproficient.guard).toBe(proficient.guard - 1);
+        expect(unproficient.evasion).toBe(proficient.evasion - 1);
+        expect(unproficient.dodgeEvasion).toBe(proficient.dodgeEvasion - 1);
+    });
+
+    it('AF-08: the sheet honors a persisted burden_limit override (not hardcoded 10)', async () => {
+        const { computeLyrianBurdenSummary } = await import('../../src/engine/lyrian/burden.js');
+
+        const created = await createTestPc();
+        // Baseline: the canon limit is 10.
+        const baseline = extractJson((await handleCharacterManage({
+            action: 'get', characterId: created.id,
+        }, ctx)).content[0].text).derivedStats;
+        expect(baseline.burdenLimit).toBe(10);
+
+        // Override the limit to 15; computeLyrianSheetDerivedStats must use it.
+        const result = await handleCharacterManage({
+            action: 'update', characterId: created.id, burdenLimit: 15,
+        }, ctx);
+        const data = extractJson(result.content[0].text);
+        expect(data.burdenLimit).toBe(15);
+        expect(data.derivedStats.burdenLimit).toBe(15);
+
+        // RB: over the limit = Rooted. At limit 15 a 12-burden load is NOT
+        // over-burdened (a hardcoded 10 would call 12 over and Root the PC).
+        const load = [{ name: 'Boulder', quantity: 1, burden: 12 }];
+        expect(computeLyrianBurdenSummary(load, data.derivedStats.burdenLimit).appliesRooted).toBe(false);
+        expect(computeLyrianBurdenSummary(load, 10).appliesRooted).toBe(true);
+    });
 });

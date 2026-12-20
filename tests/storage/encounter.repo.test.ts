@@ -183,6 +183,37 @@ describe('EncounterRepository', () => {
         expect(repo.loadState('enc-ruleset-fallback').ruleset).toBe('legacy');
     });
 
+    // AF-12: the ensureSchema guard is a module-level WeakSet keyed by the
+    // Database INSTANCE, so PRAGMA table_info + the guarded ALTERs run once per
+    // connection instead of on every EncounterRepository construction.
+    it('AF-12: constructs twice on the same db cleanly; a fresh db still migrates', () => {
+        const columnsOf = (d: typeof db) =>
+            d.prepare('PRAGMA table_info(encounters)').all() as { name: string }[];
+
+        // Same instance twice: the guard skips the redundant ensureSchema.
+        expect(() => {
+            new EncounterRepository(db);
+            new EncounterRepository(db);
+        }).not.toThrow();
+        const cols = columnsOf(db).map(c => c.name);
+        for (const col of ['terrain', 'grid_bounds', 'props', 'ruleset']) {
+            expect(cols).toContain(col);
+        }
+
+        // A fresh connection is a distinct reference the guard has not seen, so
+        // it migrates: migrate leaves the guarded columns off, and the first
+        // repository contact re-adds them.
+        const freshPath = `${TEST_DB_PATH}-af12`;
+        if (fs.existsSync(freshPath)) fs.unlinkSync(freshPath);
+        const fresh = initDB(freshPath);
+        migrate(fresh);
+        expect(columnsOf(fresh).map(c => c.name)).not.toContain('terrain');
+        expect(() => new EncounterRepository(fresh)).not.toThrow();
+        expect(columnsOf(fresh).map(c => c.name)).toContain('terrain');
+        fresh.close();
+        if (fs.existsSync(freshPath)) fs.unlinkSync(freshPath);
+    });
+
     // H1-1: saveState preserved the row's existing status instead of
     // resurrecting a completed/paused encounter to 'active'. 16 non-conclude
     // callers (spawn_quick_enemy, conditions, advance, death_save, lair_action,

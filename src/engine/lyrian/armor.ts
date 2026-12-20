@@ -393,8 +393,30 @@ export function classifyLyrianArmorItem(item: {
 }
 
 /**
+ * AF-07: does a persisted armor-proficiency entry name a worn category?
+ * Entries are free-form GM/LLM strings ("medium", "shields", "Light Armor"),
+ * so match case-insensitively after stripping everything outside a-z0-9: an
+ * entry covers the category when it equals it, is its plural ("shields"), or
+ * carries a qualifier ("light armor").
+ */
+function armorProficiencyCovers(
+  armorProficiencies: readonly string[],
+  category: LyrianArmorType,
+): boolean {
+  return armorProficiencies
+    .map(entry => entry.trim().toLowerCase().replace(/[^a-z0-9]/g, ''))
+    .some(entry => entry.startsWith(category));
+}
+
+/**
  * Derive computeLyrianDerivedStats equipment fields from a character's
  * currently equipped inventory entries via computeArmorLoadout.
+ *
+ * `armorProficiencies` is the character's persisted armor-proficiency list
+ * (AF-07). When omitted — or empty, the legacy/NPC fixture default — the
+ * character stays proficient and the loadout matches the pre-AF-07 behavior;
+ * a non-empty list that does not name a worn category makes the character
+ * unproficient in it (guard -1 / Evasion penalty +1 downstream).
  */
 export function extractEquippedArmorLoadout(
   items: ReadonlyArray<{
@@ -406,6 +428,7 @@ export function extractEquippedArmorLoadout(
       properties?: Record<string, unknown>;
     };
   }>,
+  armorProficiencies?: string[],
 ): LyrianArmorLoadout {
   let armor: LyrianWearableArmorType | undefined;
   let shield: 'shield' | 'greatshield' | undefined;
@@ -424,5 +447,15 @@ export function extractEquippedArmorLoadout(
     }
   }
 
-  return computeArmorLoadout({ armor, shield, armorPlates });
+  // AF-07: consult the persisted armor proficiencies for the worn pieces.
+  const wornCategories: LyrianArmorType[] = [
+    ...(armor ? [armor] : []),
+    ...(shield ? [shield] : []),
+  ];
+  const proficient =
+    armorProficiencies === undefined || armorProficiencies.length === 0
+      ? true
+      : wornCategories.every(category => armorProficiencyCovers(armorProficiencies, category));
+
+  return computeArmorLoadout({ armor, shield, armorPlates, proficient });
 }

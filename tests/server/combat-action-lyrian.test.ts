@@ -41,6 +41,7 @@ import {
 } from '../../src/server/handlers/combat-handlers.js';
 import { getCombatManager } from '../../src/server/state/combat-manager.js';
 import { getDb } from '../../src/storage/index.js';
+import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
 import { randomUUID } from 'crypto';
 import type { CombatEngine, CombatParticipant } from '../../src/engine/combat/engine.js';
 import { ConditionType, DurationType } from '../../src/engine/combat/conditions.js';
@@ -1009,6 +1010,62 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             const result = await handleCombatAction(
                 { action: 'escape_map', encounterId: eid, actorId: 'hero' }, ctx);
             expect(result.content[0].text).toMatch(/rooted/i);
+        });
+    });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // AF-07 — weapon proficiency is derived from the actor character when the
+    // caller omits isProficient (previously hardcoded `?? true`).
+    // ═══════════════════════════════════════════════════════════════════════
+
+    describe('AF-07: weapon proficiency derived from the actor character', () => {
+        beforeEach(() => {
+            // Character rows persist across tests in this file; clear them so
+            // each case controls the actor's weaponProficiencies exactly.
+            getDb().exec('DELETE FROM characters');
+        });
+
+        function createCharacter(id: string, weaponProficiencies: string[]): void {
+            new CharacterRepository(getDb()).create({
+                id, name: id, characterClass: 'Fighter', level: 1, race: 'Human',
+                hp: 30, maxHp: 30, ac: 10,
+                stats: { str: 16, dex: 14, con: 14, int: 10, wis: 10, cha: 10 },
+                weaponProficiencies,
+                currency: { clim: 0 },
+                createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+            });
+        }
+
+        it('an undeclared isProficient is derived from weaponProficiencies (unproficient -> improvised)', async () => {
+            // The actor is proficient in Small weapons ONLY; the declared
+            // Polearm is not among them.
+            createCharacter('hero', ['small']);
+            const data = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', weaponGroup: 'polearm',
+            });
+            expect(data.success).toBe(true);
+            // "treat the weapon as an improvised weapon" — an improvised light
+            // attack deals 2d4 with NO Power bonus (the resolver's damage rule).
+            expect(data.rawText).toMatch(/Damage: 2d4 =/);
+            expect(data.rawText).not.toMatch(/Damage: 2d4 \+ Power/);
+        });
+
+        it('an actor proficient in the weapon group keeps normal damage', async () => {
+            createCharacter('hero', ['polearm']);
+            const data = await act('light_attack', {
+                actorId: 'hero', targetId: 'goblin', weaponGroup: 'polearm',
+            });
+            expect(data.success).toBe(true);
+            expect(data.rawText).toMatch(/Damage: 2d4 \+ Power/);
+        });
+
+        it('defaults to proficient when the actor has no character record (legacy/NPC)', async () => {
+            // 'goblin' is an encounter token with no character row -> proficient.
+            const data = await act('light_attack', {
+                actorId: 'goblin', targetId: 'boss', weaponGroup: 'polearm',
+            });
+            expect(data.success).toBe(true);
+            expect(data.rawText).toMatch(/Damage: 2d4 \+ Power/);
         });
     });
 });

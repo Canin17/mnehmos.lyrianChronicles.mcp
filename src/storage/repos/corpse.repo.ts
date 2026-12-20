@@ -4,6 +4,7 @@ import {
     Corpse,
     CorpseState,
     LootTable,
+    LootTableEntry,
     CORPSE_DECAY_RULES,
     DEFAULT_LOOT_TABLES
 } from '../../schema/corpse.js';
@@ -368,9 +369,16 @@ export class CorpseRepository {
     }
 
     /**
-     * Generate loot for a corpse based on creature type
+     * Generate loot for a corpse based on creature type.
+     *
+     * AF-09: the guaranteed + random drops are MATERIALIZED into the items
+     * table and the corpse's `corpse_inventory` (previously only the
+     * harvestable resources and currency were persisted, so the item drops
+     * were phantom — `get_available_loot` / `loot_item` / `loot_all` never
+     * found them). `rng` defaults to `Math.random` so existing callers are
+     * unchanged; pass a seeded RNG for deterministic rolls.
      */
-    generateLoot(corpseId: string, creatureType: string, cr?: number): {
+    generateLoot(corpseId: string, creatureType: string, cr?: number, rng: () => number = Math.random): {
         itemsAdded: Array<{ name: string; quantity: number }>;
         currency: { clim: number };
         harvestable: Array<{ resourceType: string; quantity: number }>;
@@ -393,19 +401,20 @@ export class CorpseRepository {
 
         // Process guaranteed drops
         for (const drop of lootTable.guaranteedDrops) {
-            const qty = this.rollQuantity(drop.quantity.min, drop.quantity.max);
+            const qty = this.rollQuantity(drop.quantity.min, drop.quantity.max, rng);
             if (qty > 0 && drop.itemName) {
                 itemsAdded.push({ name: drop.itemName, quantity: qty });
-                // Would need to create item in items table and add to corpse_inventory
+                this.materializeLootDrop(corpseId, drop, qty);
             }
         }
 
         // Process random drops
         for (const drop of lootTable.randomDrops) {
-            if (Math.random() <= drop.weight) {
-                const qty = this.rollQuantity(drop.quantity.min, drop.quantity.max);
+            if (rng() <= drop.weight) {
+                const qty = this.rollQuantity(drop.quantity.min, drop.quantity.max, rng);
                 if (qty > 0 && drop.itemName) {
                     itemsAdded.push({ name: drop.itemName, quantity: qty });
+                    this.materializeLootDrop(corpseId, drop, qty);
                 }
             }
         }
@@ -413,13 +422,13 @@ export class CorpseRepository {
         // Process currency (Lyrian Clim)
         let clim = 0;
         if (lootTable.currencyRange?.clim) {
-            clim = this.rollQuantity(lootTable.currencyRange.clim.min, lootTable.currencyRange.clim.max);
+            clim = this.rollQuantity(lootTable.currencyRange.clim.min, lootTable.currencyRange.clim.max, rng);
         }
 
         // Process harvestable resources
         if (lootTable.harvestableResources) {
             for (const resource of lootTable.harvestableResources) {
-                const qty = this.rollQuantity(resource.quantity.min, resource.quantity.max);
+                const qty = this.rollQuantity(resource.quantity.min, resource.quantity.max, rng);
                 if (qty > 0) {
                     harvestable.push({ resourceType: resource.resourceType, quantity: qty });
                 }
@@ -444,6 +453,42 @@ export class CorpseRepository {
         this.markLootGenerated(corpseId, { clim });
 
         return { itemsAdded, currency: { clim }, harvestable };
+    }
+
+    /**
+     * AF-09: persist one generated drop so the loot is retrievable. Reuses the
+     * drop's explicit `itemId` or an existing item with the exact name when
+     * present, otherwise mints a new item through ItemRepository (the one
+     * writer of `items`), then stacks it on the corpse's inventory. Runs inside
+     * the caller's unit of work, so a later failure rolls the whole drop back.
+     */
+    private materializeLootDrop(corpseId: string, drop: LootTableEntry, quantity: number): void {
+        const itemRepo = new ItemRepository(this.db);
+        const name = drop.itemName;
+        let itemId: string | undefined = drop.itemId ?? undefined;
+        if (itemId && !itemRepo.findById(itemId)) itemId = undefined;
+        if (!itemId && name) {
+            const existing = itemRepo.findByName(name).find(
+                item => item.name.toLowerCase() === name.toLowerCase()
+            );
+            itemId = existing?.id;
+        }
+        if (!itemId) {
+            itemId = uuid();
+            const now = new Date().toISOString();
+            itemRepo.create({
+                id: itemId,
+                name: name ?? itemId,
+                description: 'Corpse loot',
+                type: 'misc',
+                weight: 1,
+                value: 10, // Default value, could be parameterized
+                properties: {},
+                createdAt: now,
+                updatedAt: now
+            });
+        }
+        this.addToCorpseInventory(corpseId, itemId, quantity);
     }
 
     /**
@@ -852,8 +897,8 @@ export class CorpseRepository {
     // HELPER METHODS
     // ============================================================
 
-    private rollQuantity(min: number, max: number): number {
-        return Math.floor(Math.random() * (max - min + 1)) + min;
+    private rollQuantity(min: number, max: number, rng: () => number = Math.random): number {
+        return Math.floor(rng() * (max - min + 1)) + min;
     }
 
     private rowToCorpse(row: CorpseRow): Corpse {

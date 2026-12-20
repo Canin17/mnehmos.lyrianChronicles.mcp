@@ -28,10 +28,22 @@ import { compareLyrianParticipants, detectPersistedLyrianRuleset } from '../../e
  * - terrain: JSON object with obstacles and difficultTerrain arrays
  * - grid_bounds: JSON object with minX, maxX, minY, maxY, minZ?, maxZ?
  */
+/**
+ * AF-12: Database instances this module has already schema-ensured. Guarding
+ * the constructor's `PRAGMA table_info` + guarded ALTERs per db instance keeps
+ * them off the `new EncounterRepository(getDb())` hot path; fresh
+ * `new Database(':memory:')` connections are distinct references and still
+ * migrate.
+ */
+const schemaEnsuredDbs = new WeakSet<Database.Database>();
+
 export class EncounterRepository {
     constructor(private db: Database.Database) {
         // Ensure schema is up to date (add columns if missing)
-        this.ensureSchema();
+        if (!schemaEnsuredDbs.has(db)) {
+            this.ensureSchema();
+            schemaEnsuredDbs.add(db);
+        }
     }
 
     /**

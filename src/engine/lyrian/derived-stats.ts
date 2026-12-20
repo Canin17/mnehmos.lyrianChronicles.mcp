@@ -103,6 +103,13 @@ export interface LyrianDerivedStatsInput {
     armorProficient?: boolean;
     /** Base movement speed in ft. Default 20. */
     baseSpeed?: number;
+    /**
+     * Base Burden Limit before the starvation reduction (AF-08). The canon
+     * limit is 10 (RB L1370), but a character's persisted `burden_limit`
+     * override is the base — inventory.repo honors it via
+     * getLyrianBurdenLimit, so the sheet calculator must too. Default 10.
+     */
+    baseBurdenLimit?: number;
 }
 
 export interface LyrianDerivedStats {
@@ -227,7 +234,9 @@ export function computeLyrianDerivedStats(input: LyrianDerivedStatsInput): Lyria
         saveBonus: effectiveStats.toughness,
         initiativeBonus: Math.max(0, effectiveStats.agility - (input.armorInitPenalty ?? 0)),
         speed,
-        burdenLimit: Math.max(0, 10 - (starvationLevel > 0 ? 5 : 0)),
+        // AF-08: the persisted burden_limit override is the base (mirrors
+        // inventory.repo getLyrianBurdenLimit); starvation still cuts 5.
+        burdenLimit: Math.max(0, (input.baseBurdenLimit ?? 10) - (starvationLevel > 0 ? 5 : 0)),
         astraResistance: roundDown((input.spiritCore ?? 0) / 500),
         // Injury-table surfaced modifiers (RB L941): consumed by the damage
         // pipeline (incoming damage), the attack resolver (accuracy), the
