@@ -452,6 +452,14 @@ export const CharacterSchema = z.object({
     creationBreakthroughExp: z.number().int().min(0).optional().default(0)
         .describe('Creation breakthrough EXP pool (canon: 300 at creation; unspent amount is removed after creation)'),
 
+    // Discord player/owner tracking — multi-player Discord games need to know
+    // who owns/plays each character. Optional + nullable; the export_character
+    // / import_character snapshot carries them.
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Discord user ID (snowflake) of the player owning this character'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Discord display name / handle of the owning player (e.g. "Canin" or "@canin")'),
+
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
 });

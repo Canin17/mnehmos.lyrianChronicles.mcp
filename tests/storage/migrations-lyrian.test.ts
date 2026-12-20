@@ -42,6 +42,10 @@ const LYRIAN_COLUMN_CONTRACT: ReadonlyArray<{
     { name: 'burden_limit', type: 'INTEGER', notnull: 1, dflt: '10' },
     { name: 'clim', type: 'INTEGER', notnull: 1, dflt: '0' },
     { name: 'creation_breakthrough_exp', type: 'INTEGER', notnull: 1, dflt: '0' },
+    // Discord player/owner tracking (multi-player Discord games): nullable,
+    // no default — NULL means unassigned.
+    { name: 'owner_discord_id', type: 'TEXT', notnull: 0, dflt: null },
+    { name: 'owner_discord_name', type: 'TEXT', notnull: 0, dflt: null },
 ];
 
 interface ColumnInfo {

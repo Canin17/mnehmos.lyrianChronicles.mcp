@@ -33,6 +33,9 @@
  *   Burden rows, per-group subtotals and a Totals block (Combat vs Total
  *   Burden + limit, Inventory Clim Value). The handler resolves per-item
  *   Burden (resolveLyrianBurden + the stored-kit rule) and Clim cost.
+ * - Embed footer: the ruleset stamp plus the owning player's tag
+ *   (`Player: @handle`) when the character carries Discord owner tracking
+ *   (multi-player games).
  * - Every string is clamped to the Discord limits (title 256, field value
  *   1024, description 4096, 25 fields, customId 100).
  */
@@ -275,6 +278,9 @@ export interface DiscordSheetCharacter {
     alignment?: string;
     /** From InventoryRepository.getInventoryWithDetails().items. */
     gear?: DiscordSheetGearItem[];
+    /** Discord player tracking (multi-player games): owner's user id + handle. */
+    ownerDiscordId?: string | null;
+    ownerDiscordName?: string | null;
 }
 
 export interface DiscordSheetDerivedStats {
@@ -457,6 +463,14 @@ export interface DiscordSheetPayload {
 // ============================================================================
 
 const SHEET_FOOTER = 'Lyrian Chronicles v0.13.3 · character sheet';
+
+/** Embed footer: the ruleset stamp plus the owning player's tag when the
+ *  character carries Discord owner tracking (multi-player games). */
+function sheetFooterText(character: DiscordSheetCharacter): string {
+    const owner = character.ownerDiscordName?.trim() || character.ownerDiscordId?.trim();
+    if (!owner) return SHEET_FOOTER;
+    return `${SHEET_FOOTER} · Player: ${owner.startsWith('@') ? owner : `@${owner}`}`;
+}
 
 /**
  * Resolve class-progress entries to display rows. Class names come from the
@@ -1187,7 +1201,7 @@ export function buildDiscordSheetPayload(
         ),
         color,
         fields,
-        footer: { text: SHEET_FOOTER },
+        footer: { text: sheetFooterText(character) },
     };
 
     const data: DiscordSheetData = {

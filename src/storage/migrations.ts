@@ -1284,6 +1284,10 @@ function runMigrations(db: Database.Database) {
     ['burden_limit', 'INTEGER NOT NULL DEFAULT 10'],
     ['clim', 'INTEGER NOT NULL DEFAULT 0'],
     ['creation_breakthrough_exp', 'INTEGER NOT NULL DEFAULT 0'],
+    // Discord player/owner tracking (multi-player Discord games): nullable,
+    // no default — NULL means unassigned.
+    ['owner_discord_id', 'TEXT'],
+    ['owner_discord_name', 'TEXT'],
   ];
   const existingLyrianColumns = new Set(
     (db.prepare('PRAGMA table_info(characters)').all() as { name: string }[]).map(c => c.name)

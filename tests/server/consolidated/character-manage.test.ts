@@ -139,6 +139,41 @@ describe('character_manage consolidated tool', () => {
             expect(updated.cantripsKnown).toEqual(['Ray of Frost']);
         });
 
+        it('persists Discord owner tracking on create and get (Lyrian + legacy paths)', async () => {
+            const lyrian = extractJson((await handleCharacterManage({
+                action: 'create',
+                name: 'Owner Lyric',
+                primaryRace: 'chimera',
+                mainStats: { power: 4, focus: 3, agility: 5, toughness: 4 },
+                subStats: { fitness: 5, cunning: 4, reason: 3, awareness: 2, presence: 1 },
+                ownerDiscordId: '149123456789012345',
+                ownerDiscordName: 'Canin',
+            }, ctx)).content[0].text);
+            expect(lyrian.success).toBe(true);
+            expect(lyrian.ownerDiscordId).toBe('149123456789012345');
+            expect(lyrian.ownerDiscordName).toBe('Canin');
+
+            const lyrianGet = extractJson((await handleCharacterManage({
+                action: 'get', characterId: lyrian.id,
+            }, ctx)).content[0].text);
+            expect(lyrianGet.ownerDiscordId).toBe('149123456789012345');
+            expect(lyrianGet.ownerDiscordName).toBe('Canin');
+
+            // The legacy 5e create path persists the owner fields too.
+            const legacy = extractJson((await handleCharacterManage({
+                action: 'create',
+                name: 'Owner Legacy',
+                ownerDiscordId: '987654321098765432',
+                ownerDiscordName: '@rana',
+            }, ctx)).content[0].text);
+            expect(legacy.success).toBe(true);
+            const legacyGet = extractJson((await handleCharacterManage({
+                action: 'get', characterId: legacy.id,
+            }, ctx)).content[0].text);
+            expect(legacyGet.ownerDiscordId).toBe('987654321098765432');
+            expect(legacyGet.ownerDiscordName).toBe('@rana');
+        });
+
         it('rejects Wizard preparation outside the persisted spellbook', async () => {
             const createdResult = await handleCharacterManage({
                 action: 'create',
@@ -361,6 +396,32 @@ describe('character_manage consolidated tool', () => {
             expect(row.errand_points).toBe(2);
             expect(row.clim).toBe(1500);
             expect(JSON.parse(row.currency)).toEqual({ clim: 1500 });
+        });
+
+        it('sets and replaces Discord owner tracking (response + DB)', async () => {
+            const set = extractJson((await handleCharacterManage({
+                action: 'update',
+                characterId,
+                ownerDiscordId: '111122223333444455',
+                ownerDiscordName: 'Canin',
+            }, ctx)).content[0].text);
+            expect(set.success).toBe(true);
+            expect(set.ownerDiscordId).toBe('111122223333444455');
+            expect(set.ownerDiscordName).toBe('Canin');
+
+            // A later partial update replaces the name and keeps the id.
+            extractJson((await handleCharacterManage({
+                action: 'update',
+                characterId,
+                ownerDiscordName: '@rana',
+            }, ctx)).content[0].text);
+            const row = db.prepare(
+                'SELECT owner_discord_id, owner_discord_name FROM characters WHERE id = ?',
+            ).get(characterId) as { owner_discord_id: string; owner_discord_name: string };
+            expect(row).toEqual({
+                owner_discord_id: '111122223333444455',
+                owner_discord_name: '@rana',
+            });
         });
 
         it('should add conditions', async () => {
@@ -1208,6 +1269,29 @@ describe('character_manage consolidated tool', () => {
             expect(parsed.discordSheet.embeds[0].description).toContain('HP');
             // No AP/RP/Speed on a legacy row — the builder renders em-dashes
             expect(parsed.discordSheet.embeds[0].description).toContain('—');
+        });
+
+        it('tags the sheet footer with the owning player when set, omits when unset', async () => {
+            const owned = await seedSheetCharacter('Owner Sheet');
+            extractJson((await handleCharacterManage({
+                action: 'update',
+                characterId: owned.id,
+                ownerDiscordId: '149123456789012345',
+                ownerDiscordName: 'Canin',
+            }, ctx)).content[0].text);
+
+            const sheet = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: owned.id,
+            }, ctx)).content[0].text);
+            expect(sheet.discordSheet.embeds[0].footer.text)
+                .toBe('Lyrian Chronicles v0.13.3 · character sheet · Player: @Canin');
+
+            const unowned = await seedSheetCharacter('No Owner Sheet');
+            const plain = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: unowned.id,
+            }, ctx)).content[0].text);
+            expect(plain.discordSheet.embeds[0].footer.text)
+                .toBe('Lyrian Chronicles v0.13.3 · character sheet');
         });
     });
 });

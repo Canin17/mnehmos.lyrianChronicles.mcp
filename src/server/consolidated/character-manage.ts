@@ -189,6 +189,12 @@ const CreateSchema = z.object({
         .describe('Override starting Interlude Points (canon: 3 for new PCs)'),
     clim: z.number().int().min(0).optional()
         .describe('Override starting Clim (canon: 3000 for new PCs)'),
+
+    // Discord player/owner tracking — multi-player Discord games.
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Discord user ID (snowflake) of the player owning this character'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Discord display name / handle of the owning player (e.g. "Canin" or "@canin")'),
 });
 
 const GetSchema = z.object({
@@ -265,6 +271,12 @@ const UpdateSchema = z.object({
     burdenLimit: z.number().int().min(0).optional(),
     clim: z.number().int().min(0).optional()
         .describe('Clim carried (mirrored into currency.clim)'),
+
+    // Discord player/owner tracking — multi-player Discord games.
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Discord user ID (snowflake) of the player owning this character'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Discord display name / handle of the owning player (e.g. "Canin" or "@canin")'),
 });
 
 const ListSchema = z.object({
@@ -737,6 +749,9 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         clim,
         currency: { clim },
         creationBreakthroughExp,
+        // Discord player/owner tracking (multi-player games).
+        ownerDiscordId: args.ownerDiscordId,
+        ownerDiscordName: args.ownerDiscordName,
         skills,
         expertises,
         languages: uniqueStrings(race.proficiencies, args.languages),
@@ -870,6 +885,9 @@ export async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<
         spellSlots: undefined,
         pactMagicSlots: undefined,
         xp: 0,
+        // Discord player/owner tracking (multi-player games).
+        ownerDiscordId: args.ownerDiscordId,
+        ownerDiscordName: args.ownerDiscordName,
         createdAt: now,
         updatedAt: now
     };
@@ -926,6 +944,9 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
     if (args.characterType !== undefined) updateData.characterType = args.characterType;
     if (args.background !== undefined) updateData.background = args.background;
     if (args.alignment !== undefined) updateData.alignment = args.alignment;
+    // Discord player/owner tracking (multi-player games).
+    if (args.ownerDiscordId !== undefined) updateData.ownerDiscordId = args.ownerDiscordId;
+    if (args.ownerDiscordName !== undefined) updateData.ownerDiscordName = args.ownerDiscordName;
     if (args.stats !== undefined) updateData.stats = args.stats;
     if (args.cantripsKnown !== undefined) updateData.cantripsKnown = args.cantripsKnown;
     if (args.knownSpells !== undefined) updateData.knownSpells = args.knownSpells;
@@ -2288,6 +2309,12 @@ export const CharacterManageTool = {
 |  newName overrides the name. AP/RP are derived (recomputed on read), not
 |  carried. Returns { success, characterId, name, importedCounts }.
 
+🎮 DISCORD PLAYER TRACKING (multi-player games):
+|- create/update accept optional ownerDiscordId (Discord user ID snowflake) and
+|  ownerDiscordName (display name/handle, e.g. "Canin" or "@canin") — the player
+|  who owns/plays the character. Persisted on the character, shown as a Player
+|  tag in the discord_sheet embed footer, and carried by export/import.
+
 📜 LYRIAN CLASS UNLOCK (v0.13.3):
 - TERMINOLOGY — Lyrian characters have NO overall character level (character
   power is EXP + Spirit Core = total EXP spent). Levels are PER CLASS: each
@@ -2469,6 +2496,10 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
             .describe("ID collision policy for import_character (default 'new_id': mint a fresh UUID on collision)"),
         newName: z.string().optional()
             .describe('Override the imported character name (import_character action)'),
+        // Discord player/owner tracking (multi-player games) — declared here
+        // too for the same withSession stripping reason as the fields above.
+        ownerDiscordId: z.string().nullable().optional(),
+        ownerDiscordName: z.string().nullable().optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields

@@ -56,6 +56,7 @@ export class CharacterRepository {
                                skills_json, expertises_json, elemental_masteries_json, injuries_json,
                                starvation_level, has_eaten_for_mana, astra_corruption_level, burden_limit,
                                clim, creation_breakthrough_exp,
+                               owner_discord_id, owner_discord_name,
                               created_at, updated_at)
       VALUES (@id, @name, @stats, @hp, @maxHp, @ac, @level, @xp, @factionId, @behavior, @characterType,
                @characterClass, @race, @spellSlots, @pactMagicSlots, @knownSpells, @preparedSpells,
@@ -73,6 +74,7 @@ export class CharacterRepository {
                @skillsJson, @expertisesJson, @elementalMasteriesJson, @injuriesJson,
                @starvationLevel, @hasEatenForMana, @astraCorruptionLevel, @burdenLimit,
                @clim, @creationBreakthroughExp,
+               @ownerDiscordId, @ownerDiscordName,
               @createdAt, @updatedAt)
     `);
 
@@ -155,6 +157,8 @@ export class CharacterRepository {
             burdenLimit: validChar.burdenLimit ?? 10,
             clim: validChar.clim ?? 0,
             creationBreakthroughExp: validChar.creationBreakthroughExp ?? 0,
+            ownerDiscordId: validChar.ownerDiscordId ?? null,
+            ownerDiscordName: validChar.ownerDiscordName ?? null,
             createdAt: validChar.createdAt,
             updatedAt: validChar.updatedAt,
         });
@@ -224,6 +228,7 @@ export class CharacterRepository {
                  skills_json = ?, expertises_json = ?, elemental_masteries_json = ?, injuries_json = ?,
                  starvation_level = ?, has_eaten_for_mana = ?, astra_corruption_level = ?, burden_limit = ?,
                  clim = ?, creation_breakthrough_exp = ?,
+                 owner_discord_id = ?, owner_discord_name = ?,
                 updated_at = ?
             WHERE id = ?
         `);
@@ -304,6 +309,8 @@ export class CharacterRepository {
             validChar.burdenLimit ?? 10,
             validChar.clim ?? 0,
             validChar.creationBreakthroughExp ?? 0,
+            validChar.ownerDiscordId ?? null,
+            validChar.ownerDiscordName ?? null,
             validChar.updatedAt,
             id
         );
@@ -410,6 +417,8 @@ export class CharacterRepository {
             burdenLimit: row.burden_limit ?? 10,
             clim: row.clim ?? 0,
             creationBreakthroughExp: row.creation_breakthrough_exp ?? 0,
+            ownerDiscordId: row.owner_discord_id || undefined,
+            ownerDiscordName: row.owner_discord_name || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
         };
@@ -502,6 +511,8 @@ interface CharacterRow {
     burden_limit: number | null;
     clim: number | null;
     creation_breakthrough_exp: number | null;
+    owner_discord_id: string | null;
+    owner_discord_name: string | null;
     created_at: string;
     updated_at: string;
 }

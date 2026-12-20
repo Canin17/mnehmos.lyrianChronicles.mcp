@@ -663,6 +663,30 @@ describe('bio tab', () => {
 });
 
 // ============================================================================
+// EMBED FOOTER — Discord player tracking (multi-player games)
+// ============================================================================
+
+describe('embed footer owner tag', () => {
+    it('tags the footer with the owning player when owner tracking is set', () => {
+        const atPrefixed = build({ ...CHARACTER, ownerDiscordName: '@canin' });
+        expect(atPrefixed.embeds[0].footer?.text).toBe(
+            'Lyrian Chronicles v0.13.3 · character sheet · Player: @canin',
+        );
+        const bare = build({ ...CHARACTER, ownerDiscordName: 'Canin' });
+        expect(bare.embeds[0].footer?.text).toContain('Player: @Canin');
+        const idOnly = build({ ...CHARACTER, ownerDiscordId: '149123456789012345' });
+        expect(idOnly.embeds[0].footer?.text).toContain('Player: @149123456789012345');
+    });
+
+    it('keeps the plain ruleset stamp when no owner is set', () => {
+        const plain = build();
+        expect(plain.embeds[0].footer?.text).toBe(
+            'Lyrian Chronicles v0.13.3 · character sheet',
+        );
+    });
+});
+
+// ============================================================================
 // ABILITIES + CRAFTING TABS (Chunk A3)
 // ============================================================================
 

@@ -98,6 +98,8 @@ describe('character_manage portable export/import', () => {
             knownSpells: ['Detect Magic'],
             background: 'Soldier of Fort Caen',
             alignment: 'neutral',
+            ownerDiscordId: '149123456789012345',
+            ownerDiscordName: 'Canin',
         }, ctx)).content[0].text);
         expect(created.success).toBe(true);
         const id = created.id as string;
@@ -196,6 +198,8 @@ describe('character_manage portable export/import', () => {
         expect(snapshot.character.injuries).toHaveLength(2);
         expect(snapshot.character.background).toBe('Soldier of Fort Caen');
         expect(snapshot.character.alignment).toBe('neutral');
+        expect(snapshot.character.ownerDiscordId).toBe('149123456789012345');
+        expect(snapshot.character.ownerDiscordName).toBe('Canin');
         expect(snapshot.character.elementalMasteries).toEqual(['fire']);
         expect(snapshot.character.starvationLevel).toBe(1);
         expect(snapshot.character.astraCorruptionLevel).toBe(3);
@@ -268,6 +272,9 @@ describe('character_manage portable export/import', () => {
 
         // Full parity on database #2.
         expect(new CharacterRepository(db).findById(id)).toEqual(row1);
+        // Discord owner tracking rides the snapshot verbatim.
+        expect(new CharacterRepository(db).findById(id)?.ownerDiscordId).toBe('149123456789012345');
+        expect(new CharacterRepository(db).findById(id)?.ownerDiscordName).toBe('Canin');
         expect((await getCharacter(id)).derivedStats).toEqual(derived1);
         expect(new ClassProgressionRepo(db).getClasses(id)).toEqual(classes1);
         expect(normalizeBreakthroughs(new ClassProgressionRepo(db).getBreakthroughs(id)))
