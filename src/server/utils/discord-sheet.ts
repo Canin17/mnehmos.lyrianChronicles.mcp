@@ -27,6 +27,12 @@
  *   ladder steps, breakthrough-linked True Abilities, persisted knownSpells);
  *   the builder routes crafting/gathering session abilities to the crafting
  *   tab and groups the rest by teaching source.
+ * - Gear tab (Chunk A4): mirrors the player's Expedition Inventory sheet —
+ *   items group by storage zone (Combat Loadout / one field per carried
+ *   container / Stored-Elsewhere for left-back storage) with per-item
+ *   Burden rows, per-group subtotals and a Totals block (Combat vs Total
+ *   Burden + limit, Inventory Clim Value). The handler resolves per-item
+ *   Burden (resolveLyrianBurden + the stored-kit rule) and Clim cost.
  * - Every string is clamped to the Discord limits (title 256, field value
  *   1024, description 4096, 25 fields, customId 100).
  */
@@ -73,7 +79,7 @@ export const DISCORD_SHEET_VIEW_META: Record<
     skills: { label: 'Skills', emoji: '📜', blurb: 'Skills grouped by sub stat' },
     abilities: { label: 'Abilities', emoji: '✨', blurb: 'Unlocked class abilities' },
     crafting: { label: 'Crafting / Gathering', emoji: '⚒️', blurb: 'Crafting & gathering session abilities' },
-    gear: { label: 'Gear', emoji: '🎒', blurb: 'Carried and equipped items' },
+    gear: { label: 'Gear', emoji: '🎒', blurb: 'Expedition inventory by storage zone' },
     injuries: { label: 'Injuries', emoji: '🩹', blurb: 'Active injuries and effects' },
     bio: { label: 'Bio', emoji: '📖', blurb: 'Background, alignment, languages' },
 };
@@ -228,6 +234,10 @@ export interface DiscordSheetGearItem {
     equipped?: boolean;
     slot?: string;
     storageZone?: string;
+    /** Resolved per-unit Burden (handler: resolveLyrianBurden + kit rule). */
+    burden?: number;
+    /** Clim cost of ONE unit (items.value); the tab totals value × quantity. */
+    value?: number;
 }
 
 export interface DiscordSheetCharacter {
@@ -424,6 +434,13 @@ export interface DiscordSheetData {
     abilities: DiscordSheetAbilityRow[];
     injuries: { count: number; items: Array<{ name: string; type?: string; effect?: string }> };
     gearCount: number;
+    /** Gear-tab burden + Clim totals (Chunk A4) — mirrors the 📊 Totals field. */
+    gearTotals: {
+        combatBurden: number;
+        totalBurden: number;
+        climValue: number;
+        burdenLimit?: number;
+    };
 }
 
 export interface DiscordSheetPayload {
@@ -824,22 +841,167 @@ function classTrackField(rows: DiscordSheetClassRow[]): DiscordSheetEmbedField {
     return sheetField('Class Tracks', codeBlock(classTrackLines(rows)));
 }
 
-function gearField(gear: DiscordSheetGearItem[]): DiscordSheetEmbedField {
-    if (gear.length === 0) return sheetField('Equipment', 'Empty — no gear carried.');
-    // Equipped first; the sort is stable, so the carried order is preserved.
-    const sorted = [...gear].sort(
+// ============================================================================
+// GEAR TAB (Chunk A4) — mirrors the player's Expedition Inventory sheet
+// ============================================================================
+
+/**
+ * Friendly labels for the engine's storage zones (RB §Burden L1380-84
+ * vocabulary: backpack / saddlebags / airship). Any other persisted zone
+ * string prettifies through the shared token formatter (alchemy_rig →
+ * "Alchemy Rig").
+ */
+const GEAR_ZONE_LABELS: Record<string, string> = {
+    pack: 'Backpack',
+    mount: 'Saddlebags',
+};
+
+function gearZoneOf(item: DiscordSheetGearItem): string {
+    return (item.storageZone ?? '').trim().toLowerCase() || 'combat';
+}
+
+/** One gear row: name, qty, slot, resolved per-unit Burden. */
+function gearLine(item: DiscordSheetGearItem): string {
+    const qty = (item.quantity ?? 1) > 1 ? ` x${item.quantity}` : '';
+    const slot = item.slot ? ` [${item.slot}]` : '';
+    const burden =
+        item.burden !== undefined && item.burden > 0 ? ` B${item.burden}` : '';
+    return `${clamp(item.name, 24)}${qty}${slot}${burden}`;
+}
+
+function gearBurdenOf(items: DiscordSheetGearItem[]): number {
+    return items.reduce(
+        (sum, i) => sum + (i.burden ?? 0) * (i.quantity ?? 1),
+        0,
+    );
+}
+
+function gearClimOf(items: DiscordSheetGearItem[]): number {
+    return items.reduce(
+        (sum, i) => sum + (i.value ?? 0) * (i.quantity ?? 1),
+        0,
+    );
+}
+
+interface GearGroups {
+    loadout: DiscordSheetGearItem[];
+    containers: Map<string, DiscordSheetGearItem[]>;
+    elsewhere: DiscordSheetGearItem[];
+}
+
+/**
+ * Partition gear the way the Expedition Inventory sheet does: equipped or
+ * combat-zone items are the loadout; airship is "left back" storage (RB
+ * L1382) → Stored / Elsewhere; every other zone is a carried container.
+ * Container Map iteration order = first-seen order, so the payload stays a
+ * deterministic function of its input.
+ */
+function partitionGear(gear: DiscordSheetGearItem[]): GearGroups {
+    const groups: GearGroups = {
+        loadout: [],
+        containers: new Map(),
+        elsewhere: [],
+    };
+    for (const item of gear) {
+        const zone = gearZoneOf(item);
+        if (item.equipped === true || zone === 'combat') {
+            groups.loadout.push(item);
+        } else if (zone === 'airship') {
+            groups.elsewhere.push(item);
+        } else {
+            const group = groups.containers.get(zone);
+            if (group) group.push(item);
+            else groups.containers.set(zone, [item]);
+        }
+    }
+    // Equipped first within the loadout; the sort is stable, so the carried
+    // order is preserved. It acts on the partition copy, never the input.
+    groups.loadout.sort(
         (a, b) => Number(b.equipped ?? false) - Number(a.equipped ?? false),
     );
-    const lines = sorted.map((item) => {
-        const qty = (item.quantity ?? 1) > 1 ? ` x${item.quantity}` : '';
-        const slot = item.slot ? ` [${item.slot}]` : '';
-        const zone =
-            item.storageZone && item.storageZone !== 'combat'
-                ? ` (${item.storageZone})`
-                : '';
-        return `${clamp(item.name, 24)}${qty}${slot}${zone}`;
-    });
-    return sheetField('Equipment', codeBlock(lines));
+    return groups;
+}
+
+/**
+ * One gear group field: item rows, then the group's Burden subtotal. Rows
+ * collapse to a `... (+N more)` count line when they overflow the 1024-char
+ * budget; the subtotal ALWAYS counts every item in the group (the real
+ * sheet's Burden Total sums the whole container, shown or not).
+ */
+function gearGroupField(
+    label: string,
+    items: DiscordSheetGearItem[],
+    subtotalLabel: string,
+): DiscordSheetEmbedField {
+    const lines: string[] = [];
+    let chars = 0;
+    let shown = 0;
+    // Reserve room for the code fence, the count line and the subtotal line
+    // under the 1024-char field cap.
+    const budget = DISCORD_LIMITS.fieldValue - 64;
+    for (const item of items) {
+        const line = gearLine(item);
+        if (shown > 0 && chars + line.length + 1 > budget) break;
+        lines.push(line);
+        chars += line.length + 1;
+        shown += 1;
+    }
+    const hidden = items.length - shown;
+    if (hidden > 0) lines.push(`... (+${hidden} more)`);
+    lines.push(`${subtotalLabel}: ${gearBurdenOf(items)}`);
+    return sheetField(label, codeBlock(lines));
+}
+
+/**
+ * The gear tab: the combat loadout, one field per carried container zone,
+ * the left-back storage, and the Totals block (the real sheet's right-hand
+ * summary). Combat Burden counts the loadout group — the field it renders
+ * in; the global 25-field slice backstops pathological container counts.
+ */
+function gearTabFields(
+    gear: DiscordSheetGearItem[],
+    groups: GearGroups,
+    derived: DiscordSheetDerivedStats,
+): DiscordSheetEmbedField[] {
+    if (gear.length === 0) {
+        return [sheetField('🎒 Gear', 'Empty — no gear carried.')];
+    }
+    const fields: DiscordSheetEmbedField[] = [];
+    if (groups.loadout.length > 0) {
+        fields.push(
+            gearGroupField(
+                `⚔️ Combat Loadout (${groups.loadout.length})`,
+                groups.loadout,
+                'Combat Burden',
+            ),
+        );
+    }
+    for (const [zone, items] of groups.containers) {
+        const label = GEAR_ZONE_LABELS[zone] ?? prettifyLyrianToken(zone);
+        fields.push(gearGroupField(`🎒 ${label} (${items.length})`, items, 'Burden'));
+    }
+    if (groups.elsewhere.length > 0) {
+        fields.push(
+            gearGroupField(
+                `📦 Stored / Elsewhere (${groups.elsewhere.length})`,
+                groups.elsewhere,
+                'Burden',
+            ),
+        );
+    }
+    const combatBurden = gearBurdenOf(groups.loadout);
+    const limit = derived.burdenLimit;
+    fields.push(
+        sheetField(
+            '📊 Totals',
+            codeBlock([
+                `Combat Burden: ${combatBurden}${limit !== undefined ? ` / ${limit}` : ''}`,
+                `Total Burden: ${gearBurdenOf(gear)}`,
+                `Inventory Clim Value: ${gearClimOf(gear)}`,
+            ]),
+        ),
+    );
+    return fields;
 }
 
 function injuryField(injuries: DiscordSheetInjury[]): DiscordSheetEmbedField {
@@ -1003,7 +1165,7 @@ export function buildDiscordSheetPayload(
             fields = craftingTabFields(abilities);
             break;
         case 'gear':
-            fields = [gearField(gear)];
+            fields = gearTabFields(gear, partitionGear(gear), derivedStats);
             break;
         case 'injuries':
             fields = [injuryField(injuries)];
@@ -1070,6 +1232,14 @@ export function buildDiscordSheetPayload(
             })),
         },
         gearCount: gear.length,
+        gearTotals: {
+            combatBurden: gearBurdenOf(
+                partitionGear(gear).loadout,
+            ),
+            totalBurden: gearBurdenOf(gear),
+            climValue: gearClimOf(gear),
+            burdenLimit: derivedStats.burdenLimit,
+        },
     };
 
     return {

@@ -1100,8 +1100,80 @@ describe('character_manage consolidated tool', () => {
                 action: 'discord_sheet', characterId: char.id, view: 'gear',
             }, ctx)).content[0].text);
             expect(parsed.discordSheet.data.gearCount).toBe(1);
-            expect(parsed.discordSheet.embeds[0].fields[0].value).toContain('Iron Shortsword');
+            const fields = parsed.discordSheet.embeds[0].fields;
+            const loadout = fields.find((f: any) => f.name.startsWith('⚔️ Combat Loadout'));
+            expect(loadout.value).toContain('Iron Shortsword B1');
+            expect(loadout.value).toContain('Combat Burden: 1');
+            const totals = fields.find((f: any) => f.name === '📊 Totals');
+            expect(totals.value).toContain('Combat Burden: 1 / 10');
+            expect(totals.value).toContain('Inventory Clim Value: 10');
             expect(parsed.summary).toContain('Gear: 1 item(s)');
+        });
+
+        it('groups gear by storage zone and applies the stored-kit rule', async () => {
+            const char = await seedSheetCharacter('Zone Hero');
+            const now = new Date().toISOString();
+            const itemRepo = new ItemRepository(db);
+            const inv = new InventoryRepository(db);
+            // Combat: plain weapon (canonical burden 1, value 10).
+            itemRepo.create({
+                id: 'item-zone-sword', name: 'Iron Shortsword', type: 'weapon',
+                weight: 2, value: 10, createdAt: now, updatedAt: now,
+            });
+            inv.addItem(char.id, 'item-zone-sword', 1);
+            // Backpack: explicit-burden tools, value 25 each.
+            itemRepo.create({
+                id: 'item-zone-tools', name: "Thieves' Tools", type: 'misc',
+                weight: 1, value: 25,
+                properties: { subType: 'Tool', burden: 1 },
+                createdAt: now, updatedAt: now,
+            });
+            inv.addItem(char.id, 'item-zone-tools', 2);
+            inv.setStorageZone(char.id, 'item-zone-tools', 'pack');
+            // Stored kit: 0 Burden while stored (RB L1386-88).
+            itemRepo.create({
+                id: 'item-zone-kit', name: 'Adventurer Kit', type: 'misc',
+                weight: 3, value: 100,
+                properties: { subType: 'Kit', burden: 1 },
+                createdAt: now, updatedAt: now,
+            });
+            inv.addItem(char.id, 'item-zone-kit', 1);
+            inv.setStorageZone(char.id, 'item-zone-kit', 'pack');
+            // Airship: left-back storage → Stored / Elsewhere.
+            itemRepo.create({
+                id: 'item-zone-cache', name: 'Trail Rations', type: 'consumable',
+                weight: 2, value: 30,
+                properties: { subType: 'Food', burden: 2 },
+                createdAt: now, updatedAt: now,
+            });
+            inv.addItem(char.id, 'item-zone-cache', 1);
+            inv.setStorageZone(char.id, 'item-zone-cache', 'airship');
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'gear',
+            }, ctx)).content[0].text);
+            const fields = parsed.discordSheet.embeds[0].fields;
+            const byPrefix = (prefix: string) =>
+                fields.find((f: any) => f.name.startsWith(prefix)).value;
+
+            expect(byPrefix('⚔️ Combat Loadout')).toContain('Iron Shortsword B1');
+            expect(byPrefix('⚔️ Combat Loadout')).toContain('Combat Burden: 1');
+            // Backpack: tools x2 (B1 each) + the stored kit at 0 Burden.
+            const backpack = byPrefix('🎒 Backpack');
+            expect(backpack).toContain("Thieves' Tools x2 B1");
+            expect(backpack).toContain('Adventurer Kit');
+            expect(backpack).toContain('Burden: 2');
+            // Airship items leave the person → Stored / Elsewhere.
+            expect(byPrefix('📦 Stored / Elsewhere')).toContain('Trail Rations B2');
+            expect(byPrefix('📦 Stored / Elsewhere')).toContain('Burden: 2');
+            // Totals: 1 combat + 2 pack + 0 kit + 2 airship; Clim 10+50+100+30.
+            expect(byPrefix('📊 Totals')).toContain('Combat Burden: 1 / 10');
+            expect(byPrefix('📊 Totals')).toContain('Total Burden: 5');
+            expect(byPrefix('📊 Totals')).toContain('Inventory Clim Value: 190');
+            expect(parsed.discordSheet.data.gearTotals).toMatchObject({
+                combatBurden: 1, totalBurden: 5, climValue: 190, burdenLimit: 10,
+            });
+            expect(parsed.summary).toContain('Combat Burden 1/10');
         });
 
         it('renders active injuries on the injuries tab', async () => {

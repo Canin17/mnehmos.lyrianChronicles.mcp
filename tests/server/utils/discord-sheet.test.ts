@@ -3,8 +3,8 @@
  * Covers the 9 tabs, the pinned header, HP-ratio colors, the showAll
  * toggle, customId round-trip/bounds, sheet-style Class Level display
  * (internalLevel + 1, Mastered = 8/8), the button row (no Private Copy),
- * the abilities/crafting tabs (Chunk A3), and every Discord length
- * limit under fat fixtures.
+ * the abilities/crafting tabs (Chunk A3), the gear tab (Chunk A4), and
+ * every Discord length limit under fat fixtures.
  */
 import {
     buildDiscordSheetPayload,
@@ -57,9 +57,9 @@ const CHARACTER: DiscordSheetCharacter = {
     background: 'Soldier',
     alignment: 'lawful_good',
     gear: [
-        { name: 'Iron Shortsword', quantity: 1, equipped: true, slot: 'mainhand' },
-        { name: 'Rations', quantity: 3 },
-        { name: 'Healing Salve', quantity: 2, storageZone: 'pack' },
+        { name: 'Iron Shortsword', quantity: 1, equipped: true, slot: 'mainhand', burden: 1, value: 150 },
+        { name: 'Rations', quantity: 3, burden: 1, value: 5 },
+        { name: 'Healing Salve', quantity: 2, storageZone: 'pack', burden: 1, value: 25 },
     ],
 };
 
@@ -522,13 +522,63 @@ describe('skills tab', () => {
 });
 
 describe('gear tab', () => {
-    it('lists equipment with equipped items first', () => {
+    it('groups the combat loadout with per-item burden and a subtotal', () => {
         const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'gear' });
-        const value = fieldByName(payload, 'Equipment').value;
+        const value = fieldByName(payload, '⚔️ Combat Loadout (2)').value;
+        // Equipped first; the carried order is preserved otherwise.
         expect(value.indexOf('Iron Shortsword')).toBeLessThan(value.indexOf('Rations'));
-        expect(value).toContain('Iron Shortsword [mainhand]');
-        expect(value).toContain('Rations x3');
-        expect(value).toContain('Healing Salve x2 (pack)');
+        expect(value).toContain('Iron Shortsword [mainhand] B1');
+        expect(value).toContain('Rations x3 B1');
+        expect(value).toContain('Combat Burden: 4');
+    });
+
+    it('groups each container zone into its own field with a subtotal', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'gear' });
+        const value = fieldByName(payload, '🎒 Backpack (1)').value;
+        expect(value).toContain('Healing Salve x2 B1');
+        expect(value).toContain('Burden: 2');
+    });
+
+    it('labels custom container zones and routes airship to Stored / Elsewhere', () => {
+        const payload = build({
+            ...CHARACTER,
+            gear: [
+                { name: 'Elixir', quantity: 1, storageZone: 'alchemy_rig', burden: 1, value: 30 },
+                { name: 'Rope', quantity: 2, storageZone: 'airship', burden: 1, value: 1 },
+                { name: 'Torch', quantity: 1, storageZone: 'mount', burden: 1, value: 2 },
+            ],
+        }, DERIVED, CLASS_PROGRESS, { view: 'gear' });
+        expect(fieldByName(payload, '🎒 Alchemy Rig (1)').value).toContain('Elixir B1');
+        expect(fieldByName(payload, '🎒 Saddlebags (1)').value).toContain('Torch B1');
+        const elsewhere = fieldByName(payload, '📦 Stored / Elsewhere (1)').value;
+        expect(elsewhere).toContain('Rope x2 B1');
+        expect(elsewhere).toContain('Burden: 2');
+    });
+
+    it('totals combat vs total burden, the limit and the Clim value', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'gear' });
+        const totals = fieldByName(payload, '📊 Totals').value;
+        expect(totals).toContain('Combat Burden: 4 / 10');
+        expect(totals).toContain('Total Burden: 6');
+        expect(totals).toContain('Inventory Clim Value: 215');
+    });
+
+    it('omits the limit segment when derivedStats carries none', () => {
+        const payload = build(CHARACTER, {}, CLASS_PROGRESS, { view: 'gear' });
+        const totals = fieldByName(payload, '📊 Totals').value;
+        expect(totals).toContain('Combat Burden: 4');
+        expect(totals).not.toContain('/');
+    });
+
+    it('mirrors the gear totals in the structured data', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'gear' });
+        expect(payload.data.gearCount).toBe(3);
+        expect(payload.data.gearTotals).toMatchObject({
+            combatBurden: 4,
+            totalBurden: 6,
+            climValue: 215,
+            burdenLimit: 10,
+        });
     });
 
     it('says so when empty', () => {
@@ -538,7 +588,34 @@ describe('gear tab', () => {
             CLASS_PROGRESS,
             { view: 'gear' },
         );
-        expect(fieldByName(payload, 'Equipment').value).toContain('Empty');
+        expect(fieldByName(payload, '🎒 Gear').value).toContain('Empty');
+        expect(payload.data.gearTotals).toMatchObject({
+            combatBurden: 0,
+            totalBurden: 0,
+            climValue: 0,
+        });
+    });
+
+    it('collapses a fat container to a count line and keeps subtotals exact', () => {
+        const fatGear = Array.from({ length: 40 }, (_, i) => ({
+            name: `Bag Item ${i} ${'X'.repeat(30)}`,
+            quantity: 1,
+            storageZone: 'backpack',
+            burden: 1,
+            value: 100,
+        }));
+        const payload = build(
+            { ...CHARACTER, gear: fatGear },
+            DERIVED,
+            CLASS_PROGRESS,
+            { view: 'gear' },
+        );
+        const value = fieldByName(payload, '🎒 Backpack (40)').value;
+        expect(value.length).toBeLessThanOrEqual(DISCORD_LIMITS.fieldValue);
+        expect(value).toMatch(/\.\.\. \(\+\d+ more\)/);
+        // The subtotal counts every item, shown or collapsed.
+        expect(value).toContain('Burden: 40');
+        expect(fieldsOf(payload).length).toBeLessThanOrEqual(DISCORD_LIMITS.embedFields);
     });
 });
 

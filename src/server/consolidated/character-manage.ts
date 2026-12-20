@@ -63,6 +63,7 @@ import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js'
 import { extractEquippedArmorLoadout } from '../../engine/lyrian/armor.js';
 import { evaluateAstraExposure, getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
 import { validateSkillAllocation } from '../../engine/lyrian/skill-caps.js';
+import { isLyrianKit, resolveLyrianBurden } from '../../engine/lyrian/burden.js';
 import {
     LyrianProgressionService,
     LyrianBreakthroughNotFoundError,
@@ -1780,7 +1781,15 @@ function summarizeDiscordSheet(payload: DiscordSheetPayload): string {
     if (d.injuries.count > 0) {
         lines.push(`Injuries: ${d.injuries.items.map((i) => i.name).join(', ')}`);
     }
-    lines.push(`Gear: ${d.gearCount} item(s)`);
+    // Chunk A4: the gear digest carries the tab's headline numbers —
+    // Combat Burden vs limit, Total Burden and the Inventory Clim value.
+    const gt = d.gearTotals;
+    lines.push(
+        `Gear: ${d.gearCount} item(s)` +
+        (d.gearCount > 0 && gt
+            ? ` — Combat Burden ${gt.combatBurden}${gt.burdenLimit !== undefined ? `/${gt.burdenLimit}` : ''}, Total Burden ${gt.totalBurden}, Clim ${gt.climValue}`
+            : ''),
+    );
     return lines.join('\n');
 }
 
@@ -1802,13 +1811,23 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
     const classProgress = classRepo.getClasses(character.id);
     const gear: DiscordSheetGearItem[] = new InventoryRepository(db)
         .getInventoryWithDetails(character.id)
-        .items.map((row) => ({
-            name: row.item.name,
-            quantity: row.quantity,
-            equipped: row.equipped,
-            slot: row.slot,
-            storageZone: row.storageZone,
-        }));
+        .items.map((row) => {
+            // Chunk A4: resolve per-item Burden with the engine's own math
+            // (explicit → canonical → weight; a stored kit counts 0 until
+            // retrieved, RB L1386-88) and carry the Clim cost (items.value)
+            // for the tab's Inventory Clim Value total.
+            const storedKit =
+                isLyrianKit(row.item) && row.storageZone !== 'combat';
+            return {
+                name: row.item.name,
+                quantity: row.quantity,
+                equipped: row.equipped,
+                slot: row.slot,
+                storageZone: row.storageZone,
+                burden: storedKit ? 0 : resolveLyrianBurden(row.item),
+                value: row.item.value,
+            };
+        });
 
     const discordSheet = buildDiscordSheetPayload(
         {
