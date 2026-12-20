@@ -1,8 +1,12 @@
 /**
- * EVENT INBOX REPOSITORY
- * 
- * Manages the event queue for "autonomous" NPC actions.
- * Events are pushed by internal systems and polled by the frontend.
+ * EVENT INBOX REPOSITORY — `event_inbox` table.
+ *
+ * Durable, polled notification queue for the frontend/agent: producers push
+ * rows (e.g. `npc_action` events from `invokeAgent`; `world`/`combat` pubsub
+ * events via `registerEventInboxBridge` in src/server/events.ts), consumers
+ * claim them with the `poll_events` tool. Unlike `event_logs` (domain record)
+ * and `audit_logs` (tool-call buffer), rows are transient: consumed/expired
+ * events are cleanup material, not history. See docs/ADR-007-internal-pubsub-listener-policy.md.
  */
 
 import Database from 'better-sqlite3';
