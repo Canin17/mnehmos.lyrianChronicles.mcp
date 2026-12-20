@@ -249,7 +249,9 @@ describe('seedTheWebOfLies', () => {
         const scene6Se = scene6.skill_encounter;
         const skillRec = new SkillEncounterRepository(db()).getSkillEncounter('great-escape')!;
         expect(skillRec.name).toBe(scene6Se.name);
-        expect(skillRec.status).toBe('active');
+        // Seeded as a paused scene template (Turn-0 guard): the first engine
+        // write re-derives status from the Events.
+        expect(skillRec.status).toBe('paused');
         expect(skillRec.state.events[0].name).toBe(scene6Se.event.name);
         // Mechanical form of "Hit Points: 7 (2 players, +1 per additional
         // player)": 4 players → 7 + 1*(4-2) = 9. Hazard Counter 3 (failed
@@ -270,6 +272,7 @@ describe('seedTheWebOfLies', () => {
         expect(skillRec.state.description).toContain('Character Injuries Table');
         expect(skillRec.state.description).toContain('NOOOOO!');
         expect(skillRec.state.description).toContain('Event HP: 9');
+        expect(skillRec.state.description).toContain('do not start until its scene is reached');
 
         // ── Quests — 200 EXP advancement + 1,000 Clim maximum ────────────────
         const questRepo = new QuestRepository(db());
@@ -316,6 +319,22 @@ describe('seedTheWebOfLies', () => {
 
         // ── Catalog cross-check ──────────────────────────────────────────────
         expect(getLyrianCatalog().provenance.rulesVersion).toBe('0.13.3');
+    });
+
+    it('orders listRecent() Scene 1 first and keeps the previousSceneId chain (Turn-0 fix)', async () => {
+        const boot = loadBootstrap();
+        await seedTheWebOfLies(undefined, { log: false });
+        const sceneRepo = new SceneRepository(db());
+        // listRecent() is ORDER BY created_at DESC. The seeder stamps Scene 1
+        // as the NEWEST scene so the Turn-0 AI DM context window surfaces the
+        // opening scene first instead of the climax.
+        const ordered = [...boot.scenes].sort((a: any, b: any) => a.order - b.order);
+        const recent = sceneRepo.listRecent(WORLD_ID, ordered.length);
+        expect(recent.map(s => s.id)).toEqual(ordered.map((s: any) => s.id));
+        // The timestamp flip must not disturb the chain: 1 -> 2 -> ... -> N.
+        for (let i = 1; i < ordered.length; i++) {
+            expect(sceneRepo.findById(ordered[i].id)!.previousSceneId).toBe(ordered[i - 1].id);
+        }
     });
 
     it('seeds the Great Escape participant slots from the partySize option', async () => {

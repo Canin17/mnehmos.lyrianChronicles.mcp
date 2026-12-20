@@ -1101,7 +1101,7 @@ async function seedSkillEncounters(
     for (const sceneId of SKILL_ENCOUNTER_SCENE_IDS) {
         const scene = boot.scenes.find(s => s.id === sceneId);
         const se = scene?.skill_encounter;
-        if (!se) throw new Error(`Scene "${sceneId}" carries no skill_encounter block`);
+        if (!scene || !se) throw new Error(`Scene "${sceneId}" carries no skill_encounter block`);
         skillEncounterIds.push(se.id);
         if (skillRepo.getSkillEncounter(se.id)) {
             log(`skill encounter ${se.id}: skipped`);
@@ -1112,7 +1112,10 @@ async function seedSkillEncounters(
             encounterId: se.id,
             name: se.name,
             worldId,
-            description: buildSkillEncounterDescription(se, partySize),
+            description: `${buildSkillEncounterDescription(se, partySize)}\n\n` +
+                // Turn-0 guard: the GM must not run the encounter before its scene.
+                `Scene-specific template: do not start until its scene is reached ` +
+                `(Scene ${scene.order}: ${scene.name}).`,
             participants: partySlots(se.id, partySize),
             events: [{
                 id: se.id,
@@ -1134,7 +1137,11 @@ async function seedSkillEncounters(
         if (!skillRepo.getSkillEncounter(se.id)) {
             throw new Error(`skill_manage encounter_create produced no record "${se.id}"`);
         }
-        log(`skill encounter ${se.id}: created (HP ${skillEncounterEventHp(se, partySize)}, hazard ${se.event.hazard_counter})`);
+        // Turn-0 guard: keep the template paused until the GM reaches its
+        // scene (mirrors the combat-encounter pause); the first engine write
+        // re-derives status from the Events.
+        skillRepo.pauseSkillEncounter(se.id);
+        log(`skill encounter ${se.id}: created (paused; HP ${skillEncounterEventHp(se, partySize)}, hazard ${se.event.hazard_counter})`);
     }
     return skillEncounterIds;
 }
@@ -1324,8 +1331,10 @@ function seedScenes(
             engineState: buildSceneEngineState(scene, npcIdToCharId),
             participants: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
             previousSceneId,
-            // Staggered deterministic timestamps keep listRecent ordering.
-            createdAt: new Date(Date.parse(ts) + scene.order * 60_000).toISOString(),
+            // Staggered deterministic timestamps: Scene 1 gets the NEWEST
+            // created_at so listRecent() (ORDER BY created_at DESC) surfaces
+            // the opening scene first on Turn 0 instead of the climax.
+            createdAt: new Date(Date.parse(ts) - scene.order * 60_000).toISOString(),
         });
         previousSceneId = scene.id;
         log(`scene ${scene.name}: created (${scene.id})`);

@@ -1103,14 +1103,18 @@ async function seedSkillEncounter(
         log(`skill encounter ${SKILL_ENCOUNTER_ID}: skipped`);
         return SKILL_ENCOUNTER_ID;
     }
-    const se = boot.scenes.find(s => s.skill_encounter)?.skill_encounter;
-    if (!se) throw new Error('Bootstrap scenes carry no skill_encounter block');
+    const scene = boot.scenes.find(s => s.skill_encounter);
+    const se = scene?.skill_encounter;
+    if (!scene || !se) throw new Error('Bootstrap scenes carry no skill_encounter block');
     await handleSkillManage({
         action: 'encounter_create',
         encounterId: SKILL_ENCOUNTER_ID,
         name: se.name,
         worldId,
-        description: buildBombPuzzleDescription(se),
+        description: `${buildBombPuzzleDescription(se)}\n\n` +
+            // Turn-0 guard: the DM must not run the encounter before its scene.
+            `Scene-specific template: do not start until its scene is reached ` +
+            `(Scene ${scene.order}: ${scene.name}).`,
         participants: partySlots(partySize),
         events: [bombPuzzleEvent(se)],
         seed: 'skywrecked-heist-bomb-puzzle',
@@ -1118,7 +1122,11 @@ async function seedSkillEncounter(
     if (!skillRepo.getSkillEncounter(SKILL_ENCOUNTER_ID)) {
         throw new Error(`skill_manage encounter_create produced no record "${SKILL_ENCOUNTER_ID}"`);
     }
-    log(`skill encounter ${SKILL_ENCOUNTER_ID}: created (HP ${se.event.hp.successes_required} successes, hazard ${se.event.hazard_counter}, DC ${se.event.dc})`);
+    // Turn-0 guard: keep the template paused until the GM reaches its scene
+    // (mirrors the combat-encounter pause); the first engine write
+    // re-derives status from the Events.
+    skillRepo.pauseSkillEncounter(SKILL_ENCOUNTER_ID);
+    log(`skill encounter ${SKILL_ENCOUNTER_ID}: created (paused; HP ${se.event.hp.successes_required} successes, hazard ${se.event.hazard_counter}, DC ${se.event.dc})`);
     return SKILL_ENCOUNTER_ID;
 }
 
@@ -1289,8 +1297,10 @@ function seedScenes(
             engineState: buildSceneEngineState(scene, npcIdToCharId),
             participants: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
             previousSceneId,
-            // Staggered deterministic timestamps keep listRecent ordering.
-            createdAt: new Date(Date.parse(ts) + scene.order * 60_000).toISOString(),
+            // Staggered deterministic timestamps: Scene 1 gets the NEWEST
+            // created_at so listRecent() (ORDER BY created_at DESC) surfaces
+            // the opening scene first on Turn 0 instead of the climax.
+            createdAt: new Date(Date.parse(ts) - scene.order * 60_000).toISOString(),
         });
         previousSceneId = scene.id;
         log(`scene ${scene.name}: created (${scene.id})`);
