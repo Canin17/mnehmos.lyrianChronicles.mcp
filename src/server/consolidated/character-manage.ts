@@ -53,7 +53,7 @@ import {
     type LyrianStatBonuses,
 } from '../../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
-import { getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
+import { evaluateAstraExposure, getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
 import { validateSkillAllocation } from '../../engine/lyrian/skill-caps.js';
 import {
     LyrianProgressionService,
@@ -76,7 +76,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -377,6 +377,17 @@ const GrantElementalMasterySchema = z.object({
     action: z.literal('grant_elemental_mastery'),
     characterId: z.string().describe('Character ID gaining the elemental mastery'),
     element: z.string().describe('Element mastered: fire | water | earth | wind | lightning | frost | arcane | holy | dark (case-insensitive; "ice" aliases frost per Ryujin\'s Mastery). Idempotent — re-granting a held element is a no-op.'),
+});
+
+const EvaluateAstraExposureSchema = z.object({
+    action: z.literal('evaluate_astra_exposure'),
+    characterId: z.string().describe('Character ID to evaluate Astra exposure for'),
+    areaAstraLevel: z.number().int().min(0)
+        .describe('Astra level of the area the character is in (or the astra level an effect directly imposes)'),
+    apply: z.boolean().optional().default(true)
+        .describe('Persist astraCorruptionLevel = the resolved stage on the character (default true); false = dry-run evaluation only'),
+    clear: z.boolean().optional()
+        .describe('Reset astraCorruptionLevel to 0 and clear the stage-7 Fiend marker (leaving the area / cured / GM override)'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1600,6 +1611,114 @@ async function handleGrantElementalMastery(args: z.infer<typeof GrantElementalMa
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN ASTRA CORRUPTION EXPOSURE (P9.3)
+// ═══════════════════════════════════════════════════════════════════════════
+// Canon: rulebook-0.13.3.md § "Astra corruption:" (L1660-1665). The pure
+// engine (astra-corruption.ts) owns the rules — astra resistance = Spirit
+// Core / 500 rounded down, level difference = area astra level − resistance
+// mapped 1:1 onto the 8-row "Level difference" table, cumulative mechanical
+// effects per stage. This handler wires the action: evaluate the exposure,
+// persist the resolved stage (apply, default true), record the stage-7
+// 'Fiend' marker ("The character is lost and is replaced by a Fiend") and
+// clear it on reset/cure. The 'Fiend' condition mirrors the stage; all
+// persistence runs inside the call's Unit-of-Work (characters table, one
+// writer: CharacterRepository).
+
+async function handleEvaluateAstraExposure(args: z.infer<typeof EvaluateAstraExposureSchema>): Promise<object> {
+    const { characterRepo } = ensureDb();
+    const character = characterRepo.findById(args.characterId);
+    if (!character) {
+        throw new Error(`Character ${args.characterId} not found`);
+    }
+
+    const apply = args.apply !== false;
+    const clear = args.clear === true;
+    const previousStage = character.astraCorruptionLevel ?? 0;
+    const spiritCore = character.spiritCore ?? 0;
+
+    // "A player's astra resistance is equal to their Spirit Core / 500
+    // rounded down." clear: true — leaving the area / cured / GM override —
+    // resolves the stage back to 0.
+    const exposure = evaluateAstraExposure({
+        areaAstraLevel: args.areaAstraLevel,
+        spiritCore,
+        currentStage: previousStage,
+    });
+    const stage = clear ? 0 : exposure.stage;
+    const effects = getAstraCorruptionEffects(stage);
+    const stageChange = stage - previousStage;
+
+    if (apply) {
+        const updateData: Record<string, unknown> = { astraCorruptionLevel: stage };
+        const conditions = character.conditions ?? [];
+        const hasFiend = conditions.some((condition) => condition.name.trim().toLowerCase() === 'fiend');
+        if (stage === 7 && !hasFiend) {
+            updateData.conditions = [...conditions, { name: 'Fiend', source: 'Astra Corruption stage 7' }];
+        } else if (stage !== 7 && hasFiend) {
+            updateData.conditions = conditions.filter((condition) => condition.name.trim().toLowerCase() !== 'fiend');
+        }
+        const updated = characterRepo.update(args.characterId, updateData);
+        if (!updated) {
+            throw new Error(`Failed to update character: ${args.characterId}`);
+        }
+    }
+
+    const response: Record<string, unknown> = {
+        success: true,
+        characterId: character.id,
+        character: { id: character.id, name: character.name },
+        spiritCore,
+        astraResistance: exposure.astraResistance,
+        areaAstraLevel: args.areaAstraLevel,
+        levelDifference: args.areaAstraLevel - exposure.astraResistance,
+        previousStage,
+        stage,
+        stageChange,
+        worsened: stageChange > 0,
+        applied: apply,
+        cleared: clear,
+        // Verbatim rulebook strings for the resolved stage's table row.
+        symptoms: {
+            physical: effects.physicalSymptoms,
+            mental: effects.mentalSymptoms,
+            gameplay: effects.gameplayEffects,
+        },
+        mechanicalEffects: {
+            mainStatPenalty: effects.primaryStatPenalty,
+            autoFailPerception: effects.autoFailPerception,
+            fullMoveTrueDamage: effects.fullMoveTrueDamage,
+            cannotDisengage: !effects.canDisengage,
+            inflictsWeakened: effects.weakened,
+            forcedClosestEnemy: effects.forcedClosestEnemy,
+            autoFailReason: effects.autoFailReason,
+            dropsHeldItemsEndOfTurn: effects.dropHeldItemsEndOfTurn,
+            speedHalved: effects.movementSpeedHalved,
+            attacksClosestCreature: effects.forcedClosestCreatureAttack,
+            transformedIntoFiend: effects.transformedIntoFiend,
+        },
+        // Derived stats at the resolved stage — the persisted sheet on apply,
+        // the projection on dry-run (P3.8 recompute-on-read mapping).
+        updatedDerivedStats: computeLyrianSheetDerivedStats({
+            ...character,
+            astraCorruptionLevel: stage,
+        }),
+        message: clear
+            ? `Astra Corruption cleared — stage reset from ${previousStage} to 0.`
+            : apply
+                ? (stage === 7
+                    ? `Astra Corruption stage 7 applied — ${character.name} is lost and replaced by a Fiend.`
+                    : `Astra Corruption applied: stage ${stage} (level difference ${args.areaAstraLevel - exposure.astraResistance}).`)
+                : `Astra exposure evaluated: stage ${stage} (level difference ${args.areaAstraLevel - exposure.astraResistance}). apply: true persists it.`,
+    };
+    if (stage === 7) {
+        response.fiendTransformationWarning = apply
+            ? 'Stage 7 — "The character is lost and is replaced by a Fiend." The \'Fiend\' marker has been recorded on the character.'
+            : 'Stage 7 — "The character is lost and is replaced by a Fiend." Dry-run: apply: true records the \'Fiend\' marker.';
+    }
+    return response;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // LYRIAN DERIVED STATS FROM PERSISTED STATE (P3.8)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1750,6 +1869,12 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleGrantElementalMastery,
         aliases: ['elemental_mastery', 'grant_mastery', 'mastery'],
         description: 'Grant Elemental Mastery (fire|water|earth|wind|lightning|frost|arcane|holy|dark): channeling weapons + minor elemental effects; idempotent'
+    },
+    evaluate_astra_exposure: {
+        schema: EvaluateAstraExposureSchema,
+        handler: handleEvaluateAstraExposure,
+        aliases: ['astra_exposure', 'apply_astra_corruption'],
+        description: 'Evaluate Astra Corruption exposure for an area astra level (resistance = Spirit Core / 500); apply (default) persists the resolved stage, clear resets to 0'
     }
 };
 
@@ -1860,8 +1985,21 @@ export const CharacterManageTool = {
   use it with channeling weapons" + minor out-of-combat elemental effects (§ Elemental
   Mastery). Idempotent; feeds class requirements ("Wind mastered") and wand damage types.
 
+🌌 LYRIAN ASTRA CORRUPTION (v0.13.3):
+- evaluate_astra_exposure — Astra resistance = Spirit Core / 500 rounded down;
+  level difference = area astra level − resistance maps 1:1 onto the 8-row
+  "Level difference" table (stages 0-7, cumulative: stage 2+ all main stats -1,
+  stage 3+ auto-fail Perception + 1d6 true damage on full movement + no
+  disengage, stage 4+ Weakened + closest-enemy targeting + auto-fail Reason,
+  stage 5+ dropped held items at end of turn + halved speed, stage 6+ forced
+  closest-creature attacks, stage 7 the character is lost and replaced by a
+  Fiend). apply: true (default) persists astraCorruptionLevel = stage and
+  records the 'Fiend' marker at stage 7; apply: false dry-runs (full report,
+  nothing persisted). clear: true resets corruption to 0 (leaving the area /
+  cured / GM override) and clears the marker.
+
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1952,6 +2090,11 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         // here too for the same withSession stripping reason as the fields above.
         points: z.number().int().optional(),
         element: z.string().optional(),
+        // Lyrian Astra Corruption exposure fields (P9.3) — declared here too
+        // for the same withSession stripping reason as the fields above.
+        areaAstraLevel: z.number().int().optional(),
+        apply: z.boolean().optional(),
+        clear: z.boolean().optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -2278,6 +2421,46 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 'Masteries': (data.elementalMasteries ?? []).join(', ') || 'none',
             });
             output += RichFormatter.alert(data.message || 'Elemental mastery granted', 'success');
+        } else if (action === 'evaluate_astra_exposure' || action === 'astra_exposure' || action === 'apply_astra_corruption') {
+            output = RichFormatter.header(`Astra Exposure: ${data.character?.name ?? 'Character'}`, '🌌');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'Spirit Core': data.spiritCore,
+                'Astra Resistance': data.astraResistance,
+                'Area Astra Level': data.areaAstraLevel,
+                'Level Difference': data.levelDifference,
+                'Previous Stage': data.previousStage,
+                'Stage': `${data.stage ?? 0}/7`,
+                'Mode': data.cleared ? 'cleared (reset to 0)' : data.applied ? 'applied' : 'dry-run',
+            });
+            if (data.symptoms) {
+                output += RichFormatter.section('Symptoms');
+                output += RichFormatter.list([
+                    `Physical: ${data.symptoms.physical}`,
+                    `Mental: ${data.symptoms.mental}`,
+                    `Gameplay: ${data.symptoms.gameplay}`,
+                ]);
+            }
+            const astraEffects = data.mechanicalEffects ?? {};
+            const effectLines = [
+                astraEffects.mainStatPenalty !== 0 ? `Main stats ${astraEffects.mainStatPenalty}` : null,
+                astraEffects.autoFailPerception ? 'Auto-fail Perception checks' : null,
+                astraEffects.fullMoveTrueDamage ? '1d6 true damage on full movement' : null,
+                astraEffects.cannotDisengage ? 'Cannot disengage' : null,
+                astraEffects.inflictsWeakened ? 'Weakened (max AP 2 / max RP 1)' : null,
+                astraEffects.forcedClosestEnemy ? 'Forced closest-enemy targeting' : null,
+                astraEffects.autoFailReason ? 'Auto-fail Reason checks' : null,
+                astraEffects.dropsHeldItemsEndOfTurn ? 'Drops held items at end of turn' : null,
+                astraEffects.speedHalved ? 'Movement speed halved' : null,
+                astraEffects.attacksClosestCreature ? 'Attacks closest creature' : null,
+                astraEffects.transformedIntoFiend ? 'Transformed into a Fiend' : null,
+            ].filter((line): line is string => line !== null);
+            output += RichFormatter.section('Mechanical Effects');
+            output += effectLines.length ? RichFormatter.list(effectLines) : '*None*\n';
+            if (data.fiendTransformationWarning) {
+                output += RichFormatter.alert(data.fiendTransformationWarning, 'warning');
+            }
+            output += RichFormatter.alert(data.message || 'Astra exposure evaluated', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');
