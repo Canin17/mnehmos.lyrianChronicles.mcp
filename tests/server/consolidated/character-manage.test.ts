@@ -1,6 +1,10 @@
 import { handleCharacterManage, CharacterManageTool } from '../../../src/server/consolidated/character-manage.js';
 import { getDb, closeDb } from '../../../src/storage/index.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
+import { ClassProgressionRepo } from '../../../src/storage/repos/class-progression.repo.js';
+import { ItemRepository } from '../../../src/storage/repos/item.repo.js';
+import { InventoryRepository } from '../../../src/storage/repos/inventory.repo.js';
+import { DISCORD_SHEET_VIEWS, DISCORD_SHEET_VIEW_META } from '../../../src/server/utils/discord-sheet.js';
 import { randomUUID } from 'crypto';
 
 /**
@@ -43,6 +47,7 @@ describe('character_manage consolidated tool', () => {
             expect(CharacterManageTool.description).toContain('delete');
             expect(CharacterManageTool.description).toContain('add_xp');
             expect(CharacterManageTool.description).toContain('level_up');
+            expect(CharacterManageTool.description).toContain('discord_sheet');
         });
 
         it('documents class-aware spell choices and exposes the D&D level range', () => {
@@ -773,6 +778,261 @@ describe('character_manage consolidated tool', () => {
             const parsed = extractJson(result.content[0].text);
             expect(parsed.error).toBe(true);
             expect(parsed.message).toContain('not found');
+        });
+    });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // Discord sheet (Chunk A2) — read-only character_manage:discord_sheet
+    // ═══════════════════════════════════════════════════════════════════════
+    describe('action: discord_sheet', () => {
+        /** A persisted Lyrian character with trained skills, background and alignment. */
+        async function seedSheetCharacter(name = 'Sheet Tester') {
+            const result = await handleCharacterManage({
+                action: 'create',
+                name,
+                primaryRace: 'chimera',
+                mainStats: { power: 4, focus: 3, agility: 5, toughness: 4 },
+                subStats: { fitness: 5, cunning: 4, reason: 3, awareness: 2, presence: 1 },
+                skills: { athletics: 2, perception: 3 },
+                background: 'Soldier of Fort Caen',
+                alignment: 'neutral',
+            }, ctx);
+            const data = extractJson(result.content[0].text);
+            expect(data.success).toBe(true);
+            return data;
+        }
+
+        it('builds the default overview payload with summary + structured discordSheet', async () => {
+            const char = await seedSheetCharacter('Sheet Tester');
+            const result = await handleCharacterManage({
+                action: 'discord_sheet',
+                characterId: char.id,
+            }, ctx);
+
+            expect(result.isError).toBeUndefined();
+            const parsed = extractJson(result.content[0].text);
+            expect(parsed.success).toBe(true);
+            expect(parsed.characterId).toBe(char.id);
+            expect(parsed.name).toBe('Sheet Tester');
+            expect(parsed.view).toBe('overview');
+            expect(parsed.showAllSkills).toBe(false);
+            expect(parsed.inActiveEncounter).toBe(false);
+
+            const sheet = parsed.discordSheet;
+            expect(sheet.embeds).toHaveLength(1);
+            expect(sheet.embeds[0].title).toBe('Sheet Tester — Overview');
+            expect(sheet.embeds[0].description).toContain('Sheet Tester');
+            // Race renders as the display name (Chimera), not the stored slug
+            expect(sheet.embeds[0].description).toContain('· Chimera');
+            expect(sheet.components).toHaveLength(2);
+            expect(sheet.components[0].components[0].custom_id)
+                .toBe(`lyrian_sheet:${char.id}:overview:0`);
+            expect(sheet.data.characterId).toBe(char.id);
+            expect(sheet.data.view).toBe('overview');
+            expect(sheet.data.showAll).toBe(false);
+            expect(sheet.data.identity.name).toBe('Sheet Tester');
+
+            // LLM-safe summary mirrors the pinned header + digest
+            expect(parsed.summary).toContain('Sheet Tester');
+            expect(parsed.summary).toContain('overview tab');
+            expect(parsed.summary).toContain('Spirit Core');
+            expect(parsed.summary).toContain('Gear: 0 item(s)');
+
+            // The rich-formatter branch renders the digest for the LLM
+            // (RichFormatter.header upper-cases the title)
+            expect(result.content[0].text).toContain('DISCORD SHEET: SHEET TESTER');
+        });
+
+        it('builds every view without throwing', async () => {
+            const char = await seedSheetCharacter('View Tester');
+            for (const view of DISCORD_SHEET_VIEWS) {
+                const result = await handleCharacterManage({
+                    action: 'discord_sheet',
+                    characterId: char.id,
+                    view,
+                }, ctx);
+
+                const parsed = extractJson(result.content[0].text);
+                expect(parsed.view).toBe(view);
+                expect(parsed.discordSheet.data.view).toBe(view);
+                expect(parsed.discordSheet.embeds[0].title)
+                    .toContain(DISCORD_SHEET_VIEW_META[view].label);
+                expect(parsed.discordSheet.components[0].components[0].custom_id)
+                    .toBe(`lyrian_sheet:${char.id}:${view}:0`);
+            }
+        });
+
+        it('showAllSkills: true reveals untrained skills on the skills tab', async () => {
+            const char = await seedSheetCharacter('Skill Tester');
+
+            const trained = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'skills',
+            }, ctx)).content[0].text);
+            expect(trained.showAllSkills).toBe(false);
+            const hidden = trained.discordSheet.data.skills.filter((s: any) => s.hidden);
+            expect(hidden.length).toBeGreaterThan(0);
+            const trainedFields = trained.discordSheet.embeds[0].fields
+                .map((f: any) => f.value).join('\n');
+            expect(trainedFields).toContain('Athletics');
+            expect(trainedFields).toContain('hidden)');
+
+            const all = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'skills', showAllSkills: true,
+            }, ctx)).content[0].text);
+            expect(all.showAllSkills).toBe(true);
+            expect(all.discordSheet.data.showAll).toBe(true);
+            expect(all.discordSheet.data.skills.every((s: any) => !s.hidden)).toBe(true);
+            const allFields = all.discordSheet.embeds[0].fields
+                .map((f: any) => f.value).join('\n');
+            expect(allFields).not.toContain('hidden)');
+            expect(allFields).toContain('Athletics');
+        });
+
+        it('resolves a character by name (case-insensitive) and via the "discord" alias', async () => {
+            const char = await seedSheetCharacter('Name Lookup Hero');
+            const result = await handleCharacterManage({
+                action: 'discord',
+                name: 'nAmE lOoKuP hErO',
+            }, ctx);
+
+            const parsed = extractJson(result.content[0].text);
+            expect(parsed.success).toBe(true);
+            expect(parsed.characterId).toBe(char.id);
+        });
+
+        it('errors on a missing character (bad id, bad name, no lookup key)', async () => {
+            await seedSheetCharacter('Missing Test');
+
+            const byBadId = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: randomUUID(),
+            }, ctx)).content[0].text);
+            expect(byBadId.error).toBe(true);
+            expect(byBadId.message).toContain('not found');
+
+            const byBadName = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', name: 'No Such Person',
+            }, ctx)).content[0].text);
+            expect(byBadName.error).toBe(true);
+            expect(byBadName.message).toContain('not found');
+
+            const noLookup = extractJson((await handleCharacterManage({
+                action: 'discord_sheet',
+            }, ctx)).content[0].text);
+            expect(noLookup.error).toBe(true);
+            expect(noLookup.message).toContain('requires characterId or name');
+        });
+
+        it('errors ambiguously when several characters match a name', async () => {
+            await seedSheetCharacter('Twin Hero');
+            await seedSheetCharacter('Twin Hero Too');
+            // 'Twin' matches neither name exactly — the substring fallback
+            // hits both rows, so the lookup gates on uniqueness.
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', name: 'Twin',
+            }, ctx)).content[0].text);
+            expect(parsed.error).toBe(true);
+            expect(parsed.message).toContain('Ambiguous');
+        });
+
+        it('auto-defaults to combat when the character is in an active encounter', async () => {
+            const char = await seedSheetCharacter('Combat Default');
+            const now = new Date().toISOString();
+            db.prepare(`
+                INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, created_at, updated_at)
+                VALUES (?, NULL, ?, 1, NULL, 'active', ?, ?)
+            `).run(randomUUID(), JSON.stringify([{ id: char.id, name: char.name }]), now, now);
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id,
+            }, ctx)).content[0].text);
+            expect(parsed.inActiveEncounter).toBe(true);
+            expect(parsed.view).toBe('combat');
+
+            // An explicit view wins over the auto-default
+            const explicit = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'bio',
+            }, ctx)).content[0].text);
+            expect(explicit.view).toBe('bio');
+            expect(explicit.inActiveEncounter).toBe(true);
+        });
+
+        it('renders class tracks with sheet-style Class Levels', async () => {
+            const char = await seedSheetCharacter('Class Track Hero');
+            new ClassProgressionRepo(db).unlockClass({
+                characterId: char.id, classId: 'acolyte', tier: 1,
+            });
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'classes',
+            }, ctx)).content[0].text);
+            const rows = parsed.discordSheet.data.classes;
+            expect(rows).toHaveLength(1);
+            expect(rows[0].classId).toBe('acolyte');
+            expect(rows[0].className).toBe('Acolyte');
+            expect(rows[0].internalLevel).toBe(0);
+            expect(rows[0].displayLevel).toBe(1);
+            expect(rows[0].displayMaxLevel).toBe(8);
+            expect(rows[0].mastered).toBe(false);
+            const fieldValue = parsed.discordSheet.embeds[0].fields[0].value;
+            expect(fieldValue).toContain('T1');
+            expect(fieldValue).toContain('L1/8');
+            expect(parsed.summary).toContain('Class Level 1/8');
+        });
+
+        it('lists carried gear on the gear tab', async () => {
+            const char = await seedSheetCharacter('Gear Hero');
+            const now = new Date().toISOString();
+            new ItemRepository(db).create({
+                id: 'item-sheet-test-sword',
+                name: 'Iron Shortsword',
+                type: 'weapon',
+                weight: 2,
+                value: 10,
+                createdAt: now,
+                updatedAt: now,
+            });
+            new InventoryRepository(db).addItem(char.id, 'item-sheet-test-sword', 1);
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'gear',
+            }, ctx)).content[0].text);
+            expect(parsed.discordSheet.data.gearCount).toBe(1);
+            expect(parsed.discordSheet.embeds[0].fields[0].value).toContain('Iron Shortsword');
+            expect(parsed.summary).toContain('Gear: 1 item(s)');
+        });
+
+        it('renders active injuries on the injuries tab', async () => {
+            const char = await seedSheetCharacter('Injury Hero');
+            await handleCharacterManage({
+                action: 'update',
+                characterId: char.id,
+                injuries: [{ id: randomUUID(), type: 'muscle', name: 'Pulled Muscle', effect: '-2 RP' }],
+            }, ctx);
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'injuries',
+            }, ctx)).content[0].text);
+            expect(parsed.discordSheet.data.injuries.count).toBe(1);
+            expect(parsed.discordSheet.embeds[0].fields[0].value).toContain('Pulled Muscle');
+            expect(parsed.summary).toContain('Injuries: Pulled Muscle');
+        });
+
+        it('falls back to em-dash placeholders for a legacy 5e character', async () => {
+            const legacy = extractJson((await handleCharacterManage({
+                action: 'create',
+                name: 'Legacy Hero',
+                race: 'Human',
+                class: 'Fighter',
+                level: 3,
+            }, ctx)).content[0].text);
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: legacy.id,
+            }, ctx)).content[0].text);
+            expect(parsed.success).toBe(true);
+            expect(parsed.discordSheet.embeds[0].description).toContain('HP');
+            // No AP/RP/Speed on a legacy row — the builder renders em-dashes
+            expect(parsed.discordSheet.embeds[0].description).toContain('—');
         });
     });
 });

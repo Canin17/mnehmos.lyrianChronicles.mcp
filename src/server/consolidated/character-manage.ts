@@ -19,6 +19,8 @@ import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
+import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
+import type Database from 'better-sqlite3';
 import {
     SkillProficiencySchema,
     SaveProficiencySchema,
@@ -62,6 +64,14 @@ import {
     LyrianClassNotFoundError,
     LYRIAN_SPIRIT_CORE_EXP_CAP,
 } from '../../services/lyrian-progression.service.js';
+import {
+    buildDiscordSheetPayload,
+    DISCORD_SHEET_DEFAULT_VIEW,
+    DISCORD_SHEET_VIEWS,
+    type DiscordSheetGearItem,
+    type DiscordSheetPayload,
+    type DiscordSheetView,
+} from '../utils/discord-sheet.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
 
@@ -69,7 +79,7 @@ import { RichFormatter } from '../utils/formatter.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -363,6 +373,18 @@ const EvaluateAstraExposureSchema = z.object({
         .describe('Persist astraCorruptionLevel = the resolved stage on the character (default true); false = dry-run evaluation only'),
     clear: z.boolean().optional()
         .describe('Reset astraCorruptionLevel to 0 and clear the stage-7 Fiend marker (leaving the area / cured / GM override)'),
+});
+
+const DiscordSheetSchema = z.object({
+    action: z.literal('discord_sheet'),
+    characterId: z.string().optional()
+        .describe('Character ID (preferred lookup key; wins over name when both are passed)'),
+    name: z.string().optional()
+        .describe('Character name — case-insensitive exact match, then unique substring; used when characterId is omitted'),
+    view: z.enum(DISCORD_SHEET_VIEWS).optional()
+        .describe('Sheet tab (default: overview — or combat when the character is in an active encounter)'),
+    showAllSkills: z.boolean().optional()
+        .describe('Include untrained (0-point) skills in the skills tab (default false)'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1586,6 +1608,130 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// DISCORD SHEET (read-only — Chunk A2 wires the A1 pure builder)
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Read-only active-encounter scan (same query as rest-manage's combat gate):
+ *  encounters whose token JSON carries the character id while status='active'. */
+function findActiveEncounterIdsForCharacter(db: Database.Database, characterId: string): string[] {
+    const rows = db.prepare(`
+        SELECT e.id FROM encounters e
+        JOIN json_each(e.tokens) t
+        WHERE e.status = 'active' AND json_extract(t.value, '$.id') = ?
+    `).all(characterId) as Array<{ id: string }>;
+    return rows.map(row => row.id);
+}
+
+/** characterId first, then case-insensitive name (exact, then unique substring). */
+function resolveDiscordSheetCharacter(
+    characterRepo: CharacterRepository,
+    args: { characterId?: string; name?: string },
+): Character | NPC {
+    if (args.characterId) {
+        const byId = characterRepo.findById(args.characterId);
+        if (!byId) throw new Error(`Character ${args.characterId} not found`);
+        return byId;
+    }
+    if (!args.name?.trim()) {
+        throw new Error('discord_sheet requires characterId or name');
+    }
+    const query = args.name.trim().toLowerCase();
+    const all = characterRepo.findAll();
+    const exact = all.filter((c) => c.name.toLowerCase() === query);
+    const candidates = exact.length > 0
+        ? exact
+        : all.filter((c) => c.name.toLowerCase().includes(query));
+    if (candidates.length === 0) {
+        throw new Error(`Character "${args.name}" not found`);
+    }
+    if (candidates.length > 1) {
+        throw new Error(
+            `Ambiguous character name "${args.name}" — matches: ${candidates.map((c) => c.name).join(', ')}`,
+        );
+    }
+    return candidates[0];
+}
+
+/** Compact LLM-safe digest of the built payload — mirrors the Discord render. */
+function summarizeDiscordSheet(payload: DiscordSheetPayload): string {
+    const d = payload.data;
+    const lines: string[] = [
+        `Discord sheet — ${d.identity.name} · ${d.view} tab${d.showAll ? ' · all skills' : ''}`,
+    ];
+    const header = payload.embeds[0]?.description;
+    if (header) lines.push(header);
+    for (const c of d.classes) {
+        lines.push(
+            `Class: ${c.className} T${c.tier} — Class Level ${c.displayLevel}/${c.displayMaxLevel}` +
+            (c.mastered ? ' (Mastered)' : ''),
+        );
+    }
+    const trained = d.skills.filter((s) => s.points > 0);
+    if (trained.length > 0) {
+        lines.push(`Skills: ${trained.map((s) => `${s.name} +${s.points}`).join(', ')}`);
+    }
+    if (d.injuries.count > 0) {
+        lines.push(`Injuries: ${d.injuries.items.map((i) => i.name).join(', ')}`);
+    }
+    lines.push(`Gear: ${d.gearCount} item(s)`);
+    return lines.join('\n');
+}
+
+async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const character = resolveDiscordSheetCharacter(characterRepo, args);
+
+    // Omitted view: combat when the character rides an active encounter
+    // (read-only token scan), otherwise the builder default (overview).
+    const inActiveEncounter = findActiveEncounterIdsForCharacter(db, character.id).length > 0;
+    const view: DiscordSheetView =
+        args.view ?? (inActiveEncounter ? 'combat' : DISCORD_SHEET_DEFAULT_VIEW);
+    const showAllSkills = args.showAllSkills ?? false;
+
+    // Lyrian rows recompute derived stats on read (P3.2/P3.8 pattern);
+    // legacy 5e rows fall back to the builder's em-dash placeholders.
+    const derivedStats = character.mainStats ? computeLyrianSheetDerivedStats(character) : {};
+    const classProgress = new ClassProgressionRepo(db).getClasses(character.id);
+    const gear: DiscordSheetGearItem[] = new InventoryRepository(db)
+        .getInventoryWithDetails(character.id)
+        .items.map((row) => ({
+            name: row.item.name,
+            quantity: row.quantity,
+            equipped: row.equipped,
+            slot: row.slot,
+            storageZone: row.storageZone,
+        }));
+
+    const discordSheet = buildDiscordSheetPayload(
+        {
+            ...character,
+            gear,
+            // The engine stores primaryRace as the catalog SLUG and the
+            // display name in the legacy `race` column (handleLyrianCreate);
+            // the builder's header contract (primaryRace ?? race) expects
+            // display names — feed it the race column so the embed header
+            // matches the engine's own sheet (P3.8 renders char.race).
+            primaryRace: character.race ?? character.primaryRace,
+        },
+        derivedStats,
+        classProgress,
+        { view, showAll: showAllSkills },
+    );
+
+    return {
+        success: true,
+        characterId: character.id,
+        name: character.name,
+        view,
+        showAllSkills,
+        inActiveEncounter,
+        summary: summarizeDiscordSheet(discordSheet),
+        discordSheet,
+        message: `Discord sheet built for ${character.name} (${view} tab)`,
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ACTION ROUTER
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1691,6 +1837,12 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleEvaluateAstraExposure,
         aliases: ['astra_exposure', 'apply_astra_corruption'],
         description: 'Evaluate Astra Corruption exposure for an area astra level (resistance = Spirit Core / 500); apply (default) persists the resolved stage, clear resets to 0'
+    },
+    discord_sheet: {
+        schema: DiscordSheetSchema,
+        handler: handleDiscordSheet,
+        aliases: ['discord', 'sheet'],
+        description: 'Build the Discord character-sheet payload (embeds + components + structured data) for any tab, read-only'
     }
 };
 
@@ -1749,9 +1901,19 @@ export const CharacterManageTool = {
   6. [engine close-out] The character is persisted (Unit-of-Work) and returned with its computed derived stats
 
 📜 LYRIAN SHEET READ/WRITE (v0.13.3):
-- get/update return the Lyrian fields (mainStats, subStats, spiritCore, exp, mana, skills, expertises, injuries, clim, ...) plus derivedStats recomputed on read (Evasion/Guard/Potency, AP/RP, Speed, Astra Resistance)
-- update accepts every Lyrian field; race/ancestry pairings and skill caps are engine-validated; clim mirrors into currency.clim
-- Lyrian sheets render with pure Lyrian terminology (zero AC / STR-DEX-CON / spell slots / gold)
+|- get/update return the Lyrian fields (mainStats, subStats, spiritCore, exp, mana, skills, expertises, injuries, clim, ...) plus derivedStats recomputed on read (Evasion/Guard/Potency, AP/RP, Speed, Astra Resistance)
+|- update accepts every Lyrian field; race/ancestry pairings and skill caps are engine-validated; clim mirrors into currency.clim
+|- Lyrian sheets render with pure Lyrian terminology (zero AC / STR-DEX-CON / spell slots / gold)
+
+📬 DISCORD SHEET (read-only):
+|- discord_sheet — build the Discord character-sheet payload for any tab.
+|  Lookup: characterId, or name (case-insensitive exact, then unique substring).
+|  view: overview|combat|classes|skills|gear|injuries|bio (default overview —
+|  combat auto-defaults when the character is in an active encounter).
+|  showAllSkills: true reveals untrained (0-point) skills on the skills tab.
+|  Returns a compact LLM-safe summary plus the structured discordSheet payload
+|  (embeds, components, data mirror) the Discord service renders verbatim.
+|  Never mutates the character.
 
 📜 LYRIAN CLASS UNLOCK (v0.13.3):
 - TERMINOLOGY — Lyrian characters have NO overall character level (character
@@ -1829,7 +1991,7 @@ export const CharacterManageTool = {
   cured / GM override) and clears the marker.
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -1920,6 +2082,12 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         areaAstraLevel: z.number().int().optional(),
         apply: z.boolean().optional(),
         clear: z.boolean().optional(),
+        // Discord sheet action fields (Chunk A2) — declared here too for the
+        // same withSession stripping reason as the fields above.
+        view: z.enum(DISCORD_SHEET_VIEWS).optional()
+            .describe('Discord sheet tab (discord_sheet action; default: overview — or combat in an active encounter)'),
+        showAllSkills: z.boolean().optional()
+            .describe('Include untrained (0-point) skills in the discord_sheet skills tab (default false)'),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -2276,6 +2444,27 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 output += RichFormatter.alert(data.fiendTransformationWarning, 'warning');
             }
             output += RichFormatter.alert(data.message || 'Astra exposure evaluated', 'success');
+        } else if (action === 'discord_sheet' || action === 'discord' || action === 'sheet') {
+            // Read-only Discord sheet (Chunk A2): the full payload rides the
+            // embedded CHARACTER_MANAGE JSON below; render the digest here.
+            const sheet = data.discordSheet;
+            const sheetData = sheet?.data;
+            output = RichFormatter.header(`Discord Sheet: ${data.name}`, '📬');
+            output += RichFormatter.keyValue({
+                'Character': data.name,
+                'View': data.view,
+                'Show all skills': data.showAllSkills ? 'yes' : 'no (trained only)',
+                'Active encounter': data.inActiveEncounter ? 'yes' : 'no',
+                'HP': sheetData ? `${sheetData.hp.current}/${sheetData.hp.max}` : '—',
+                'Class tracks': sheetData?.classes?.length ?? 0,
+                'Injuries': sheetData?.injuries?.count ?? 0,
+                'Gear': sheetData?.gearCount ?? 0,
+            });
+            if (data.summary) {
+                output += RichFormatter.section('Summary (LLM-safe)');
+                output += data.summary + '\n';
+            }
+            output += RichFormatter.alert(data.message || 'Discord sheet built', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');
