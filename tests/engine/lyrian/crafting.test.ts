@@ -922,6 +922,8 @@ const wikiAvailable = existsSync(RULEBOOK_PATH);
 const wikiDescribe = wikiAvailable ? describe : describe.skip;
 
 wikiDescribe('crafting verbatim canon (rulebook-0.13.3.md L1044-1094)', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!wikiAvailable) return;
   const rulebook = canon(readFileSync(RULEBOOK_PATH, 'utf8'));
 
   it('pins the 5 Crafting Dice start and the crafting check formula', () => {

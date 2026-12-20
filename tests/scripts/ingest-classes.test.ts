@@ -38,6 +38,8 @@ function readCorpusJson(name: string): unknown {
 // --- Real v0.13.3 corpus ----------------------------------------------------
 
 corpusDescribe('ingestClasses — real v0.13.3 corpus', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!corpusAvailable) return;
   const { classes, keyAbilities, warnings } = ingestClasses(SOURCE_DIR);
   const rawClasses = readCorpusJson('classes.json') as Array<Record<string, string>>;
   const rawKeyAbilities = readCorpusJson('key-abilities.json') as Array<Record<string, string>>;

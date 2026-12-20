@@ -141,6 +141,8 @@ const corpusAvailable =
 const corpusDescribe = corpusAvailable ? describe : describe.skip;
 
 corpusDescribe('ingestAbilities against the real v0.13.3 export', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!corpusAvailable) return;
   const { trueAbilities, warnings } = ingestAbilities(WIKI_RAW_DIR);
   const byName = new Map(trueAbilities.map((a) => [a.name, a]));
 

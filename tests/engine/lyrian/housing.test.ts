@@ -1009,6 +1009,8 @@ const wikiAvailable = existsSync(RULEBOOK_PATH);
 const wikiDescribe = wikiAvailable ? describe : describe.skip;
 
 wikiDescribe('verbatim canon — rulebook-0.13.3.md (Housing L1390-1478, Raising Animals L1020-1042)', () => {
+  // describe.skip still runs this callback at collection; guard the reads for CI (no wiki checkout).
+  if (!wikiAvailable) return;
   const raw = readFileSync(RULEBOOK_PATH, 'utf8');
   const lines = raw.split('\n');
   const findLine = (needle: string): string =>
