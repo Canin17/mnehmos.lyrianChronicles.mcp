@@ -39,10 +39,11 @@ function profileFromProperties(properties: Record<string, unknown>): LightSource
 }
 
 /**
- * Return the authoritative D&D light profile for an item. Open5e's pinned
- * item records carry the prose rule text, while authored items may provide a
- * structured `properties.lightSource` profile. The engine resolves either
- * into the same persisted state when the item is used.
+ * Return the authoritative light profile for an item. Authored items may
+ * carry a structured `properties.lightSource` profile (duration, bright/dim
+ * radius, shape, consumption); when absent, built-in defaults resolve the
+ * common light sources (torch, bullseye/hooded lantern) by name. Both paths
+ * resolve into the same persisted effect state when the item is used.
  */
 export function getLightSourceProfile(item: Pick<Item, 'name' | 'properties'>): LightSourceProfile | null {
     const properties = item.properties ?? {};

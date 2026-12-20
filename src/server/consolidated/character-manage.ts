@@ -19,7 +19,6 @@ import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import {
-    CharacterOriginSchema,
     SkillProficiencySchema,
     SaveProficiencySchema,
     LyrianMainStatsSchema,
@@ -133,7 +132,6 @@ const CreateSchema = z.object({
     weaponProficiencies: z.array(z.string()).optional(),
     toolProficiencies: z.array(z.string()).optional(),
     languages: z.array(z.string()).optional(),
-    origin: CharacterOriginSchema.optional(),
 
     // ── Lyrian Chronicles v0.13.3 creation (P3.7) ─────────────────────────
     // Present => the 6-step Lyrian flow (see handleLyrianCreate). All absent
@@ -205,7 +203,6 @@ const UpdateSchema = z.object({
     removeConditions: z.array(z.string()).optional(),
     background: z.string().optional(),
     alignment: z.string().optional(),
-    origin: CharacterOriginSchema.optional(),
 
     // ── Lyrian Chronicles v0.13.3 fields (P3.8) ─────────────────────────
     // Full-object replacement for stats/skills/injuries (post-creation values
@@ -245,9 +242,7 @@ const UpdateSchema = z.object({
 
 const ListSchema = z.object({
     action: z.literal('list'),
-    characterType: CharacterTypeSchema.optional(),
-    nativeToBastion: z.boolean().optional(),
-    sourceUniverse: z.string().optional()
+    characterType: CharacterTypeSchema.optional()
 });
 
 const DeleteSchema = z.object({
@@ -603,7 +598,6 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         race: race.name,
         background: args.background,
         alignment: args.alignment,
-        origin: args.origin,
         characterClass: args.class ?? 'Adventurer',
         characterType: args.characterType ?? 'pc',
         factionId: args.factionId,
@@ -733,7 +727,6 @@ export async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<
         race: raceName,
         background: args.background,
         alignment: args.alignment,
-        origin: args.origin,
         characterClass: className,
         stats,
         hp,
@@ -819,7 +812,6 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
     if (args.characterType !== undefined) updateData.characterType = args.characterType;
     if (args.background !== undefined) updateData.background = args.background;
     if (args.alignment !== undefined) updateData.alignment = args.alignment;
-    if (args.origin !== undefined) updateData.origin = args.origin;
     if (args.stats !== undefined) updateData.stats = args.stats;
     if (args.cantripsKnown !== undefined) updateData.cantripsKnown = args.cantripsKnown;
     if (args.knownSpells !== undefined) updateData.knownSpells = args.knownSpells;
@@ -948,16 +940,9 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
 
 async function handleList(args: z.infer<typeof ListSchema>): Promise<object> {
     const { characterRepo } = ensureDb();
-    let characters = characterRepo.findAll({
+    const characters = characterRepo.findAll({
         characterType: args.characterType
     });
-
-    if (args.nativeToBastion !== undefined) {
-        characters = characters.filter(character => character.origin?.native === args.nativeToBastion);
-    }
-    if (args.sourceUniverse !== undefined) {
-        characters = characters.filter(character => character.origin?.universe === args.sourceUniverse);
-    }
 
     return {
         characters,
@@ -1807,7 +1792,6 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         race: z.string().optional(),
         background: z.string().optional(),
         alignment: z.string().optional(),
-        origin: CharacterOriginSchema.optional(),
         stats: StatsSchema.optional(),
         hp: z.number().int().optional(),
         maxHp: z.number().int().optional(),
@@ -1900,8 +1884,6 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         // Level up fields
         hpIncrease: z.number().int().optional(),
         targetLevel: z.number().int().optional(),
-        nativeToBastion: z.boolean().optional(),
-        sourceUniverse: z.string().optional(),
         category: OptionCategorySchema.optional(),
         query: z.string().optional()
     })

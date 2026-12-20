@@ -26,7 +26,6 @@ import {
     handleAddSecret as handleAgentAddSecret
 } from './agent-manage.js';
 import { buildCharacterStateSlice } from '../../agent/prompt/slices/character_state.js';
-import { CharacterOriginSchema } from '../../schema/character.js';
 import { CompetencyOverrideSchema } from '../../schema/agent.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -90,7 +89,6 @@ const NewCreateSchema = z.object({
     resistances: z.array(z.string()).optional().default([]),
     vulnerabilities: z.array(z.string()).optional().default([]),
     immunities: z.array(z.string()).optional().default([]),
-    origin: CharacterOriginSchema.optional(),
     provisionEquipment: z.boolean().optional().default(false),
     customEquipment: z.array(z.string()).optional(),
     startingGold: z.number().int().min(0).optional(),
@@ -245,7 +243,6 @@ async function handleCreateNpc(args: z.infer<typeof NewCreateSchema>): Promise<o
         resistances: args.resistances,
         vulnerabilities: args.vulnerabilities,
         immunities: args.immunities,
-        origin: args.origin,
         provisionEquipment: args.provisionEquipment,
         customEquipment: args.customEquipment,
         startingGold: args.startingGold
@@ -269,8 +266,7 @@ async function handleCreateNpc(args: z.infer<typeof NewCreateSchema>): Promise<o
         stats: charResult.stats,
         characterType: charResult.characterType,
         background: charResult.background,
-        alignment: charResult.alignment,
-        origin: charResult.origin
+        alignment: charResult.alignment
     };
 
     const db = getDb();
@@ -1195,7 +1191,6 @@ Actions: create, get_full_context, get_relationship, update_relationship, record
         resistances: z.array(z.string()).optional(),
         vulnerabilities: z.array(z.string()).optional(),
         immunities: z.array(z.string()).optional(),
-        origin: CharacterOriginSchema.optional(),
         provisionEquipment: z.boolean().optional(),
         customEquipment: z.array(z.string()).optional(),
         startingGold: z.number().int().optional(),

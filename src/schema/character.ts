@@ -26,27 +26,6 @@ export const SaveProficiencySchema = z.enum(['str', 'dex', 'con', 'int', 'wis', 
  */
 export const CurrencySchema = ClimCurrencySchema;
 
-/**
- * Bastion world-brief origin tracker.
- *
- * The world's central conceit is that almost no one is native to Bastion —
- * the population is summoned from every fictional universe (Forgotten Realms,
- * Konoha, contemporary Earth, ...). origin records where a soul came from
- * and when it arrived, so tools can enforce/expose that fact.
- */
-export const CharacterOriginSchema = z.object({
-    universe: z.string().min(1)
-        .describe('Source universe (e.g. "Contemporary Earth — Arizona Mine", "Forgotten Realms", "Konoha")'),
-    native: z.boolean().default(false)
-        .describe('True iff born in Bastion; false for summoned souls'),
-    arrivedAt: z.string().optional()
-        .describe('PD-year or ISO date the soul arrived in Bastion'),
-    arrivedInCohortId: z.guid().optional()
-        .describe('Optional cohort/wave ID the soul arrived with')
-});
-
-export type CharacterOrigin = z.infer<typeof CharacterOriginSchema>;
-
 // ============================================================================
 // LYRIAN CHRONICLES v0.13.3 — CHARACTER DATA (ADR-006 clean break)
 // ============================================================================
@@ -381,14 +360,7 @@ export const CharacterSchema = z.object({
     alignment: z.string().optional()
         .describe('Character alignment (free-form string, e.g. "lawful_good", "chaotic_neutral")'),
 
-    // Bastion-world origin tracker (universe of origin, native-ness, arrival data).
-    /**
-     * @deprecated Bastion world-brief metadata — Lyrian campaigns use primaryRace/ancestry. Remove in Phase 12.4.
-     */
-    origin: CharacterOriginSchema.optional()
-        .describe('Source universe / Bastion-arrival metadata'),
-
-    // =========================================================================
+    // ==========================================================================
     // LYRIAN CHRONICLES v0.13.3 — first-class character data (ADR-006)
     // =========================================================================
     // Creation-chosen fields (mainStats/subStats/primaryRace/ancestry/mana/

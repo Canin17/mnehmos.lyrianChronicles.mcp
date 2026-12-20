@@ -20,7 +20,7 @@ export class CharacterRepository {
                                current_room_id, perception_bonus, stealth_bonus, resource_pools,
                                skill_proficiencies, save_proficiencies, expertise,
                                armor_proficiencies, weapon_proficiencies, tool_proficiencies, languages,
-                               background, alignment, origin,
+                               background, alignment,
                                main_stats_json, sub_stats_json, primary_race, ancestry, unit_tier,
                                spirit_core, exp, stored_exp, skybound_completed, mana, max_mana,
                                temp_hp, temp_mana, interlude_points, errand_points,
@@ -37,7 +37,7 @@ export class CharacterRepository {
                @currentRoomId, @perceptionBonus, @stealthBonus, @resourcePools,
                @skillProficiencies, @saveProficiencies, @expertise,
                @armorProficiencies, @weaponProficiencies, @toolProficiencies, @languages,
-               @background, @alignment, @origin,
+               @background, @alignment,
                @mainStatsJson, @subStatsJson, @primaryRace, @ancestry, @unitTier,
                @spiritCore, @exp, @storedExp, @skyboundCompleted, @mana, @maxMana,
                @tempHp, @tempMana, @interludePoints, @errandPoints,
@@ -97,10 +97,9 @@ export class CharacterRepository {
             weaponProficiencies: JSON.stringify(validChar.weaponProficiencies || []),
             toolProficiencies: JSON.stringify(validChar.toolProficiencies || []),
             languages: JSON.stringify(validChar.languages || []),
-            // BASTION: background, alignment, origin (silent-drop fix + world-brief enforcement)
+            // BASTION: background, alignment (silent-drop fix)
             background: validChar.background ?? null,
             alignment: validChar.alignment ?? null,
-            origin: validChar.origin ? JSON.stringify(validChar.origin) : null,
             // P3.6: Lyrian Chronicles v0.13.3 character data (ADR-006)
             mainStatsJson: validChar.mainStats ? JSON.stringify(validChar.mainStats) : null,
             subStatsJson: validChar.subStats ? JSON.stringify(validChar.subStats) : null,
@@ -189,7 +188,7 @@ export class CharacterRepository {
                  resource_pools = ?,
                  skill_proficiencies = ?, save_proficiencies = ?, expertise = ?,
                  armor_proficiencies = ?, weapon_proficiencies = ?, tool_proficiencies = ?, languages = ?,
-                 background = ?, alignment = ?, origin = ?,
+                 background = ?, alignment = ?,
                  main_stats_json = ?, sub_stats_json = ?, primary_race = ?, ancestry = ?, unit_tier = ?,
                  spirit_core = ?, exp = ?, stored_exp = ?, skybound_completed = ?, mana = ?, max_mana = ?,
                  temp_hp = ?, temp_mana = ?, interlude_points = ?, errand_points = ?,
@@ -247,10 +246,9 @@ export class CharacterRepository {
             JSON.stringify(validChar.weaponProficiencies || []),
             JSON.stringify(validChar.toolProficiencies || []),
             JSON.stringify(validChar.languages || []),
-            // BASTION: background, alignment, origin
+            // BASTION: background, alignment
             validChar.background ?? null,
             validChar.alignment ?? null,
-            validChar.origin ? JSON.stringify(validChar.origin) : null,
             // P3.6: Lyrian Chronicles v0.13.3 character data (ADR-006)
             validChar.mainStats ? JSON.stringify(validChar.mainStats) : null,
             validChar.subStats ? JSON.stringify(validChar.subStats) : null,
@@ -357,7 +355,6 @@ export class CharacterRepository {
             languages: row.languages ? JSON.parse(row.languages) : [],
             background: row.background || undefined,
             alignment: row.alignment || undefined,
-            origin: row.origin ? JSON.parse(row.origin) : undefined,
             // P3.6: Lyrian Chronicles v0.13.3 character data (ADR-006)
             mainStats: row.main_stats_json ? JSON.parse(row.main_stats_json) : undefined,
             subStats: row.sub_stats_json ? JSON.parse(row.sub_stats_json) : undefined,
