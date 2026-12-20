@@ -24,6 +24,8 @@ import type Database from 'better-sqlite3';
 import {
     SkillProficiencySchema,
     SaveProficiencySchema,
+    CharacterSchema,
+    NPCSchema,
     LyrianMainStatsSchema,
     LyrianSubStatsSchema,
     LyrianUnitTierSchema,
@@ -39,6 +41,12 @@ import {
     type Character,
     type NPC,
 } from '../../schema/character.js';
+import {
+    ItemSchema,
+    LyrianStorageZoneSchema,
+    type Item,
+} from '../../schema/inventory.js';
+import { ItemRepository } from '../../storage/repos/item.repo.js';
 import {
     LyrianSkillsRecordSchema,
     LyrianExpertiseSchema,
@@ -86,7 +94,7 @@ import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'export_character', 'import_character'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -392,6 +400,81 @@ const DiscordSheetSchema = z.object({
         .describe('Sheet tab (default: overview — or combat when the character is in an active encounter)'),
     showAllSkills: z.boolean().optional()
         .describe('Include untrained (0-point) skills in the skills tab (default false)'),
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// PORTABLE CHARACTER SNAPSHOT (export_character / import_character)
+// ═══════════════════════════════════════════════════════════════════════════
+// The wire format for carrying a character between campaign databases: the
+// persisted row + class tracks + breakthrough records + inventory links with
+// their item definitions. JSON-serializable — no SQLite internals (the
+// autoincrement row ids and datetime('now') column defaults stay behind).
+// Versioned: bump `version` when the shape changes. AP/RP are derived, not
+// persisted (P3.8 recomputes them on read), so the snapshot carries the
+// persisted inputs and parity is verified by recomputation.
+
+/** One class track row (character_classes): LyrianClassProgress minus the
+ *  characterId/internalLevel aliases (the characterId is remapped on import,
+ *  internalLevel is an alias of unlockedStep). */
+const PortableClassProgressSchema = z.object({
+    classId: z.string(),
+    tier: z.number().int().min(1).max(3),
+    unlockedStep: z.number().int().min(0).max(7),
+    isMastered: z.boolean(),
+    expSpent: z.number().int().min(0),
+    /** Recorded ladder picks ({step, kind, text, choice} records); the repo
+     *  contract is unknown[] — JSON round-trips them verbatim. */
+    stepChoices: z.array(z.unknown()),
+});
+
+/** One breakthrough record (character_breakthroughs): the row minus the
+ *  autoincrement id (ranks replay through recordBreakthrough's max+1). */
+const PortableBreakthroughSchema = z.object({
+    breakthroughId: z.string(),
+    rank: z.number().int().min(1),
+    expSpent: z.number().int().min(0),
+    fromCreationPool: z.boolean(),
+});
+
+/** One inventory link + the item definition needed to recreate the template
+ *  when the target database does not have it (ItemSchema minus the row
+ *  timestamps — recreated templates are stamped with the import time). */
+const PortableInventoryEntrySchema = z.object({
+    item: ItemSchema.omit({ createdAt: true, updatedAt: true }),
+    quantity: z.number().int().min(1),
+    equipped: z.boolean(),
+    slot: z.string().optional(),
+    storageZone: LyrianStorageZoneSchema,
+});
+
+export const PortableCharacterSnapshotSchema = z.object({
+    version: z.literal(1),
+    /** NPCSchema first: it is a superset of CharacterSchema, so NPC rows keep
+     *  their factionId/behavior keys and CharacterRepository.create re-routes
+     *  them to the NPC path. */
+    character: z.union([NPCSchema, CharacterSchema]),
+    classProgress: z.array(PortableClassProgressSchema),
+    breakthroughs: z.array(PortableBreakthroughSchema),
+    inventory: z.array(PortableInventoryEntrySchema),
+});
+export type PortableCharacterSnapshot = z.infer<typeof PortableCharacterSnapshotSchema>;
+
+const ExportCharacterSchema = z.object({
+    action: z.literal('export_character'),
+    characterId: z.string().optional()
+        .describe('Character ID (preferred lookup key; wins over name when both are passed)'),
+    name: z.string().optional()
+        .describe('Character name — case-insensitive exact match, then unique substring; used when characterId is omitted'),
+});
+
+const ImportCharacterSchema = z.object({
+    action: z.literal('import_character'),
+    snapshot: PortableCharacterSnapshotSchema
+        .describe('Portable snapshot produced by export_character (version 1)'),
+    conflictPolicy: z.enum(['new_id', 'error']).optional()
+        .describe("ID collision policy (default 'new_id'): mint a fresh UUID when the snapshot's character id already exists, or 'error' to fail"),
+    newName: z.string().min(1).optional()
+        .describe('Override the imported character\'s name'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1633,6 +1716,7 @@ function findActiveEncounterIdsForCharacter(db: Database.Database, characterId: 
 function resolveDiscordSheetCharacter(
     characterRepo: CharacterRepository,
     args: { characterId?: string; name?: string },
+    actionLabel = 'discord_sheet',
 ): Character | NPC {
     if (args.characterId) {
         const byId = characterRepo.findById(args.characterId);
@@ -1640,7 +1724,7 @@ function resolveDiscordSheetCharacter(
         return byId;
     }
     if (!args.name?.trim()) {
-        throw new Error('discord_sheet requires characterId or name');
+        throw new Error(`${actionLabel} requires characterId or name`);
     }
     const query = args.name.trim().toLowerCase();
     const all = characterRepo.findAll();
@@ -1860,6 +1944,136 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// PORTABLE EXPORT / IMPORT (export_character / import_character)
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function handleExportCharacter(args: z.infer<typeof ExportCharacterSchema>): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const character = resolveDiscordSheetCharacter(characterRepo, args, 'export_character');
+    const classRepo = new ClassProgressionRepo(db);
+
+    // The hydrated row + tracked rows are already JSON-serializable; the
+    // snapshot parse below is the self-check that the export contract holds.
+    const snapshot = PortableCharacterSnapshotSchema.parse({
+        version: 1,
+        character,
+        classProgress: classRepo.getClasses(character.id).map(
+            ({ classId, tier, unlockedStep, isMastered, expSpent, stepChoices }) =>
+                ({ classId, tier, unlockedStep, isMastered, expSpent, stepChoices }),
+        ),
+        breakthroughs: classRepo.getBreakthroughs(character.id).map(
+            ({ breakthroughId, rank, expSpent, fromCreationPool }) =>
+                ({ breakthroughId, rank, expSpent, fromCreationPool }),
+        ),
+        inventory: new InventoryRepository(db).getInventoryWithDetails(character.id).items.map(
+            ({ item, quantity, equipped, slot, storageZone }) =>
+                ({ item, quantity, equipped, slot, storageZone }),
+        ),
+    });
+
+    return {
+        success: true,
+        version: 1,
+        characterId: character.id,
+        name: character.name,
+        snapshot,
+        message: `Exported ${character.name} (snapshot v1): ${snapshot.classProgress.length} class track(s), ` +
+            `${snapshot.breakthroughs.length} breakthrough(s), ${snapshot.inventory.length} inventory item(s)`,
+    };
+}
+
+async function handleImportCharacter(args: z.infer<typeof ImportCharacterSchema>): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const snapshot = args.snapshot;
+    const itemRepo = new ItemRepository(db);
+    const inventoryRepo = new InventoryRepository(db);
+    const classRepo = new ClassProgressionRepo(db);
+
+    // ID collision policy: 'new_id' (default) mints a fresh UUID so nothing
+    // in the target database is silently overwritten; 'error' fails loudly.
+    let characterId = snapshot.character.id;
+    const existing = characterRepo.findById(characterId);
+    if (existing) {
+        if ((args.conflictPolicy ?? 'new_id') === 'error') {
+            throw new Error(
+                `Character ${characterId} ("${existing.name}") already exists in this database — ` +
+                `re-import with conflictPolicy 'new_id' to mint a fresh id, or delete the existing character first`,
+            );
+        }
+        characterId = randomUUID();
+    }
+    const name = args.newName ?? snapshot.character.name;
+
+    // Rooms are campaign-local: a snapshot carried from another database
+    // references rooms that may not exist here. Keep the id when the room
+    // resolves; drop it when it does not (the FK would otherwise fail the
+    // whole import).
+    let currentRoomId = snapshot.character.currentRoomId;
+    if (currentRoomId) {
+        const room = db.prepare('SELECT 1 AS ok FROM room_nodes WHERE id = ?').get(currentRoomId);
+        if (!room) currentRoomId = undefined;
+    }
+
+    // 1. Character row (one writer: CharacterRepository). Timestamps ride the
+    // snapshot — a backup import reproduces the source row byte-identically.
+    characterRepo.create({ ...snapshot.character, id: characterId, name, currentRoomId });
+
+    // 2. Item templates before inventory links — gear never silently vanishes.
+    //    Reuse an existing template by id, then by exact name (two campaigns'
+    //    catalogs mint different ids for the same item); recreate the rest.
+    const now = new Date().toISOString();
+    for (const entry of snapshot.inventory) {
+        let itemId = entry.item.id;
+        if (!itemRepo.findById(itemId)) {
+            const twin = itemRepo.findByName(entry.item.name)
+                .find(candidate => candidate.name.toLowerCase() === entry.item.name.toLowerCase());
+            if (twin) {
+                itemId = twin.id;
+            } else {
+                itemRepo.create({ ...entry.item, createdAt: now, updatedAt: now } as Item);
+            }
+        }
+        inventoryRepo.setEntry(characterId, itemId, {
+            quantity: entry.quantity,
+            equipped: entry.equipped,
+            slot: entry.slot,
+            storageZone: entry.storageZone,
+        });
+    }
+
+    // 3. Class tracks — verbatim rows (ClassProgressionRepo.restoreClassProgress).
+    for (const track of snapshot.classProgress) {
+        classRepo.restoreClassProgress({ characterId, ...track });
+    }
+
+    // 4. Breakthroughs — replayed in (breakthrough, rank) order so
+    // recordBreakthrough's max+1 rank reproduces each recorded rank exactly.
+    for (const record of [...snapshot.breakthroughs].sort(
+        (a, b) => a.breakthroughId.localeCompare(b.breakthroughId) || a.rank - b.rank,
+    )) {
+        classRepo.recordBreakthrough({
+            characterId,
+            breakthroughId: record.breakthroughId,
+            expSpent: record.expSpent,
+            fromCreationPool: record.fromCreationPool,
+        });
+    }
+
+    return {
+        success: true,
+        characterId,
+        name,
+        importedCounts: {
+            classes: snapshot.classProgress.length,
+            breakthroughs: snapshot.breakthroughs.length,
+            items: snapshot.inventory.length,
+        },
+        message: `Imported ${name} as ${characterId}: ${snapshot.classProgress.length} class track(s), ` +
+            `${snapshot.breakthroughs.length} breakthrough(s), ${snapshot.inventory.length} inventory item(s)`,
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ACTION ROUTER
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1971,6 +2185,18 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleDiscordSheet,
         aliases: ['discord', 'sheet'],
         description: 'Build the Discord character-sheet payload (embeds + components + structured data) for any tab, read-only'
+    },
+    export_character: {
+        schema: ExportCharacterSchema,
+        handler: handleExportCharacter,
+        aliases: ['export', 'backup'],
+        description: 'Export the character as a versioned, JSON-serializable portable snapshot (persisted row + class tracks + breakthroughs + inventory with item definitions) — carry it across campaign databases'
+    },
+    import_character: {
+        schema: ImportCharacterSchema,
+        handler: handleImportCharacter,
+        aliases: ['import', 'restore'],
+        description: 'Import a portable character snapshot (export_character output) into the current database: recreates missing item templates (by id, then exact name), restores class tracks verbatim, replays breakthrough ranks; conflictPolicy new_id (default) or error, newName override'
     }
 };
 
@@ -2046,6 +2272,21 @@ export const CharacterManageTool = {
 |  Returns a compact LLM-safe summary plus the structured discordSheet payload
 |  (embeds, components, data mirror) the Discord service renders verbatim.
 |  Never mutates the character.
+
+|📦 PORTABLE EXPORT / IMPORT (v0.13.3):
+|- export_character — snapshot the character (persisted row + class tracks +
+|  breakthrough records + inventory links with their item definitions) as a
+|  versioned, JSON-serializable PortableCharacterSnapshot v1 — carry the exact
+|  same character (or back it up) across campaign databases / Discord servers.
+|  Lookup: characterId, or name (case-insensitive exact, then unique substring).
+|  Returns { success, version: 1, characterId, name, snapshot }.
+|- import_character — restore a snapshot into the current database (one
+|  all-or-nothing unit of work): recreates missing item templates (by id, then
+|  by exact name) before linking inventory, restores class tracks verbatim,
+|  replays breakthrough ranks. conflictPolicy: 'new_id' (default — mint a fresh
+|  UUID on id collision so nothing is silently overwritten) | 'error' (fail).
+|  newName overrides the name. AP/RP are derived (recomputed on read), not
+|  carried. Returns { success, characterId, name, importedCounts }.
 
 📜 LYRIAN CLASS UNLOCK (v0.13.3):
 - TERMINOLOGY — Lyrian characters have NO overall character level (character
@@ -2123,7 +2364,7 @@ export const CharacterManageTool = {
   cured / GM override) and clears the marker.
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, export/backup->export_character, import/restore->import_character`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -2220,6 +2461,14 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
             .describe('Discord sheet tab (discord_sheet action; default: overview — or combat in an active encounter)'),
         showAllSkills: z.boolean().optional()
             .describe('Include untrained (0-point) skills in the discord_sheet skills tab (default false)'),
+        // Portable export/import action fields — declared here too for the
+        // same withSession stripping reason as the fields above.
+        snapshot: PortableCharacterSnapshotSchema.optional()
+            .describe('Portable character snapshot (import_character action; export_character output, version 1)'),
+        conflictPolicy: z.enum(['new_id', 'error']).optional()
+            .describe("ID collision policy for import_character (default 'new_id': mint a fresh UUID on collision)"),
+        newName: z.string().optional()
+            .describe('Override the imported character name (import_character action)'),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -2597,6 +2846,28 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                 output += data.summary + '\n';
             }
             output += RichFormatter.alert(data.message || 'Discord sheet built', 'success');
+        } else if (action === 'export_character' || action === 'export' || action === 'backup') {
+            // Portable export: the full snapshot rides the embedded
+            // CHARACTER_MANAGE JSON below; render the digest here.
+            output = RichFormatter.header(`Character Export: ${data.name}`, '📦');
+            output += RichFormatter.keyValue({
+                'Character': data.name,
+                'Snapshot version': data.version,
+                'Class tracks': data.snapshot?.classProgress?.length ?? 0,
+                'Breakthroughs': data.snapshot?.breakthroughs?.length ?? 0,
+                'Inventory items': data.snapshot?.inventory?.length ?? 0,
+            });
+            output += RichFormatter.alert('Carry the embedded snapshot to another campaign and restore it with import_character.', 'info');
+        } else if (action === 'import_character' || action === 'import' || action === 'restore') {
+            output = RichFormatter.header(`Character Imported: ${data.name}`, '📥');
+            output += RichFormatter.keyValue({
+                'Character': data.name,
+                'Character ID': data.characterId,
+                'Class tracks imported': data.importedCounts?.classes ?? 0,
+                'Breakthroughs imported': data.importedCounts?.breakthroughs ?? 0,
+                'Inventory items imported': data.importedCounts?.items ?? 0,
+            });
+            output += RichFormatter.alert(data.message || 'Character imported', 'success');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

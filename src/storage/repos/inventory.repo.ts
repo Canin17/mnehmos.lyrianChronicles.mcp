@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { INVENTORY_LIMITS, Inventory, InventoryItem, InventorySchema, LyrianStorageZone } from '../../schema/inventory.js';
 import { CharacterRepository } from './character.repo.js';
+import { onRollback } from '../unit-of-work.js';
 import {
     getLyrianBurdenLimit,
     isLyrianMaterial,
@@ -23,6 +24,12 @@ export class InventoryRepository {
         if (!schemaEnsuredDbs.has(db)) {
             this.ensureSchema();
             schemaEnsuredDbs.add(db);
+            // AF-12 + unit-of-work: the guarded ALTER above is transactional
+            // DDL — a failing call that rolls back would leave the column
+            // missing while the WeakSet still claims it is ensured. Un-mark
+            // on rollback so the next contact re-runs it (onRollback is a
+            // no-op outside a unit, where the ALTER already committed).
+            onRollback(() => schemaEnsuredDbs.delete(db));
         }
     }
 
@@ -290,6 +297,32 @@ export class InventoryRepository {
         );
         const result = stmt.run(zone, characterId, itemId);
         return result.changes > 0;
+    }
+
+    /**
+     * Portable import (character_manage:import_character): restore one
+     * inventory link with its exact carried state — quantity, equipped flag,
+     * slot and Lyrian storage zone — as a single upsert. The give/equip/
+     * setStorageZone trio composes from defaults; a restore writes the
+     * snapshot verbatim. Obey the material stack cap like every path that
+     * grows a stack (P8.3, RB L1094).
+     */
+    setEntry(characterId: string, itemId: string, entry: {
+        quantity: number;
+        equipped: boolean;
+        slot?: string;
+        storageZone: LyrianStorageZone;
+    }): void {
+        this.assertMaterialStackCap(characterId, itemId, entry.quantity);
+        this.db.prepare(`
+            INSERT INTO inventory_items (character_id, item_id, quantity, equipped, slot, storage_zone)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(character_id, item_id) DO UPDATE SET
+                quantity = excluded.quantity,
+                equipped = excluded.equipped,
+                slot = excluded.slot,
+                storage_zone = excluded.storage_zone
+        `).run(characterId, itemId, entry.quantity, entry.equipped ? 1 : 0, entry.slot ?? null, entry.storageZone);
     }
 
     // ============================================================

@@ -176,6 +176,45 @@ export class ClassProgressionRepo {
     return rows.map(rowToClassProgress);
   }
 
+  /**
+   * Portable import (character_manage:import_character): restore a class
+   * track row verbatim — tier, unlocked ladder step, mastery, EXP and the
+   * recorded step choices — as one upsert. Replaying unlockClass +
+   * advanceClassStep cannot reproduce a snapshot: the per-step EXP split and
+   * which steps recorded a choice are not stored per step, and a hand-edited
+   * snapshot may disagree with the engine's mastery rule.
+   */
+  restoreClassProgress(record: {
+    characterId: string;
+    classId: string;
+    tier: number;
+    unlockedStep: number;
+    isMastered: boolean;
+    expSpent: number;
+    stepChoices: unknown[];
+  }): LyrianClassProgress {
+    this.db.prepare(
+      `INSERT INTO character_classes (character_id, class_id, tier, unlocked_step, is_mastered, exp_spent, step_choices_json)
+       VALUES (@characterId, @classId, @tier, @unlockedStep, @isMastered, @expSpent, @stepChoices)
+       ON CONFLICT(character_id, class_id) DO UPDATE SET
+         tier = excluded.tier,
+         unlocked_step = excluded.unlocked_step,
+         is_mastered = excluded.is_mastered,
+         exp_spent = excluded.exp_spent,
+         step_choices_json = excluded.step_choices_json,
+         updated_at = datetime('now')`,
+    ).run({
+      characterId: record.characterId,
+      classId: record.classId,
+      tier: record.tier,
+      unlockedStep: record.unlockedStep,
+      isMastered: record.isMastered ? 1 : 0,
+      expSpent: record.expSpent,
+      stepChoices: JSON.stringify(record.stepChoices),
+    });
+    return this.getClass(record.characterId, record.classId)!;
+  }
+
   totalExpSpentOnClasses(characterId: string): number {
     const row = this.db
       .prepare('SELECT COALESCE(SUM(exp_spent), 0) AS total FROM character_classes WHERE character_id = ?')
