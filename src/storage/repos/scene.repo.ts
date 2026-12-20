@@ -52,6 +52,172 @@ export interface CreateSceneInput {
     createdAt: string;
 }
 
+// ═══════════════════════════════════════════════════════════════════════════
+// PROGRESSIVE DISCLOSURE
+//
+// Reveal state lives in the scene's persisted engineState.disclosure (no
+// migration): { revealed: boolean, revealedSecrets: string[] }. Sealed
+// spoilers are either conventional engineState keys (SEALED_ENGINE_KEYS) or
+// DM-authored engineState.sealed entries [{ id, label, teaser, contents }].
+// The tool masks sealed entries to teaser stubs until revealed; these pure
+// helpers build the roadmap row / disclosed view the tool returns.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/** Conventional spoiler keys masked until individually revealed by name. */
+export const SEALED_ENGINE_KEYS = [
+    'combat', 'rewards', 'loot', 'dmNotes', 'skillChecks', 'skillEncounter', 'branchingOutcomes'
+] as const;
+
+export interface SceneDisclosure {
+    revealed: boolean;
+    revealedSecrets: string[];
+}
+
+export interface SceneRoadmapRow {
+    id: string;
+    order: number;
+    title: string | null;
+    placeLabel: string | null;
+    hook: string;
+    revealed: boolean;
+}
+
+export interface SceneView {
+    id: string;
+    worldId: string;
+    title: string | null;
+    whenLabel: string | null;
+    placeLabel: string | null;
+    narration: string;
+    engineState: Record<string, unknown>;
+    participants: string[];
+    previousSceneId: string | null;
+    createdAt: string;
+    revealed: boolean;
+    hook: string;
+}
+
+export function getDisclosure(scene: Scene): SceneDisclosure {
+    const raw = scene.engineState.disclosure;
+    if (raw && typeof raw === 'object') {
+        const d = raw as Record<string, unknown>;
+        return {
+            revealed: d.revealed === true,
+            revealedSecrets: Array.isArray(d.revealedSecrets)
+                ? d.revealedSecrets.filter((s): s is string => typeof s === 'string')
+                : []
+        };
+    }
+    return { revealed: false, revealedSecrets: [] };
+}
+
+/** One-line spoiler-free hook: authored engineState.hook, else first narration line, else title. */
+export function sceneHook(scene: Scene): string {
+    const authored = scene.engineState.hook;
+    if (typeof authored === 'string' && authored.trim()) return authored.trim();
+    const firstLine = scene.narration.split('\n').map(l => l.trim()).find(l => l.length > 0);
+    if (firstLine) return firstLine;
+    return scene.title ?? '';
+}
+
+/** Narrative order: engineState.order when numeric, else the createdAt-ascending index. */
+export function sceneOrder(scene: Scene, fallbackIndex: number): number {
+    const o = scene.engineState.order;
+    return typeof o === 'number' && Number.isFinite(o) ? o : fallbackIndex;
+}
+
+export function sceneRoadmapRow(scene: Scene, fallbackIndex: number): SceneRoadmapRow {
+    return {
+        id: scene.id,
+        order: sceneOrder(scene, fallbackIndex),
+        title: scene.title,
+        placeLabel: scene.placeLabel,
+        hook: sceneHook(scene),
+        revealed: getDisclosure(scene).revealed
+    };
+}
+
+function sealedTeaser(key: string): string {
+    return `Sealed ${key} — reveal with reveal_secret("${key}").`;
+}
+
+/** engineState with sealed entries replaced by teaser stubs (disclosure bookkeeping stripped). */
+export function maskEngineState(scene: Scene): Record<string, unknown> {
+    const { revealedSecrets } = getDisclosure(scene);
+    const out: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(scene.engineState)) {
+        if (key === 'disclosure') continue;
+        if ((SEALED_ENGINE_KEYS as readonly string[]).includes(key) && !revealedSecrets.includes(key)) {
+            out[key] = { sealed: true, name: key, teaser: sealedTeaser(key) };
+            continue;
+        }
+        if (key === 'sealed' && Array.isArray(value)) {
+            out[key] = value.map(entry => {
+                const e = (entry ?? {}) as Record<string, unknown>;
+                const id = typeof e.id === 'string' ? e.id : '';
+                if (revealedSecrets.includes(id)) return { ...e };
+                return {
+                    id,
+                    label: e.label,
+                    teaser: typeof e.teaser === 'string' ? e.teaser : `Sealed entry — reveal with reveal_secret("${id}").`,
+                    sealed: true
+                };
+            });
+            continue;
+        }
+        out[key] = value;
+    }
+    return out;
+}
+
+/** Full disclosed view: narration + roster + masked engineState + revealed/hook flags. */
+export function buildSceneView(scene: Scene): SceneView {
+    const d = getDisclosure(scene);
+    return {
+        id: scene.id,
+        worldId: scene.worldId,
+        title: scene.title,
+        whenLabel: scene.whenLabel,
+        placeLabel: scene.placeLabel,
+        narration: scene.narration,
+        engineState: maskEngineState(scene),
+        participants: scene.participants,
+        previousSceneId: scene.previousSceneId,
+        createdAt: scene.createdAt,
+        revealed: d.revealed,
+        hook: sceneHook(scene)
+    };
+}
+
+/** Ids of every sealed entry on a scene (authored sealed[] ids + conventional keys present). */
+export function sealedEntryIds(scene: Scene): string[] {
+    const ids: string[] = [];
+    const sealed = scene.engineState.sealed;
+    if (Array.isArray(sealed)) {
+        for (const entry of sealed) {
+            const id = (entry as Record<string, unknown> | null)?.id;
+            if (typeof id === 'string' && id) ids.push(id);
+        }
+    }
+    for (const key of SEALED_ENGINE_KEYS) {
+        if (scene.engineState[key] !== undefined) ids.push(key);
+    }
+    return ids;
+}
+
+/** Exact hidden contents behind a sealed entry id (authored entry or conventional key). */
+export function findSealedEntry(scene: Scene, secretId: string): { found: boolean; contents: unknown } {
+    const sealed = scene.engineState.sealed;
+    if (Array.isArray(sealed)) {
+        for (const entry of sealed) {
+            const e = (entry ?? {}) as Record<string, unknown>;
+            if (e.id === secretId) return { found: true, contents: e.contents };
+        }
+    }
+    if (scene.engineState[secretId] !== undefined) return { found: true, contents: scene.engineState[secretId] };
+    return { found: false, contents: undefined };
+}
+
 function rowToScene(row: SceneRow): Scene {
     return {
         id: row.id,
@@ -147,5 +313,22 @@ export class SceneRepository {
             LIMIT ?
         `).all(worldId, limit) as SceneRow[];
         return rows.map(rowToScene);
+    }
+
+    /** Every scene in a world, narrative order (created_at ASC) — the roadmap source. */
+    listAll(worldId: string): Scene[] {
+        const rows = this.db.prepare(`
+            SELECT * FROM scenes
+            WHERE world_id = ?
+            ORDER BY created_at ASC
+        `).all(worldId) as SceneRow[];
+        return rows.map(rowToScene);
+    }
+
+    /** Persist a scene's engineState (reveal bookkeeping rides the existing JSON column). */
+    updateEngineState(id: string, engineState: Record<string, unknown>): Scene | null {
+        this.db.prepare('UPDATE scenes SET engine_state = ? WHERE id = ?')
+            .run(JSON.stringify(engineState), id);
+        return this.findById(id);
     }
 }

@@ -9,22 +9,32 @@
  * INTENT; the DM (this tool) authors the world.
  *
  * Actions:
- *   set      — commit a new scene (DM "GM screen" voice)
- *   list     — recent scenes for a world
- *   get      — fetch one by id
- *   current  — the latest scene for a participant (debug; auto-injection
- *              uses the same query under the hood)
+ *   set      — commit a new scene (DM "GM screen" voice); marks it revealed
+ *   list     — recent scenes for a world (spoiler-safe by default)
+ *   get      — fetch one by id (raw)
+ *   current  — the latest scene for a participant (disclosed view: sealed
+ *              loot/chests/rewards as teaser stubs until reveal_secret)
+ *   outline  — 1-line roadmap for every scene in a world (Turn-0 safe)
+ *   reveal_scene   — mark a scene revealed/entered; returns its full payload
+ *   reveal_secret   — reveal a named sealed entry (chest/loot/reward/trap)
  */
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
-import { SceneRepository } from '../../storage/repos/scene.repo.js';
+import {
+    SceneRepository,
+    buildSceneView,
+    sceneRoadmapRow,
+    getDisclosure,
+    sealedEntryIds,
+    findSealedEntry
+} from '../../storage/repos/scene.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 
-const ACTIONS = ['set', 'list', 'get', 'current'] as const;
+const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret'] as const;
 type SceneAction = typeof ACTIONS[number];
 
 function ensureDb() {
@@ -47,7 +57,8 @@ const SetSchema = z.object({
 const ListSchema = z.object({
     action: z.literal('list'),
     worldId: z.string().describe('World/campaign ID'),
-    limit: z.number().int().min(1).max(100).optional().default(20)
+    limit: z.number().int().min(1).max(100).optional().default(20),
+    includeSpoilers: z.boolean().optional().describe('Admin/debug: return raw scene rows instead of spoiler-safe summaries')
 });
 
 const GetSchema = z.object({
@@ -59,6 +70,22 @@ const CurrentSchema = z.object({
     action: z.literal('current'),
     worldId: z.string(),
     characterId: z.string().describe('Character whose latest participating scene to fetch')
+});
+
+const OutlineSchema = z.object({
+    action: z.literal('outline'),
+    worldId: z.string().describe('World/campaign ID')
+});
+
+const RevealSceneSchema = z.object({
+    action: z.literal('reveal_scene'),
+    sceneId: z.string().describe('Scene the party has entered/reached')
+});
+
+const RevealSecretSchema = z.object({
+    action: z.literal('reveal_secret'),
+    sceneId: z.string().describe('Scene carrying the sealed entry'),
+    secretId: z.string().describe('Sealed entry id (engineState.sealed[].id) or conventional key (combat/rewards/loot/dmNotes/...)')
 });
 
 async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
@@ -98,6 +125,19 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
             suggestion: 'Omit sceneId to auto-generate a UUID, or provide a new unique sceneId.'
         };
     }
+    // Progressive disclosure: the committed scene IS the live scene — mark it
+    // revealed (DM-authored revealedSecrets survive).
+    const baseState = args.engineState ?? {};
+    const existingDisclosure = (baseState.disclosure && typeof baseState.disclosure === 'object')
+        ? baseState.disclosure as Record<string, unknown>
+        : {};
+    const engineState = {
+        ...baseState,
+        disclosure: {
+            revealed: true,
+            revealedSecrets: Array.isArray(existingDisclosure.revealedSecrets) ? existingDisclosure.revealedSecrets : []
+        }
+    };
     const scene = repo.create({
         id: args.sceneId ?? randomUUID(),
         worldId: args.worldId,
@@ -105,7 +145,7 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
         whenLabel: args.whenLabel ?? null,
         placeLabel: args.placeLabel ?? null,
         narration: args.narration,
-        engineState: args.engineState ?? {},
+        engineState,
         participants: args.participants,
         previousSceneId: args.previousSceneId ?? null,
         createdAt: new Date().toISOString()
@@ -132,7 +172,15 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
 async function handleList(args: z.infer<typeof ListSchema>): Promise<object> {
     const repo = new SceneRepository(ensureDb());
     const scenes = repo.listRecent(args.worldId, args.limit);
-    return { actionType: 'list', count: scenes.length, scenes };
+    if (args.includeSpoilers) {
+        return { actionType: 'list', count: scenes.length, scenes };
+    }
+    // Spoiler-safe by default: unrevealed scenes collapse to 1-line roadmap
+    // rows; revealed scenes get the disclosed view (sealed entries masked).
+    const rows = scenes.map(scene => getDisclosure(scene).revealed
+        ? buildSceneView(scene)
+        : sceneRoadmapRow(scene, 0));
+    return { actionType: 'list', count: rows.length, spoilerSafe: true, scenes: rows };
 }
 
 async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
@@ -154,7 +202,84 @@ async function handleCurrent(args: z.infer<typeof CurrentSchema>): Promise<objec
             message: `No scene committed yet for character ${args.characterId} in world ${args.worldId}.`
         };
     }
-    return { actionType: 'current', scene };
+    // Disclosed view: full scene, but sealed loot/chests/rewards stay teaser
+    // stubs until reveal_secret is called for them.
+    return { actionType: 'current', scene: buildSceneView(scene) };
+}
+
+async function handleOutline(args: z.infer<typeof OutlineSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    const scenes = repo.listAll(args.worldId);
+    const rows = scenes
+        .map((scene, i) => sceneRoadmapRow(scene, i + 1))
+        .sort((a, b) => a.order - b.order);
+    return {
+        actionType: 'outline',
+        success: true,
+        worldId: args.worldId,
+        count: rows.length,
+        scenes: rows,
+        message: rows.length === 0
+            ? `No scenes committed in world ${args.worldId} yet.`
+            : 'Scene roadmap — one line per scene (id, order, title, placeLabel, hook, revealed). No rosters, loot, rewards, or DM notes until a scene is revealed.'
+    };
+}
+
+async function handleRevealScene(args: z.infer<typeof RevealSceneSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    const scene = repo.findById(args.sceneId);
+    if (!scene) {
+        return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
+    }
+    const d = getDisclosure(scene);
+    const updated = repo.updateEngineState(scene.id, {
+        ...scene.engineState,
+        disclosure: { revealed: true, revealedSecrets: d.revealedSecrets }
+    })!;
+    return {
+        actionType: 'reveal_scene',
+        success: true,
+        sceneId: scene.id,
+        scene: buildSceneView(updated),
+        message: `Scene "${updated.title ?? updated.id}" revealed. Sealed entries (loot/chests/rewards) stay masked until reveal_secret.`
+    };
+}
+
+async function handleRevealSecret(args: z.infer<typeof RevealSecretSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    const scene = repo.findById(args.sceneId);
+    if (!scene) {
+        return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
+    }
+    const entry = findSealedEntry(scene, args.secretId);
+    if (!entry.found) {
+        const known = sealedEntryIds(scene);
+        return {
+            error: true,
+            code: 'SECRET_NOT_FOUND',
+            message: `Sealed entry "${args.secretId}" not found on scene "${scene.id}".`,
+            suggestion: known.length > 0
+                ? `Sealed entries on this scene: ${known.join(', ')}`
+                : 'No sealed entries on this scene yet (author engineState.sealed: [{ id, label, teaser, contents }]).'
+        };
+    }
+    const d = getDisclosure(scene);
+    const revealedSecrets = d.revealedSecrets.includes(args.secretId)
+        ? d.revealedSecrets
+        : [...d.revealedSecrets, args.secretId];
+    const updated = repo.updateEngineState(scene.id, {
+        ...scene.engineState,
+        disclosure: { revealed: true, revealedSecrets }
+    })!;
+    return {
+        actionType: 'reveal_secret',
+        success: true,
+        sceneId: scene.id,
+        secretId: args.secretId,
+        contents: entry.contents,
+        scene: buildSceneView(updated),
+        message: `Sealed entry "${args.secretId}" revealed — exact contents above; later reads stay unmasked.`
+    };
 }
 
 const definitions: Record<SceneAction, ActionDefinition> = {
@@ -162,25 +287,43 @@ const definitions: Record<SceneAction, ActionDefinition> = {
         schema: SetSchema,
         handler: handleSet,
         aliases: ['commit', 'set_scene', 'create', 'new', 'frame', 'narrate_scene'],
-        description: 'Commit a new scene — DM voice. Auto-injected into all participants\' next invoke.'
+        description: 'Commit a new scene — DM voice. Auto-injected into all participants\' next invoke. Marks the scene revealed (live).'
     },
     list: {
         schema: ListSchema,
         handler: handleList,
         aliases: ['recent', 'history', 'transcript'],
-        description: 'List recent scenes for a world (newest-first).'
+        description: 'List recent scenes for a world (newest-first). Spoiler-safe by default; includeSpoilers: true returns raw rows.'
     },
     get: {
         schema: GetSchema,
         handler: handleGet,
         aliases: ['fetch', 'read'],
-        description: 'Fetch a single scene by id.'
+        description: 'Fetch a single scene by id (raw).'
     },
     current: {
         schema: CurrentSchema,
         handler: handleCurrent,
         aliases: ['now', 'present', 'latest'],
-        description: 'The latest scene a given character is a participant in (preview what their next invoke will see).'
+        description: 'The latest scene a given character is a participant in — disclosed view (sealed loot/chests/rewards as teaser stubs until reveal_secret).'
+    },
+    outline: {
+        schema: OutlineSchema,
+        handler: handleOutline,
+        aliases: ['roadmap', 'scene_roadmap', 'campaign_roadmap'],
+        description: 'Compact 1-line roadmap for every scene in a world (id, order, title, placeLabel, hook, revealed) — safe for Turn-0 LLM context.'
+    },
+    reveal_scene: {
+        schema: RevealSceneSchema,
+        handler: handleRevealScene,
+        aliases: ['reveal', 'enter_scene', 'advance_scene', 'unlock_scene'],
+        description: 'Mark a scene revealed/entered (party advanced into it) and return its full payload; sealed entries stay masked until reveal_secret.'
+    },
+    reveal_secret: {
+        schema: RevealSecretSchema,
+        handler: handleRevealSecret,
+        aliases: ['reveal_container', 'reveal_item', 'open_chest', 'open', 'unseal'],
+        description: 'Reveal a named sealed entry (chest, loot cache, hidden reward, trap, bonus objective) on a scene — returns exact contents; persists.'
     }
 };
 
@@ -198,6 +341,23 @@ export const SceneManageTool = {
   scene_manage action: 'set'
   - worldId, narration, participants[] required
   - title, whenLabel, placeLabel, engineState, previousSceneId optional
+  - Sealed spoilers: engineState.sealed: [{ id, label, teaser, contents }]
+    (chests, loot caches, traps, bonus objectives) + conventional keys
+    (combat/rewards/loot/dmNotes/...) are masked until revealed.
+
+🔎 PROGRESSIVE DISCLOSURE (use at session start):
+  - 'outline' → 1-line roadmap per scene ({ id, order, title, placeLabel,
+    hook, revealed }) — NO combat rosters, loot contents, reward tables,
+    or DM notes for unvisited scenes. Safe for Turn-0 context.
+  - 'current' → the LIVE scene in full; sealed loot/chests/rewards show
+    spoiler-free teaser stubs until opened.
+
+🎭 UNLOCKING (call only when players trigger the event):
+  - 'reveal_scene' → party entered/reached a scene: marks it revealed and
+    returns its full payload (sealed entries stay masked).
+  - 'reveal_secret' → players open a chest / step outside / finish a beat:
+    sceneId + secretId (sealed[].id or a conventional key) returns the
+    EXACT hidden contents; persists across later reads.
 
 🎭 AUTO-INJECTION:
   After set, every participant agent's invoke will automatically include this
@@ -205,18 +365,20 @@ export const SceneManageTool = {
   roster for everyone. Agents submit INTENT; they do not author the scene.
 
 ⏪ AUDIT:
-  - 'list' for recent scenes in a world
-  - 'get' for one by id
+  - 'list' recent scenes (spoiler-safe; includeSpoilers: true for raw rows)
+  - 'get' one by id (raw)
   - 'current' to preview what a given character's next invoke will see
 
-Actions: set, list, get, current
-Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current`,
+Actions: set, list, get, current, outline, reveal_scene, reveal_secret
+Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
-        action: z.string().describe('Action: set, list, get, current'),
+        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret'),
         worldId: z.string().optional(),
         sceneId: z.string().optional(),
         characterId: z.string().optional(),
+        secretId: z.string().optional(),
+        includeSpoilers: z.boolean().optional(),
         title: z.string().optional(),
         whenLabel: z.string().optional(),
         placeLabel: z.string().optional(),
