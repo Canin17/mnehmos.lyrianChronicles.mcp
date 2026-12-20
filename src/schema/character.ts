@@ -241,7 +241,12 @@ export const CharacterSchema = z.object({
         wis: z.number().int().min(0),
         cha: z.number().int().min(0),
     }).optional(),
-    hp: z.number().int().min(0),
+    // H2-3: no floor — canon HP goes negative (Downed at 0 HP, Mortally
+    // Wounded at -maxHp; RB L710, evaluateDownedState: hp <= -maxHp). The
+    // characters table must persist that band, or every downing overshoot is
+    // dropped by bare catches / crashes combat_manage:conclude. maxHp keeps
+    // its floor.
+    hp: z.number().int(),
     maxHp: z.number().int().min(0),
     /**
      * @deprecated 5e Armor Class — Lyrian uses derived Evasion/Guard. Remove in Phase 12.4.

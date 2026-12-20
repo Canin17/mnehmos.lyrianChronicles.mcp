@@ -736,6 +736,10 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
 
                 // Step 2 — deaths & stabilization.
                 if (result.death.died) {
+                    // BUG-07/H2-3: sync the final HP like the other branches —
+                    // a Mortally Wounded death lands in the -maxHp band and the
+                    // character rewrite below must carry it, not drop it.
+                    participant.hp = result.death.hpAfter;
                     participant.isDead = true;
                     participant.isDowned = false;
                     participant.isMortallyWounded = false;

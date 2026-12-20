@@ -589,4 +589,41 @@ describe('EncounterRepository — Lyrian persistence & hydration (P6.1)', () => 
         // Lyrian defaults hydrate alongside the legacy fields.
         expect(boss.maxAp).toBe(4);
     });
+
+    // BUG-07 / H2-3: the token is the encounter's source of truth for HP +
+    // downed flags. The desync was the CHARACTERS side dropping negative HP
+    // (CharacterSchema.hp.min(0)); this locks the token side — a negative-HP
+    // Downed participant round-trips through saveState/loadState with its HP
+    // band and Downed / Mortally Wounded flags intact.
+    it('negative-HP Downed token round-trips through saveState/loadState (BUG-07)', () => {
+        const downed = {
+            ...baseToken('hero', 'Hero'),
+            hp: -14, maxHp: 30,
+            unitTier: 'pc' as const,
+            isDowned: true, isMortallyWounded: false, downedCountThisCombat: 1,
+        };
+        repo.create({
+            id: 'enc-neghp-downed',
+            regionId: 'region-1',
+            tokens: [downed],
+            round: 1,
+            activeTokenId: 'hero',
+            status: 'active',
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP
+        });
+        repo.saveState('enc-neghp-downed', {
+            participants: [downed],
+            turnOrder: ['hero'],
+            currentTurnIndex: 0,
+            round: 1
+        });
+
+        const loaded = repo.loadState('enc-neghp-downed');
+        const hero = loaded.participants.find((p: { id: string }) => p.id === 'hero');
+        expect(hero.hp).toBe(-14);
+        expect(hero.isDowned).toBe(true);
+        expect(hero.isMortallyWounded).toBe(false);
+        expect(hero.downedCountThisCombat).toBe(1);
+    });
 });

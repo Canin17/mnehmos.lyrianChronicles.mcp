@@ -451,5 +451,31 @@ describe('CharacterRepository', () => {
             expect(after.updatedAt).not.toBe(before);
             expect(after.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T.*Z$/);
         });
+
+        // ==========================================================================
+        // H2-3: Negative HP persistence (Downed / Mortally Wounded band).
+        // Canon HP goes negative — Downed at 0 HP, Mortally Wounded down to
+        // -maxHp (RB L710; evaluateDownedState computes hp <= -maxHp). The
+        // characters table must persist that band: update() re-parses the whole
+        // row through CharacterSchema, so a 0 floor made every downing overshoot
+        // throw and get silently dropped by callers with a bare catch (BUG-07),
+        // and crash combat_manage:conclude outright.
+        // ==========================================================================
+        it('persists and hydrates negative HP through update() (H2-3)', () => {
+            repo.create(lyrianCharacter('neg-hp-update'));
+
+            // Downed overshoot — the report's Sera 11 -> -14 case.
+            repo.update('neg-hp-update', { hp: -14 });
+
+            expect(repo.findById('neg-hp-update')?.hp).toBe(-14);
+        });
+
+        it('persists the Mortally Wounded band (hp <= -maxHp) at create (H2-3)', () => {
+            repo.create(lyrianCharacter('neg-hp-create', { hp: -30, maxHp: 30 }));
+
+            const retrieved = repo.findById('neg-hp-create') as Character;
+            expect(retrieved.hp).toBe(-30);
+            expect(retrieved.maxHp).toBe(30);
+        });
     });
 });

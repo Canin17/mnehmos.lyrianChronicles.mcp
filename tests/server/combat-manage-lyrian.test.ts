@@ -706,6 +706,36 @@ describe('combat_manage Lyrian wiring (P6.8b)', () => {
             expect(endRes.isError).toBeFalsy();
             expect(endRes.content[0].text).toContain('COMBAT ENDED');
         });
+
+        // H2-3 + BUG-07: a Mortally Wounded participant dies in the -maxHp
+        // band. Before the fix, charRepo.update re-parsed the character through
+        // CharacterSchema.hp.min(0) and threw, rolling back the whole conclude
+        // call; the empty catch in the attack sync path dropped the negative HP
+        // so the character row and the encounter token disagreed.
+        it('conclude persists a Mortally Wounded death at negative HP and syncs token + character (H2-3 / BUG-07)', async () => {
+            // Hero 30/30 -> Downed (0) -> Mortally Wounded (-31 <= -30).
+            engine().applyDamage('hero', 30);
+            engine().applyDamage('hero', 31);
+            expect(participant('hero').hp).toBe(-31);
+            expect(participant('hero').isMortallyWounded).toBe(true);
+
+            const data = await manage('conclude');
+            expect(data.success).toBe(true);
+            expect(data.phase).toBe('concluded');
+
+            // The death resolved during the Encounter Conclusion phase.
+            const heroResult = data.participants.find((p: any) => p.id === 'hero');
+            expect(heroResult.death.died).toBe(true);
+
+            // BUG-07: the character row and the persisted token AGREE on HP —
+            // no silent drop, no mismatch.
+            const heroChar = new CharacterRepository(getDb()).findById('hero')!;
+            expect(heroChar.hp).toBe(-31);
+            const reloaded = new EncounterRepository(getDb()).loadState(eid);
+            const reloadedHero = reloaded!.participants.find((p: any) => p.id === 'hero');
+            expect(reloadedHero.hp).toBe(-31);
+            expect(reloadedHero.isDead).toBe(true);
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════

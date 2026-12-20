@@ -131,11 +131,19 @@ export class EncounterRepository {
         // PHASE 1: Participants now include position, movementSpeed, size, movementRemaining
         const currentTurnId = state.turnOrder[state.currentTurnIndex];
 
+        // H1-1: preserve the row's existing status. saveState runs from 16
+        // non-conclude callers (spawn_quick_enemy, conditions, advance,
+        // death_save, lair_action, terrain/prop handlers, improvisation) that
+        // can fire AFTER end()/pause(); the hardcoded 'active' resurrected a
+        // completed/paused encounter and re-blocked the rest/unlock/session
+        // gates. Fresh rows (no row yet) default to 'active'.
+        const preservedStatus = this.findById(encounterId)?.status ?? 'active';
+
         stmt.run(
             JSON.stringify(state.participants),
             state.round,
             currentTurnId,
-            'active',
+            preservedStatus,
             // PHASE 1: Persist terrain
             state.terrain ? JSON.stringify(state.terrain) : null,
             // PHASE 1: Persist props
@@ -249,10 +257,13 @@ export class EncounterRepository {
             hasLairActions: !!lairOwner,
             lairOwnerId: lairOwner?.id,
             // Ponytail #3: the persisted ruleset column wins; rows written
-            // before it existed fall back to raw-token detection. A reloaded
-            // Lyrian encounter resumes in the active phase (the Encounter
-            // Start phase and its declaration ledger are in-memory state —
-            // persisting them is handler-wiring work, P6.8b/P12.4).
+            // before it existed fall back to raw-token detection. The phase a
+            // reloaded encounter resumes in follows its persisted status:
+            // 'completed' -> 'concluded'; 'active'/'paused' -> 'active' (a
+            // paused encounter resumes as live combat — the engine has no
+            // paused phase; saveState preserves the status, H1-1). The
+            // Encounter Start phase and its declaration ledger are in-memory
+            // state — persisting them is handler-wiring work, P6.8b/P12.4.
             ruleset,
             phase: ruleset === 'lyrian'
                 ? (row.status === 'completed' ? 'concluded' : 'active')

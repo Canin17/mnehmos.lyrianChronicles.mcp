@@ -182,4 +182,68 @@ describe('EncounterRepository', () => {
         // No ruleset on the row -> the legacy detector decides ('legacy').
         expect(repo.loadState('enc-ruleset-fallback').ruleset).toBe('legacy');
     });
+
+    // H1-1: saveState preserved the row's existing status instead of
+    // resurrecting a completed/paused encounter to 'active'. 16 non-conclude
+    // callers (spawn_quick_enemy, conditions, advance, death_save, lair_action,
+    // terrain/prop handlers, improvisation) can run saveState AFTER end() /
+    // pause(); the hardcoded 'active' re-blocked the rest / unlock / session
+    // gates (the H1-1 sibling of BUG-01's conclude path).
+    describe('saveState status preservation (H1-1)', () => {
+        const baseEncounter = (id: string, status: Encounter['status']): Encounter => ({
+            id,
+            regionId: 'region-1',
+            tokens: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            round: 1,
+            activeTokenId: 't1',
+            status,
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+        });
+        const engineState = {
+            participants: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            turnOrder: ['t1'],
+            currentTurnIndex: 0,
+            round: 1,
+        };
+        const statusOf = (id: string) =>
+            (db.prepare('SELECT status FROM encounters WHERE id = ?').get(id) as { status: string }).status;
+
+        it('keeps a completed encounter completed across saveState', () => {
+            repo.create(baseEncounter('enc-status-done', 'active'));
+            repo.end('enc-status-done');
+            expect(statusOf('enc-status-done')).toBe('completed');
+
+            repo.saveState('enc-status-done', engineState);
+            expect(statusOf('enc-status-done')).toBe('completed'); // was resurrected to 'active'
+        });
+
+        it('keeps a paused encounter paused across saveState', () => {
+            repo.create(baseEncounter('enc-status-paused', 'active'));
+            repo.pause('enc-status-paused');
+            expect(statusOf('enc-status-paused')).toBe('paused');
+
+            repo.saveState('enc-status-paused', engineState);
+            expect(statusOf('enc-status-paused')).toBe('paused');
+        });
+
+        it('leaves a fresh active encounter active (fresh-insert default)', () => {
+            repo.create(baseEncounter('enc-status-active', 'active'));
+
+            repo.saveState('enc-status-active', engineState);
+            expect(statusOf('enc-status-active')).toBe('active');
+        });
+    });
 });
