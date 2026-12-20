@@ -1429,6 +1429,14 @@ export class CombatEngine {
             }
         });
 
+        // V2-03: healing above 0 HP recovers a Downed participant — this
+        // combat_action seam must re-run the transitions like heal() does.
+        // Without it a healed actor keeps a stale isDowned flag and deadlocks:
+        // normal actions reject "is Downed", Downed actions reject "not downed".
+        if (this.state.ruleset === 'lyrian') {
+            this.applyLyrianDownedTransitions(targetId);
+        }
+
         return {
             type: 'heal',
             actor: { id: actor.id, name: actor.name },
@@ -2128,6 +2136,20 @@ export class CombatEngine {
      */
     nextTurnWithConditions(): CombatParticipant | null {
         if (!this.state) return null;
+
+        // V2-03: HP can change outside applyDamage/heal (AF-02 DB→engine
+        // sync, GM tools, executeHeal), leaving stale downed flags: an actor
+        // healed above 0 keeps "Downed" (actions deadlock — normal actions
+        // reject "is Downed", Downed actions reject "not downed"), and an
+        // actor at 0 HP without the flag is skipped like the dead — a
+        // whole-party-Downed round then stalls with no turn-start AP resets.
+        // Re-derive the flags from current HP before the turn advances
+        // (idempotent: evaluateDownedState keeps the downed-count record).
+        if (this.state.ruleset === 'lyrian') {
+            for (const p of [...this.state.participants]) {
+                this.applyLyrianDownedTransitions(p.id);
+            }
+        }
 
         // P6.8: a Lyrian downed character is NOT dead — "downed players may
         // still use actions with the 'downed' keyword" — so they keep their

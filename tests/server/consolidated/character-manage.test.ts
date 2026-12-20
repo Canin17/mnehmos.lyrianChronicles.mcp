@@ -316,6 +316,48 @@ describe('character_manage consolidated tool', () => {
             expect(parsed.level).toBe(2);
         });
 
+        // PT2-FIX-A — V2-04: the playtest reported that a partial
+        // `update {clim}` re-parsed the character through Zod defaults
+        // (interludePoints: 0, errandPoints: 0) and clobbered the row.
+        it('V2-04: update {clim} preserves interlude/errand points (response + DB)', async () => {
+            const charRepo = new CharacterRepository(getDb());
+            const id = randomUUID();
+            charRepo.create({
+                id,
+                name: 'IP Hero',
+                stats: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+                hp: 30, maxHp: 30,
+                interludePoints: 2,
+                errandPoints: 2,
+                clim: 3000,
+                currency: { clim: 3000 },
+                createdAt: '2025-01-01T00:00:00.000Z',
+                updatedAt: '2025-01-01T00:00:00.000Z',
+            });
+
+            const result = await handleCharacterManage({
+                action: 'update',
+                characterId: id,
+                clim: 1500
+            }, ctx);
+            const parsed = extractJson(result.content[0].text);
+
+            expect(parsed.success).toBe(true);
+            expect(parsed.interludePoints).toBe(2);
+            expect(parsed.errandPoints).toBe(2);
+            expect(parsed.clim).toBe(1500);
+            // The currency.clim mirror stays in sync (P3.6).
+            expect(parsed.currency).toEqual({ clim: 1500 });
+
+            const row = getDb()
+                .prepare('SELECT interlude_points, errand_points, clim, currency FROM characters WHERE id = ?')
+                .get(id) as { interlude_points: number; errand_points: number; clim: number; currency: string };
+            expect(row.interlude_points).toBe(2);
+            expect(row.errand_points).toBe(2);
+            expect(row.clim).toBe(1500);
+            expect(JSON.parse(row.currency)).toEqual({ clim: 1500 });
+        });
+
         it('should add conditions', async () => {
             const result = await handleCharacterManage({
                 action: 'update',

@@ -601,8 +601,7 @@ Aliases: hit/strike→attack, cast/spell→cast_spell (use_ability on Lyrian enc
         // from lyrianActionExtraFields (spread at the end).
         attackBonus: z.number().optional().describe('Attack bonus modifier'),
         dc: z.number().optional().describe('DC for the attack'),
-        damage: z.union([z.number(), z.string()]).optional().describe('Damage amount or dice'),
-        range: z.number().optional().describe('Attack reach or range in feet. Omit for melee (5ft); required to attack a target farther than 5ft away'),
+        // V2-02: damage/range ride in lyrianActionExtraFields (spread below).
         amount: z.number().optional().describe('Healing amount'),
         spellName: z.string().optional().describe('Spell name'),
         slotLevel: z.number().optional().describe('Spell slot level'),

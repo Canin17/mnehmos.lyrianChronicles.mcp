@@ -1115,4 +1115,72 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             expect(data.rawText).toMatch(/Damage: 2d4 \+ Power/);
         });
     });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // PT2-FIX-A — playtest V2 regressions (V2-02 / V2-21 / V2-03 seam)
+    // ═══════════════════════════════════════════════════════════════════════
+
+    describe('PT2-FIX-A regressions (V2-02 / V2-21 / V2-03)', () => {
+        it('V2-02: thrown_attack honors an item-printed 40ft range over the 15ft default', async () => {
+            // 25ft: hero (5,5) → goblin (10,5) = 5 squares.
+            participant('goblin').position = { x: 10, y: 5 };
+
+            // Untyped improvised throw: the generic 15ft cap still rejects.
+            const untyped = await act('thrown_attack', { actorId: 'hero', targetId: 'goblin' });
+            expect(untyped.error).toBe(true);
+            expect(untyped.message).toMatch(/15ft/);
+
+            // Grapeshot/Flame Oil print: "thrown up to 40ft", fixed damage.
+            participant('goblin').evasion = 0; // guarantee the hit
+            const thrown = await act('thrown_attack', {
+                actorId: 'hero', targetId: 'goblin', range: 40, damage: 5
+            });
+            expect(thrown.success).toBe(true);
+            expect(thrown.apSpent).toBe(1);
+            // "5 full pierce physical damage" — the flat damage lands
+            // un-reduced by Guard.
+            expect(thrown.damage).toBe(5);
+        });
+
+        it('V2-21: heal response reports the true HP delta and syncs the characters row', async () => {
+            new CharacterRepository(getDb()).create({
+                id: 'hero', name: 'Hero',
+                stats: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 },
+                hp: 30, maxHp: 30,
+                createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+            });
+            engine().applyDamage('hero', 30); // 0 HP — Downed
+
+            const result = await handleCombatAction({
+                action: 'heal', encounterId: eid, actorId: 'goblin', targetId: 'hero', amount: 10
+            }, ctx);
+            const text = result.content[0].text;
+            const data = parseResult(result);
+
+            // The header carries the TRUE delta (afterHp - beforeHp = 10).
+            expect(data.amount).toBe(10);
+            expect(text).toMatch(/HP Restored:\*\*\s*10/);
+
+            // AF-02 pattern: the healed HP syncs back to the characters row.
+            const row = getDb().prepare('SELECT hp FROM characters WHERE id = ?').get('hero') as { hp: number };
+            expect(row.hp).toBe(10);
+
+            // V2-03: the heal seam also recovers the Downed flag.
+            expect(participant('hero').isDowned).toBe(false);
+        });
+
+        it('V2-03: a healed-then-recovered actor can act again (no Downed deadlock)', async () => {
+            engine().applyDamage('hero', 30); // Downed
+            // Heal above 0 HP through the combat_action:heal seam.
+            const heal = await act('heal', { actorId: 'goblin', targetId: 'hero', amount: 12 });
+            expect(heal.success).toBe(true);
+            expect(participant('hero').hp).toBe(12);
+
+            // Before the fix the stale isDowned made this throw "is Downed —
+            // only the Downed actions are available".
+            const attack = await act('light_attack', { actorId: 'hero', targetId: 'goblin' });
+            expect(attack.error).toBeUndefined();
+            expect(attack.success).toBe(true);
+        });
+    });
 });

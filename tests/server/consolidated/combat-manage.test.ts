@@ -369,6 +369,82 @@ describe('combat_manage consolidated tool', () => {
             expect(data.encounterId).toBeDefined();
         });
 
+        // ═══════════════════════════════════════════════════════════════════
+        // PT2-FIX-A — V2-01: ruleset-aware creature lookup. On a Lyrian
+        // encounter spawn_quick_enemy served 5e staples ("hooge_farker" ->
+        // Unknown creature; "hobgoblin" -> 11-HP/AC-18, unitTier 'pc').
+        // ═══════════════════════════════════════════════════════════════════
+
+        async function createLyrianEncounter(seed: string): Promise<string> {
+            const createResult = await handleCombatManage({
+                action: 'create',
+                seed,
+                participants: [
+                    { id: 'pc-hero', name: 'Hero', initiative: 10, hp: 30, maxHp: 30, isEnemy: false,
+                      position: { x: 0, y: 0 }, unitTier: 'pc',
+                      mainStats: { power: 5, focus: 4, agility: 4, toughness: 3 } }
+                ]
+            }, ctx);
+            return parseResult(createResult).encounterId;
+        }
+
+        it('V2-01: hooge_farker spawns from the Lyrian roster on a Lyrian encounter', async () => {
+            const eid = await createLyrianEncounter('v2-01-hooge');
+            const data = parseResult(await handleCombatManage({
+                action: 'spawn_quick_enemy', encounterId: eid, creature: 'hooge_farker'
+            }, ctx));
+
+            expect(data.error).toBeUndefined();
+            expect(data.success).toBe(true);
+            expect(data.appendedToExisting).toBe(true);
+            // Fort Caen boss — not the 5e 11-HP/AC-18 staple.
+            expect(data.enemies[0].name).toBe('Hooge Farker');
+            expect(data.enemies[0].unitTier).toBe('boss');
+            expect(data.enemies[0].hp).toBe(60);
+            expect(data.enemies[0].ac).toBeUndefined();
+
+            // The live token carries Lyrian state (tier + pools).
+            const { getCombatManager } = await import('../../../src/server/state/combat-manager.js');
+            const engine = getCombatManager().get(`${ctx.sessionId}:${eid}`)!;
+            const token = engine.getState()!.participants.find(p => p.name === 'Hooge Farker')!;
+            expect(token.unitTier).toBe('boss');
+            expect(token.hp).toBe(60);
+            expect(token.maxAp).toBe(4);
+        });
+
+        it('V2-01: hobgoblin maps to hobgoblin_fighter (grunt tier) on a Lyrian encounter', async () => {
+            const eid = await createLyrianEncounter('v2-01-hobgoblin');
+            const data = parseResult(await handleCombatManage({
+                action: 'spawn_quick_enemy', encounterId: eid, creature: 'hobgoblin'
+            }, ctx));
+
+            expect(data.success).toBe(true);
+            expect(data.enemies[0].name).toBe('Hobgoblin Fighter');
+            expect(data.enemies[0].unitTier).toBe('grunt');
+            // Lyrian grunt HP — not the 5e 11-HP staple.
+            expect(data.enemies[0].hp).toBe(50);
+            expect(data.enemies[0].ac).toBeUndefined();
+        });
+
+        it('V2-01: legacy encounters keep the 5e preset path', async () => {
+            const createResult = await handleCombatManage({
+                action: 'create',
+                seed: 'v2-01-legacy',
+                participants: [
+                    { id: 'pc-hero', name: 'Hero', initiativeBonus: 3, hp: 30, maxHp: 30, isEnemy: false, position: { x: 0, y: 0 } }
+                ]
+            }, ctx);
+            const eid = parseResult(createResult).encounterId;
+
+            const data = parseResult(await handleCombatManage({
+                action: 'spawn_quick_enemy', encounterId: eid, creature: 'hobgoblin'
+            }, ctx));
+
+            expect(data.success).toBe(true);
+            expect(data.enemies[0].ac).toBe(18); // 5e staple preserved
+            expect(data.enemies[0].hp).toBe(11);
+        });
+
         it('should accept "start" alias', async () => {
             const result = await handleCombatManage({
                 action: 'start',

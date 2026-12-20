@@ -21,7 +21,7 @@ import type { Character } from '../../schema/character.js';
 import { getPatternGenerator, PATTERN_DESCRIPTIONS } from '../terrain-patterns.js';
 import { CREATURE_PRESETS } from '../../data/creature-presets.js';
 import { LyrianParticipantStateShape, lyrianParticipantStateFields } from '../../schema/encounter.js';
-import { assertAttackNumbersWithinBounds, assertTargetInRange, MAX_ATTACK_RANGE_FT } from '../../engine/combat/attack-rules.js';
+import { assertAttackNumbersWithinBounds, assertTargetInRange } from '../../engine/combat/attack-rules.js';
 // P6.7: Lyrian basic/stealth/escape/mounted/grunt combat actions.
 import {
     executeLyrianCombatAction,
@@ -711,9 +711,8 @@ Examples:
             // come from lyrianActionExtraFields (spread at the end).
             attackBonus: z.number().int().optional(),
             dc: z.number().int().optional(),
-            damage: z.union([z.number(), z.string()]).optional().describe('Damage amount (number) or dice expression (e.g., "1d6+2")'),
-            range: z.number().int().min(5).max(MAX_ATTACK_RANGE_FT).optional()
-                .describe('Reach or range of the attack in feet. Omit for a melee attack (5ft). Required to attack a target farther than 5ft away.'),
+            // V2-02: damage/range now ride in lyrianActionExtraFields (spread
+            // at the end) so the Lyrian action definitions forward them too.
             amount: z.number().int().optional(),
             // CRIT-006: Spell casting fields
             spellName: z.string().optional()
@@ -1601,6 +1600,16 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
                 }
             }
         }
+
+        // V2-21: carry the TRUE heal delta (afterHp - beforeHp) in the result
+        // payload — the tool formatter's "HP Restored" header reads it via
+        // extractResultData (STATE_JSON alone carries no action fields).
+        output += `\n\n<!-- HEAL_RESULT_JSON\n${JSON.stringify({
+            amount: result.healAmount ?? 0,
+            hpBefore: result.target?.hpBefore,
+            hpAfter: result.target?.hpAfter,
+            targetId: parsed.targetId
+        })}\nHEAL_RESULT_JSON -->`;
 
         // Commit Action Economy
         engine.commitAction(parsed.actorId, 'action');

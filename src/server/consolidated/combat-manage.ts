@@ -27,7 +27,10 @@ import {
     getEncounterRuleset,
     resolveCombatEngine
 } from '../handlers/combat-handlers.js';
-import { expandCreatureTemplate, listAllTemplates } from '../../data/creature-presets.js';
+import {
+    expandCreatureTemplate, listAllTemplates, generateLyrianEnemy, listLyrianEnemyPresets,
+    type CreaturePreset, type LyrianGeneratedEnemy
+} from '../../data/creature-presets.js';
 import { LyrianParticipantStateShape } from '../../schema/encounter.js';
 import { LYRIAN_INJURY_TYPES, type LyrianInjury } from '../../schema/character.js';
 import { getDomainServices } from '../domain-services.js';
@@ -422,10 +425,43 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
         handler: async (params: z.infer<typeof SpawnQuickEnemySchema>, ctx?: SessionContext) => {
             if (!ctx) throw new Error('No session context');
 
-            // Expand creature template
-            const preset = expandCreatureTemplate(params.creature);
-            if (!preset) {
-                const available = listAllTemplates();
+            // ── V2-01: ruleset-aware creature lookup ──────────────────────
+            // Resolve the target encounter FIRST so the lookup honors its
+            // ruleset: a Lyrian encounter spawns from LYRIAN_ENEMY_PRESETS
+            // (generateLyrianEnemy — tier-correct unitTier, derived stats,
+            // AP/RP pools) instead of the deprecated 5e staples. Legacy /
+            // new encounters keep the 5e path first, with a Lyrian-roster
+            // fallback so module creatures (hooge_farker) spawn anywhere.
+            let targetEngine: CombatEngine | undefined;
+            let loadedFromDb = false;
+            if (params.encounterId) {
+                const sessionKey = `${ctx.sessionId}:${params.encounterId}`;
+                targetEngine = getCombatManager().get(sessionKey) ?? undefined;
+                if (!targetEngine) {
+                    const persisted = getDomainServices().encounter.loadState(params.encounterId);
+                    if (persisted) {
+                        targetEngine = new CombatEngine(params.encounterId);
+                        targetEngine.loadState(persisted);
+                        getCombatManager().create(sessionKey, targetEngine);
+                        loadedFromDb = true;
+                    }
+                }
+            }
+            const isLyrianEncounter = targetEngine?.getState()?.ruleset === 'lyrian';
+
+            let lyrianGenerated: LyrianGeneratedEnemy | null = null;
+            let preset: CreaturePreset | null = null;
+            if (isLyrianEncounter) {
+                lyrianGenerated = generateLyrianEnemy(params.creature);
+                if (!lyrianGenerated) preset = expandCreatureTemplate(params.creature);
+            } else {
+                preset = expandCreatureTemplate(params.creature);
+                if (!preset) lyrianGenerated = generateLyrianEnemy(params.creature);
+            }
+            if (!lyrianGenerated && !preset) {
+                const available = isLyrianEncounter
+                    ? listLyrianEnemyPresets().map(p => p.id)
+                    : listAllTemplates();
                 return {
                     error: true,
                     actionType: 'spawn_quick_enemy',
@@ -435,9 +471,17 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                 };
             }
 
-            // Build participants from preset
+            // Build participants from the resolved template
             const count = params.count || 1;
-            const participants = [];
+            type QuickSpawnParticipant = {
+                id: string;
+                name: string;
+                hp: number;
+                maxHp: number;
+                position: { x: number; y: number };
+                [key: string]: unknown;
+            };
+            const participants: QuickSpawnParticipant[] = [];
 
             for (let i = 0; i < count; i++) {
                 const id = `enemy-${randomUUID().slice(0, 8)}`;
@@ -446,23 +490,74 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                     ? { x: basePos.x + (i % 3) * 2, y: basePos.y + Math.floor(i / 3) * 2 }
                     : basePos;
 
-                participants.push({
-                    id,
-                    name: count > 1 ? `${preset.name} ${i + 1}` : preset.name,
-                    initiativeBonus: Math.floor((preset.stats.dex - 10) / 2),
-                    hp: preset.hp,
-                    maxHp: preset.maxHp,
-                    ac: preset.ac,
-                    attackDamage: preset.defaultAttack?.damage,
-                    attackBonus: preset.defaultAttack?.toHit,
-                    isEnemy: true,
-                    conditions: [],
-                    position: pos,
-                    resistances: preset.resistances || [],
-                    vulnerabilities: preset.vulnerabilities || [],
-                    immunities: preset.immunities || []
-                });
+                if (lyrianGenerated) {
+                    const generated = lyrianGenerated;
+                    const derived = generated.derived;
+                    participants.push({
+                        id,
+                        name: count > 1 ? `${generated.name} ${i + 1}` : generated.name,
+                        initiativeBonus: derived.initiativeBonus,
+                        hp: derived.maxHp,
+                        maxHp: derived.maxHp,
+                        // Lyrian tokens defend with Guard/Evasion — seed ac
+                        // with the derived Guard so the 5e preset name lookup
+                        // in handleCreateEncounter cannot stamp AC 18 on them.
+                        ac: derived.guard,
+                        isEnemy: true,
+                        conditions: [],
+                        position: pos,
+                        unitTier: generated.unitTier,
+                        mainStats: generated.mainStats,
+                        subStats: generated.subStats,
+                        // Tier-correct pools/defenses from the generated
+                        // sheet — lyrianParticipantDefaults keeps explicitly
+                        // supplied values.
+                        maxAp: derived.maxAp, ap: derived.maxAp,
+                        maxRp: derived.maxRp, rp: derived.maxRp,
+                        maxMana: derived.maxMana, mana: derived.maxMana,
+                        evasion: derived.evasion,
+                        dodgeEvasion: derived.dodgeEvasion,
+                        guard: derived.guard,
+                        blockGuard: derived.blockGuard,
+                        potency: derived.potency,
+                        speed: derived.speed
+                    });
+                } else {
+                    const legacy = preset!;
+                    participants.push({
+                        id,
+                        name: count > 1 ? `${legacy.name} ${i + 1}` : legacy.name,
+                        initiativeBonus: Math.floor((legacy.stats.dex - 10) / 2),
+                        hp: legacy.hp,
+                        maxHp: legacy.maxHp,
+                        ac: legacy.ac,
+                        attackDamage: legacy.defaultAttack?.damage,
+                        attackBonus: legacy.defaultAttack?.toHit,
+                        isEnemy: true,
+                        conditions: [],
+                        position: pos,
+                        resistances: legacy.resistances || [],
+                        vulnerabilities: legacy.vulnerabilities || [],
+                        immunities: legacy.immunities || []
+                    });
+                }
             }
+
+            // Response summary for the spawned tokens — Lyrian: Guard + tier;
+            // 5e: AC + default attack.
+            const enemySummaries: Array<Record<string, unknown>> = participants.map(p => {
+                const base: Record<string, unknown> = {
+                    id: p.id, name: p.name, hp: p.hp, maxHp: p.maxHp, position: p.position
+                };
+                if (lyrianGenerated) {
+                    base.guard = p.guard;
+                    base.unitTier = lyrianGenerated.unitTier;
+                } else if (preset) {
+                    base.ac = preset.ac;
+                    base.attack = preset.defaultAttack;
+                }
+                return base;
+            });
 
             // If encounterId is supplied, append the new enemies to that
             // encounter. Auto-loads from the database when the engine isn't
@@ -471,19 +566,9 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
             // sees the spawned enemies. Only falls back to creating a fresh
             // encounter when the id genuinely doesn't exist anywhere.
             if (params.encounterId) {
-                const sessionKey = `${ctx.sessionId}:${params.encounterId}`;
-                let engine = getCombatManager().get(sessionKey);
-                let loadedFromDb = false;
-
-                if (!engine) {
-                    const persisted = getDomainServices().encounter.loadState(params.encounterId);
-                    if (persisted) {
-                        engine = new CombatEngine(params.encounterId);
-                        engine.loadState(persisted);
-                        getCombatManager().create(sessionKey, engine);
-                        loadedFromDb = true;
-                    }
-                }
+                // The engine was already resolved above (ruleset lookup);
+                // reuse it and its DB-load flag.
+                const engine = targetEngine;
 
                 if (engine) {
                     // Snapshot for rollback before mutating in-memory state.
@@ -525,21 +610,13 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                         spawnedCount: count,
                         appendedToExisting: true,
                         loadedFromDb,
-                        enemies: participants.map(p => ({
-                            id: p.id,
-                            name: p.name,
-                            hp: p.hp,
-                            maxHp: p.maxHp,
-                            ac: preset.ac,
-                            position: p.position,
-                            attack: preset.defaultAttack
-                        })),
+                        enemies: enemySummaries,
                         turnOrder: state.turnOrder,
                         // currentTurnIndex indexes turnOrder, NOT participants —
                         // those arrays can diverge when LAIR is in the order.
                         currentTurn: state.turnOrder[state.currentTurnIndex],
                         readyForCombat: true,
-                        hint: `Added ${count} ${preset.name}(s) to existing encounter. Initiative re-sorted.`
+                        hint: `Added ${count} ${lyrianGenerated ? lyrianGenerated.name : preset?.name}(s) to existing encounter. Initiative re-sorted.`
                     };
                 }
                 // encounterId given but neither in memory nor in DB — return
@@ -571,22 +648,24 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                 actionType: 'spawn_quick_enemy',
                 creature: params.creature,
                 spawnedCount: count,
-                enemies: participants.map(p => ({
-                    id: p.id,
-                    name: p.name,
-                    hp: p.hp,
-                    maxHp: p.maxHp,
-                    ac: preset.ac,
-                    position: p.position,
-                    attack: preset.defaultAttack
-                })),
-                creatureStats: {
-                    name: preset.name,
-                    hp: preset.hp,
-                    ac: preset.ac,
-                    cr: preset.cr,
-                    traits: preset.traits
-                },
+                enemies: enemySummaries,
+                creatureStats: lyrianGenerated
+                    ? {
+                        name: lyrianGenerated.name,
+                        hp: lyrianGenerated.derived.maxHp,
+                        guard: lyrianGenerated.derived.guard,
+                        unitTier: lyrianGenerated.unitTier,
+                        dangerLevel: lyrianGenerated.dangerLevel
+                    }
+                    : preset
+                        ? {
+                            name: preset.name,
+                            hp: preset.hp,
+                            ac: preset.ac,
+                            cr: preset.cr,
+                            traits: preset.traits
+                        }
+                        : undefined,
                 readyForCombat: true,
                 hint: 'Use combat_action to attack, combat_map to render grid'
             };

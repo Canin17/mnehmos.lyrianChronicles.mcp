@@ -398,6 +398,32 @@ describe('CharacterRepository', () => {
             expect(retrieved.mana).toBe(11);
         });
 
+        // PT2-FIX-A — V2-04: the playtest reported character_manage update
+        // {clim} resetting interlude_points/errand_points to 0 via Zod
+        // defaults. update() spreads the hydrated row under the partial, so
+        // the defaults must never fire for present keys — pin it.
+        it('V2-04: a partial clim update preserves interlude/errand points', () => {
+            repo.create(lyrianCharacter('v2-04-ip-ep', {
+                interludePoints: 2,
+                errandPoints: 2,
+                clim: 3000,
+                currency: { clim: 3000 }
+            }));
+
+            const returned = repo.update('v2-04-ip-ep', { clim: 1500 });
+
+            expect(returned?.clim).toBe(1500);
+            const retrieved = repo.findById('v2-04-ip-ep') as Character;
+            expect(retrieved.interludePoints).toBe(2);
+            expect(retrieved.errandPoints).toBe(2);
+            expect(retrieved.clim).toBe(1500);
+            // Untouched Lyrian fields survive too (one writer per table).
+            expect(retrieved.exp).toBe(1250);
+            expect(retrieved.spiritCore).toBe(300);
+            expect(retrieved.mana).toBe(11);
+            expect(retrieved.mainStats).toEqual({ power: 5, focus: 4, agility: 4, toughness: 3 });
+        });
+
         it('keeps legacy 5e hydration intact for Phase 5-11 characters', () => {
             const legacy: Character = {
                 id: 'legacy-5e',

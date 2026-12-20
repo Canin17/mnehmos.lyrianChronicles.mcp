@@ -52,13 +52,31 @@ export function extractResultData(
     const stateMatch = text.match(/<!-- STATE_JSON\n([\s\S]*?)\nSTATE_JSON -->/);
     if (stateMatch) {
         try {
-            const stateData = JSON.parse(stateMatch[1]);
+            const stateData = JSON.parse(stateMatch[1]) as Record<string, unknown>;
+            // V2-21: merge any additional *_JSON action blocks (e.g.
+            // HEAL_RESULT_JSON) so tool formatters see action-specific fields
+            // (LYRIAN_ACTION_JSON was already merged into lyrianData above).
+            let extra: Record<string, unknown> = {};
+            const blockRe = /<!-- (\w+_JSON)\n([\s\S]*?)\n\1 -->/g;
+            let blockMatch: RegExpExecArray | null;
+            while ((blockMatch = blockRe.exec(text)) !== null) {
+                if (blockMatch[1] === 'STATE_JSON') continue;
+                try {
+                    extra = { ...extra, ...(JSON.parse(blockMatch[2]) as Record<string, unknown>) };
+                } catch {
+                    // Malformed extra block — keep the other fields.
+                }
+            }
             return {
                 success: true,
                 actionType,
                 ...stateData,
+                ...extra,
                 ...lyrianData,
-                rawText: text.replace(/<!-- STATE_JSON[\s\S]*?STATE_JSON -->/, '').trim()
+                rawText: text
+                    .replace(/<!-- STATE_JSON[\s\S]*?STATE_JSON -->/, '')
+                    .replace(/<!-- (\w+_JSON)\n[\s\S]*?\n\1 -->/g, '')
+                    .trim()
             };
         } catch {
             // Fall through

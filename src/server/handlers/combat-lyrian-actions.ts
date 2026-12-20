@@ -181,6 +181,13 @@ export const lyrianActionExtraFields = {
         .describe('Target position for move/sneak/crawl/stride (CRIT-003 spatial movement)'),
     damageType: z.string().optional()
         .describe('Damage type (Lyrian hierarchy; default slashing) for resistance calculation (HIGH-002)'),
+    // V2-02: declared here (not only on the tool schemas) so the Lyrian
+    // action definitions — which parse through lyrianActionExtraFields —
+    // forward the item's printed range/fixed damage to the executor.
+    range: z.number().int().min(5).max(600).optional()
+        .describe('Reach or range of the attack in feet. Omit for melee (5ft). Thrown Attack: the item printed range (e.g. 40ft for Grapeshot/Flame Oil) overrides the 15ft generic default (V2-02)'),
+    damage: z.union([z.number(), z.string()]).optional()
+        .describe('Damage amount (number) or dice expression (e.g., "1d6+2"). Lyrian attacks: a numeric value is the item printed FIXED damage (V2-02)'),
     attackType: z.enum(['light', 'heavy', 'precise']).optional()
         .describe('Lyrian attack type (Light 1 AP / Heavy 2 AP / Precise 2 AP)'),
     weaponGroup: z.string().optional()
@@ -516,16 +523,19 @@ function executeLyrianAttack(
         keywords.crushing = true;
     } else if (actionName === 'thrown_attack') {
         // "Thrown Attack: 1 or 2 AP: you can make either a light (1 AP) or
-        // heavy attack (2 AP) up to 15ft range."
+        // heavy (2 AP) up to 15ft range." — 15ft is the generic improvised
+        // default; an item's printed range (Grapeshot/Flame Oil: 40ft) rides
+        // in the declared `range` field (V2-02).
         if (attackType === 'precise') {
             throw new Error('Thrown Attack is a light (1 AP) or heavy (2 AP) attack only');
         }
         apCost = LYRIAN_ATTACK_ACTION_AP[attackType];
-        if (actionName === 'thrown_attack' && actor.position && target.position) {
+        const thrownMaxFt = input.range ?? LYRIAN_THROWN_MAX_FT;
+        if (actor.position && target.position) {
             const distance = lyrianDistanceFt(actor.position, target.position);
-            if (distance > LYRIAN_THROWN_MAX_FT) {
+            if (distance > thrownMaxFt) {
                 throw new Error(
-                    `Thrown Attack reaches ${LYRIAN_THROWN_MAX_FT}ft — the target is ${distance}ft away`
+                    `Thrown Attack reaches ${thrownMaxFt}ft — the target is ${distance}ft away`
                 );
             }
         }
@@ -567,6 +577,23 @@ function executeLyrianAttack(
         }
     } else if (input.dualWield) {
         throw new Error('Dual Wield requires a weaponGroup (One-Handed light attack)');
+    }
+
+    // V2-02: a declared numeric `damage` is the item's printed fixed damage
+    // (Grapeshot: "5 full pierce physical damage") — it overrides the
+    // attack-type base profile (0 dice, no Power, flat N). The printed
+    // alchemy flasks (Grapeshot/Flame Oil) carry "full pierce" with the
+    // fixed damage, so the damage lands un-reduced by Guard.
+    if (damageProfile === undefined && typeof input.damage === 'number') {
+        damageProfile = {
+            dice: null,
+            diceCount: 0,
+            diceSides: 4,
+            powerMultiplier: 0,
+            flatDamage: input.damage,
+            formula: `${input.damage} (fixed item damage)`
+        };
+        keywords.fullPierce = true;
     }
 
     // P7.4 seam: ability-driven attacks declare their own AP cost — the
