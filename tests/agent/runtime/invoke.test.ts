@@ -137,7 +137,8 @@ describe('invokeAgent', () => {
     });
 
     it('bounds a call only by the remaining explicit budget', async () => {
-        const agent = setupAgent({ budgetTokens: 5_000 });
+        // int 7 → non-reasoning rung; these tests exercise budget mechanics, not the ladder.
+        const agent = setupAgent({ budgetTokens: 5_000, characterInt: 7 });
         let sentMaxTokens: unknown = 'not-called';
         factory.register('openai', {
             name: 'openai',
@@ -185,11 +186,12 @@ describe('invokeAgent', () => {
         const result = await invokeAgent({ agentId: agent.id }, deps);
 
         expect(result.status).toBe('ok');
-        expect(observedModel).toBe('gpt-5.4');
-        expect(observedReasoningEffort).toBe('high');
+        // Legacy 5e INT 18 clamps to the Lyrian ladder top (Reason 12).
+        expect(observedModel).toBe('gpt-5.5');
+        expect(observedReasoningEffort).toBe('xhigh');
         const call = deps.agentRepo.findCallById(result.callId!) as any;
-        expect(call.model).toBe('gpt-5.4');
-        expect(call.reasoningEffort).toBe('high');
+        expect(call.model).toBe('gpt-5.5');
+        expect(call.reasoningEffort).toBe('xhigh');
         expect(call.competencySource).toBe('stat_derived');
     });
 
@@ -228,7 +230,7 @@ describe('invokeAgent', () => {
     });
 
     it('does not report a provider response as successful when it crosses a hard budget', async () => {
-        const agent = setupAgent({ budgetTokens: 1000 });
+        const agent = setupAgent({ budgetTokens: 1000, characterInt: 7 });
         factory.register('openai', fakeProvider(async () => ({
             text: 'too expensive', promptTokens: 800, completionTokens: 250, raw: '{}', durationMs: 1
         })));
@@ -243,7 +245,7 @@ describe('invokeAgent', () => {
     });
 
     it('treats exact budget consumption as exhausted and clears stale circuit failures', async () => {
-        const agent = setupAgent({ budgetTokens: 1000, circuitState: 'half_open', consecutiveFailures: 2 });
+        const agent = setupAgent({ budgetTokens: 1000, circuitState: 'half_open', consecutiveFailures: 2, characterInt: 7 });
         factory.register('openai', fakeProvider(async () => ({
             text: 'exactly at the limit', promptTokens: 400, completionTokens: 600, raw: '{}', durationMs: 1
         })));

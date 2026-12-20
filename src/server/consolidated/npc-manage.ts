@@ -113,7 +113,7 @@ const NewCreateSchema = z.object({
         provider: z.enum(['openai', 'openrouter']),
         model: z.string().min(1),
         competencyOverride: CompetencyOverrideSchema.nullable().optional()
-            .describe('Fixed model/reasoning policy for this NPC agent; overrides INT-based selection'),
+            .describe('Fixed model/reasoning policy for this NPC agent; overrides Reason-based selection'),
         persona: z.string().optional(),
         directive: z.string().optional(),
         secrets: z.array(z.object({
