@@ -559,7 +559,7 @@ const router = createActionRouter({
 
 export const ScrollManageTool = {
     name: 'scroll_manage',
-    description: `Manage spell scrolls and Lyrian Talismans — 5e scroll rules plus Lyrian Chronicles v0.13.3 single-use consumables.
+    description: `Manage Lyrian Talismans (P7.5 single-use consumables) and legacy 5e spell scrolls (transitional until P12.4).
 
 🧿 LYRIAN TALISMANS (P7.5 — replace 5e spell scrolls):
 1. create_talisman - catalog talisman (e.g. locking-seal) or custom (name + activationCost)
@@ -573,12 +573,12 @@ No Arcana checks, no spell slots, no class lists — cost validation only.
 3. check - Check if character can use (spell on class list?)
 4. use - Cast from scroll (consumed on use)
 
-🎲 USAGE RULES:
+🎲 5E SCROLL USAGE RULES (legacy):
 - Spell on your class list: Auto-success, scroll consumed
 - Spell NOT on list: Arcana check DC 10 + spell level
 - Failed check: Scroll wasted!
 
-📊 SCROLL STATS BY LEVEL:
+📊 5E SCROLL STATS BY LEVEL (legacy):
 Level 0-1: DC 13, +5 attack | Level 2-3: DC 13-15, +5-7
 Level 4-5: DC 15-17, +7-9 | Level 6+: DC 17+, +9+
 

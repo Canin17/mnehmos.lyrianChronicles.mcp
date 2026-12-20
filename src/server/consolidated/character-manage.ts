@@ -133,7 +133,7 @@ const CreateSchema = z.object({
     maxHp: z.number().int().min(1).optional(),
     ac: z.number().int().min(0).optional(),
     level: z.number().int().min(1).max(20).optional().default(1)
-        .describe('Starting character level, from 1 through 20; determines class progression, features, and spell slots'),
+        .describe('Starting character level, from 1 through 20 (legacy 5e path: class progression, features, spell slots; Lyrian creation uses unitTier + class tracks instead)'),
     characterType: CharacterTypeSchema.optional().default('pc'),
     factionId: z.string().optional(),
     behavior: z.string().optional(),
@@ -1906,13 +1906,14 @@ export const CharacterManageTool = {
 - provisionEquipment: true (default) auto-grants starting equipment
 - For custom items, create with item_manage first, then use inventory_manage
 
-✨ SPELLCASTING:
+✨ SPELLCASTING (legacy 5e — transitional until P12.4):
 - cantripsKnown, knownSpells, and preparedSpells are durable character fields.
 - Bard, Ranger, Sorcerer, and Warlock cast leveled spells from knownSpells; daily preparation is not used.
 - Cleric, Druid, and Paladin cast leveled spells from preparedSpells.
 - Wizards keep leveled spells in knownSpells as their spellbook and cast only preparedSpells.
 - Class and level determine available spell levels and slot progression; spell casting validates the saved choices and consumes the authoritative slots.
 - Use character_manage.update to change a character's durable spell choices. Do not invent spell names, slots, or class progression.
+- Lyrian casters: no spell slots or class lists — Mana powers True Abilities (combat_action use_ability / cast_spell); Talismans replace spell scrolls (P7.5).
 
 🧬 LYRIAN CREATION (v0.13.3 — 6 steps):
 - Pass mainStats/subStats to run the Lyrian creation flow instead of the legacy 5e path
@@ -2018,9 +2019,9 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         characterType: CharacterTypeSchema.optional(),
         factionId: z.string().optional(),
         behavior: z.string().optional(),
-        cantripsKnown: z.array(z.string()).optional().describe('Persisted cantrips the character knows'),
-        knownSpells: z.array(z.string()).optional().describe('Persisted known spells; for Wizards this is the spellbook'),
-        preparedSpells: z.array(z.string()).optional().describe('Persisted leveled spells currently prepared'),
+        cantripsKnown: z.array(z.string()).optional().describe('Persisted cantrips the character knows (legacy 5e field)'),
+        knownSpells: z.array(z.string()).optional().describe('Persisted known spells (legacy 5e field); for Wizards this is the spellbook'),
+        preparedSpells: z.array(z.string()).optional().describe('Persisted leveled spells currently prepared (legacy 5e field)'),
         skillProficiencies: z.array(SkillProficiencySchema).optional(),
         saveProficiencies: z.array(SaveProficiencySchema).optional(),
         expertise: z.array(z.string()).optional(),

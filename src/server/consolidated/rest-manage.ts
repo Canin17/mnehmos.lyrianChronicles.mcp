@@ -583,13 +583,13 @@ const definitions: Record<RestAction, ActionDefinition> = {
         schema: LongRestSchema,
         handler: handleLongRest,
         aliases: ['long_rest', 'full'],
-        description: 'Take a long rest (8 hours). Restores HP and spell slots. Lyrian characters route to the Lyrian 8h rest.'
+        description: 'Take a long rest (8 hours). Lyrian characters route to the Lyrian 8h Rest (Toughness healing, eat-for-mana reset, EXP spend window). Legacy 5e fallback: restores HP + spell slots (transitional until P12.4).'
     },
     short: {
         schema: ShortRestSchema,
         handler: handleShortRest,
         aliases: ['short_rest', 'quick'],
-        description: 'Take a short rest (1 hour). Spend hit dice to recover HP (roll d8 + CON per die). Legacy 5e — Lyrian characters use rest/eat.'
+        description: 'Legacy 5e short rest (1 hour): spend hit dice to recover HP (roll d8 + CON per die) — transitional until P12.4. Lyrian characters use rest/eat instead.'
     },
     rest: {
         schema: LyrianRestSchema,
@@ -666,7 +666,7 @@ Aliases: long_rest/full→long, short_rest/quick→short, take_rest/overnight_re
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
         characterId: z.string().describe('Character ID'),
         hitDiceToSpend: z.number().int().min(0).max(20).optional()
-            .describe('For short rest: hit dice to spend (default: 1)'),
+            .describe('For legacy 5e short rest: hit dice to spend (default: 1)'),
         // Lyrian fields (P9.1/P9.2) — declared here too for the same
         // withSession stripping reason as the fields above.
         accommodation: z.enum(ACCOMMODATION_VALUES).optional()

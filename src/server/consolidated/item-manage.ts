@@ -56,7 +56,7 @@ const CreateSchema = z.object({
     type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']).describe('Item type'),
     description: z.string().optional().describe('Item description'),
     weight: z.number().min(0).describe('Item weight in lbs'),
-    value: z.number().min(0).describe('Item value in gold pieces'),
+    value: z.number().min(0).describe('Item value in currency units (Lyrian items: Clim; SRD items: gp)'),
     properties: z.record(z.string(), z.any()).optional().describe('Additional item properties')
 });
 
@@ -97,7 +97,7 @@ const DeleteSchema = z.object({
 const CatalogSearchSchema = z.object({
     action: z.literal('catalog_search'),
     source: z.enum(['lyrian', 'open5e']).optional()
-        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014)"),
+        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014 — deprecated transitional fallback, removed in P12.4)"),
     query: z.string().optional().describe('Name, slug, catalog id, or description text to search in the pinned Lyrian v0.13.3 catalog'),
     // Engine/SRD types filter the Open5e path; capitalized Lyrian catalog
     // types (Alchemy, Equipment, Mount, ...) filter the Lyrian path.
@@ -110,14 +110,14 @@ const CatalogGetSchema = z.object({
     action: z.literal('catalog_get'),
     sourceKey: z.string().describe('Lyrian slug/name/catalog id, or Open5e source key, content key, or exact item name'),
     source: z.enum(['lyrian', 'open5e']).optional()
-        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014)"),
+        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014 — deprecated transitional fallback, removed in P12.4)"),
 });
 
 const MaterializeSchema = z.object({
     action: z.literal('materialize'),
     sourceKey: z.string().describe('Lyrian slug/name/catalog id, or Open5e source key/name to create as an engine item template'),
     source: z.enum(['lyrian', 'open5e']).optional()
-        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014)"),
+        .describe("Catalog source: 'lyrian' (default, Lyrian Chronicles v0.13.3) or 'open5e' (SRD 2014 — deprecated transitional fallback, removed in P12.4)"),
     name: z.string().optional().describe('Override the materialized item name'),
     description: z.string().optional().describe('Override the materialized item description'),
 });
@@ -422,14 +422,14 @@ export const ItemManageTool = {
     description: `Manage item templates (definitions, not instances).
 
 📦 ITEM WORKFLOW:
-1. catalog_search/catalog_get - Read exact pinned Lyrian v0.13.3 definitions without mutating state (source: 'open5e' for the SRD 2014 catalog)
+1. catalog_search/catalog_get - Read exact pinned Lyrian v0.13.3 definitions without mutating state (source: 'open5e' for the SRD 2014 catalog — deprecated transitional, removed in P12.4)
 2. materialize - Create or refresh a deterministic source-backed template (Lyrian v0.13.3 by default; Clim cost -> value, Burden -> weight, full catalog metadata in properties)
 3. create - Define a custom item template
 4. Then use inventory_manage to give items to characters
 
 🗡️ ENGINE ITEM TYPES (create/update):
 - weapon: Attack bonuses, damage dice in properties
-- armor: AC bonuses, baseAC for armor class calculation
+- armor: AC bonuses & baseAC (legacy 5e AC); Lyrian armor items carry Burden + Clim cost (guard/block come from the P8.5 armor profiles)
 - consumable: One-use items (potions, elixirs, flasks)
 - talisman: Lyrian single-use sealed items
 - quest/misc: Story items and general goods
@@ -441,7 +441,7 @@ export const ItemManageTool = {
 ⚔️ WEAPON PROPERTIES EXAMPLE:
 { attackBonus: 1, damageDice: "1d8", damageType: "slashing" }
 
-🛡️ ARMOR PROPERTIES EXAMPLE:
+🛡️ ARMOR PROPERTIES EXAMPLE (legacy SRD):
 { baseAC: 14, maxDexBonus: 2 }
 
 Actions: ${ACTIONS.join(', ')}
@@ -454,14 +454,14 @@ Aliases: new→create, fetch→get, query→search`,
         type: z.enum(CATALOG_FILTER_TYPES).optional().describe('Item type: engine/SRD type or Lyrian catalog type'),
         description: z.string().optional().describe('Item description (or description override for materialize)'),
         weight: z.number().optional().describe('Item weight in lbs'),
-        value: z.number().optional().describe('Item value in gp'),
+        value: z.number().optional().describe('Item value (Clim for Lyrian items, gp for SRD items)'),
         properties: z.record(z.string(), z.any()).optional().describe('Additional properties'),
         minValue: z.number().optional().describe('Minimum value for search'),
         maxValue: z.number().optional().describe('Maximum value for search'),
         sourceKey: z.string().optional().describe('Lyrian slug/name/catalog id, or pinned Open5e source key/name (for catalog_get or materialize)'),
         query: z.string().optional().describe('Catalog search text (Lyrian v0.13.3 by default)'),
         subType: z.string().optional().describe('Lyrian subType filter for catalog_search'),
-        source: z.enum(['lyrian', 'open5e']).optional().describe("Catalog source for catalog_search/catalog_get/materialize: 'lyrian' (default, v0.13.3) or 'open5e' (SRD 2014)"),
+        source: z.enum(['lyrian', 'open5e']).optional().describe("Catalog source for catalog_search/catalog_get/materialize: 'lyrian' (default, v0.13.3) or 'open5e' (SRD 2014 — deprecated transitional fallback, removed in P12.4)"),
         limit: z.number().int().optional().describe('Maximum catalog results (1-100)')
     })
 };

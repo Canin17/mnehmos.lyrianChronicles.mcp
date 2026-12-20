@@ -1187,7 +1187,7 @@ STUNT (Rule of Cool):
 - Supports advantage/disadvantage
 - Critical success doubles damage
 - Critical failure can cause self-damage
-- Use effectType: "none" (or omit it) for a non-damaging check; omit successDamage, failureDamage, and damageType, e.g. { action: "stunt", actorId: "char_1", skill: "investigation", dc: 12, effectType: "none" }
+- Use effectType: "none" (or omit it) for a non-damaging check; omit successDamage, failureDamage, and damageType, e.g. { action: "stunt", actorId: "char_1", skill: "perception", dc: 12, effectType: "none" }
 - Use effectType: "damage" with successDamage/failureDamage when the stunt should cause harm
 - If successDamage is supplied, targetIds is required and every target must exist; the committed HP changes are returned in targets[]
 

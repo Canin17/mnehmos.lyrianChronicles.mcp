@@ -47,7 +47,7 @@ const CreateSchema = z.object({
     characterName: z.string().describe('Name of the dead character'),
     characterType: z.enum(['pc', 'npc', 'enemy', 'neutral']).describe('Type of character'),
     creatureType: z.string().optional().describe('Creature type for loot table lookup'),
-    cr: z.number().optional().describe('Challenge rating for loot scaling'),
+    cr: z.number().optional().describe('Challenge rating for loot scaling (legacy 5e)'),
     worldId: z.string().optional(),
     regionId: z.string().optional(),
     encounterId: z.string().optional(),
@@ -121,7 +121,7 @@ const GenerateLootSchema = z.object({
     action: z.literal('generate_loot'),
     corpseId: z.string().describe('Corpse to generate loot for'),
     creatureType: z.string().describe('Creature type for loot table'),
-    cr: z.number().optional().describe('Challenge rating for loot scaling')
+    cr: z.number().optional().describe('Challenge rating for loot scaling (legacy 5e)')
 });
 
 const AdvanceDecaySchema = z.object({
@@ -152,7 +152,7 @@ const LootTableCreateSchema = z.object({
     crRange: z.object({
         min: z.number().min(0).default(0),
         max: z.number().min(0).default(30)
-    }).optional().describe('CR range for this table'),
+    }).optional().describe('CR range for this table (legacy 5e Challenge Rating)'),
     guaranteedDrops: z.array(LootTableEntrySchema).default([]).describe('Items that always drop'),
     randomDrops: z.array(LootTableEntrySchema).default([]).describe('Items with chance to drop'),
     currencyRange: z.object({
@@ -169,7 +169,7 @@ const LootTableGetSchema = z.object({
     action: z.literal('loot_table_get'),
     id: z.string().optional().describe('Loot table ID'),
     creatureType: z.string().optional().describe('Creature type to search for'),
-    cr: z.number().optional().describe('CR for matching')
+    cr: z.number().optional().describe('CR for matching (legacy 5e Challenge Rating)')
 });
 
 const LootTableListSchema = z.object({
@@ -685,7 +685,7 @@ export const CorpseManageTool = {
 - scavenge - Automatically find hidden loot + Clim on a corpse (no roll)
 - loot_currency - Take the corpse's Clim
 
-📋 LOOT TABLES:
+📋 LOOT TABLES (5e CR matching):
 - loot_table_create: Define drop tables for creature types
 - loot_table_roll: Generate random loot from table
 
@@ -703,7 +703,7 @@ Aliases: spawn→create, take→loot, skin/gather/gather_parts→harvest, search
         characterName: z.string().optional().describe('Character name (for create)'),
         characterType: z.enum(['pc', 'npc', 'enemy', 'neutral']).optional(),
         creatureType: z.string().optional().describe('Creature type'),
-        cr: z.number().optional().describe('Challenge rating'),
+        cr: z.number().optional().describe('Challenge rating (legacy 5e)'),
         worldId: z.string().optional(),
         regionId: z.string().optional(),
         encounterId: z.string().optional(),

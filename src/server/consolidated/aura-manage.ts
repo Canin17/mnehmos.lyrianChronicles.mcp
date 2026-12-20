@@ -452,7 +452,7 @@ const router = createActionRouter({
 
 export const AuraManageTool = {
     name: 'aura_manage',
-    description: `Manage area-effect auras (Spirit Guardians, Aura of Protection, etc.).
+    description: `Manage area-effect auras (5e spell auras such as Spirit Guardians; Lyrian Domain areas & Songs via kind, P7.4).
 Actions: create, list, get_affecting, process, remove, remove_by_owner, expire
 Aliases: new→create, active→list, affecting→get_affecting, trigger→process, end→remove
 

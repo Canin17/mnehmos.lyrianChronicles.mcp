@@ -762,7 +762,7 @@ export const InventoryManageTool = {
 📦 ITEM WORKFLOW:
 1. Create items with item_manage first (or use existing items)
 2. give - Add items to character inventory
-3. equip - Slot weapons/armor (updates AC automatically)
+3. equip - Slot weapons/armor (recalculates the legacy AC field; Lyrian Burden summary is returned)
 
 🔄 COMMON ACTIONS:
 - transfer: Move items between characters atomically (use this for a player-to-NPC handoff)

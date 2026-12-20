@@ -623,7 +623,7 @@ overchargeMana, seed. Aliases: cast_ability/ability→use_ability.
 - disengage - Move without provoking opportunity attacks
 
 🛡️ DEFENSIVE:
-- dodge - Disadvantage on attacks against you, advantage on DEX saves
+- dodge - Legacy 5e: disadvantage on attacks against you, advantage on DEX saves (Lyrian: 1 RP reaction raising Evasion — see Lyrian Actions)
 - ready - Prepare an action with a trigger
 
 🆚 LYRIAN ACTIONS (P6.7 — Lyrian encounters; rulebook §Actions in combat):

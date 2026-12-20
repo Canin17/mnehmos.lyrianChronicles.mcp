@@ -91,9 +91,9 @@ const TravelManageInputSchema = z.object({
 
     // rest fields
     restType: z.enum(['long', 'short']).optional().default('long').describe('Type of rest'),
-    hitDicePerMember: z.number().int().min(0).max(20).optional().default(1).describe('Hit dice for short rest'),
+    hitDicePerMember: z.number().int().min(0).max(20).optional().default(1).describe('Hit dice for short rest (legacy 5e)'),
     hitDiceAllocation: z.record(z.string(), z.number().int().min(0).max(20)).optional()
-        .describe('Custom hit dice per character')
+        .describe('Custom hit dice per character (legacy 5e short rest)')
 });
 
 type TravelManageInput = z.infer<typeof TravelManageInputSchema>;
@@ -698,6 +698,7 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
     }> = [];
 
     const isLongRest = input.restType === 'long';
+    let spellsRestored = false;
 
     for (const member of party.members || []) {
         // The member record is a summary; rests need the full sheet.
@@ -720,6 +721,7 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
                 else if (restored.spellSlots) update.spellSlots = restored.spellSlots;
                 update.concentratingOn = null;
                 update.activeSpells = [];
+                spellsRestored = true;
             }
         } else {
             // Short rest: spend hit dice from the member's own pool.
@@ -761,7 +763,7 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
     ]);
     output += RichFormatter.table(['Character', 'HP', 'Healed'], rows);
 
-    if (isLongRest) {
+    if (isLongRest && spellsRestored) {
         output += '\n*All spell slots restored. Concentration cleared.*\n';
     }
 
@@ -838,9 +840,9 @@ After combat ends, use loot action to:
 - distributeEvenly: true spreads Clim/items across party
 - Auto-removes looted corpses
 
-⏰ PARTY REST:
-- Long rest (8h): Full HP + all spell slots restored
-- Short rest (1h): hitDicePerMember controls healing
+⏰ PARTY REST (legacy 5e mechanics until P12.4):
+- Long rest (8h): Full HP + 5e hit-dice/spell-slot recovery
+- Short rest (1h): hitDicePerMember controls hit-dice healing
 
 🔄 TYPICAL FLOW:
 combat_manage (end) → travel_manage (loot) → travel_manage (rest) → travel_manage (travel)

@@ -303,7 +303,7 @@ const SpawnManageActionSchemas = {
             template: z.string().describe('Creature template (e.g., "goblin", "orc_warrior")')
         }),
         aliases: ['character', 'create_character', 'spawn_equipped', 'equipped_character'],
-        description: 'Spawn an equipped character from a creature template'
+        description: 'Spawn an equipped character from a creature template (legacy 5e stat block — stats/AC/CR; Lyrian enemies: spawn_lyrian_enemy)'
     },
     spawn_location: {
         schema: SpawnManageInputSchema.extend({ action: z.literal('spawn_location') }),
