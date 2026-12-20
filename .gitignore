@@ -54,6 +54,9 @@ bin/
 *.exe
 rpg-mcp-*
 
+# Module asset binaries (LYRIAN_ASSETS_DIR default; keep large binaries out of git)
+assets/
+
 # Test debug files
 *_debug.txt
 *_errors.txt
