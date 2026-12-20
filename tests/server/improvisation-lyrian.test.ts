@@ -599,7 +599,8 @@ describe('improvisation_manage — Lyrian stunting (P7.6)', () => {
         expect(first.roll).toBe(second.roll);
         expect(first.total).toBe(second.total);
         expect(first.damage).toBe(second.damage);
-        // The second commit stacks on the first (same deterministic damage).
-        expect(second.targets[0].hpAfter).toBe(first.targets[0].hpAfter - first.damage);
+        // The second commit stacks on the first (same deterministic damage);
+        // hpAfter is clamped at 0 like the engine.
+        expect(second.targets[0].hpAfter).toBe(Math.max(0, first.targets[0].hpAfter - first.damage));
     });
 });
