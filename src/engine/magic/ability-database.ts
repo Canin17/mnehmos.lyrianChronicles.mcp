@@ -3,12 +3,19 @@
  *
  * Backed by the runtime catalog (config/lyrian-v0.13.3-runtime.json via
  * getLyrianCatalog()): all 973 True Abilities + 182 Key Abilities, plus
- * homebrew registrations. "LLM describes, engine validates" — the catalog
+ * custom registrations. "LLM describes, engine validates" — the catalog
  * is the source of truth; this module is the query/registration layer.
+ *
+ * Custom registrations are NOT a campaign-scoped MCP surface: the registry
+ * is a process-global module-level map (shared by every campaign in one
+ * server process), and its only production caller is
+ * registerPresetEnemyAbilities() — the printed abilities of the
+ * four premade modules' bestiaries. Tests register ad-hoc customs through
+ * the same API.
  *
  * Entry shape: a WRAPPER `{ kind, custom, ability }`. `ability` is the
  * pristine catalog record (LyrianTrueAbility | LyrianKeyAbility); `kind`
- * discriminates the collection and `custom` flags homebrew registrations.
+ * discriminates the collection and `custom` flags non-catalog entries.
  * Narrow on `kind` to reach record-specific fields (flags/keywords vs
  * benefits).
  *
@@ -76,7 +83,7 @@ export interface LyrianAbilityUpgradeFamily {
 export interface AbilityFilter {
     /** Restrict to one collection. */
     kind?: LyrianAbilityKind;
-    /** Restrict to homebrew registrations (or the catalog when false). */
+    /** Restrict to custom registrations (or the catalog when false). */
     custom?: boolean;
     /** Case-insensitive keyword match (true abilities only). */
     keyword?: string;
@@ -240,9 +247,10 @@ function getCatalogIndex(): AbilityIndex {
 }
 
 // ---------------------------------------------------------------------------
-// Custom (homebrew) abilities
+// Custom abilities (preset bestiary registration + tests)
 // ---------------------------------------------------------------------------
 
+/** Process-global registry — shared across campaigns; reset only by clearCustomAbilities(). */
 let customAbilities: LyrianAbilityEntry[] = [];
 
 const FALSE_FLAGS: LyrianTrueAbilityFlags = {
@@ -259,7 +267,13 @@ const FALSE_FLAGS: LyrianTrueAbilityFlags = {
     isTransformation: false,
 };
 
-/** Register a homebrew ability. Replaces an existing custom with the same slug/id. */
+/**
+ * Register a custom ability. Replaces an existing custom with the same
+ * slug/id. Production caller: registerPresetEnemyAbilities() (the premade
+ * modules' printed bestiary abilities); tests use it for ad-hoc customs.
+ * Process-global map — no campaign-scoped MCP homebrew tool
+ * exists yet.
+ */
 export function registerCustomAbility(input: CustomAbilityInput): LyrianAbilityEntry {
     const name = input.name.trim();
     if (!name) throw new Error('Custom ability requires a non-empty name');
@@ -309,18 +323,6 @@ export function registerCustomAbility(input: CustomAbilityInput): LyrianAbilityE
         };
     customAbilities.push(entry);
     return entry;
-}
-
-/** Remove a custom ability by slug or id. Returns false when it is not custom. */
-export function unregisterCustomAbility(slugOrId: string): boolean {
-    const norm = normalizedLookup(slugOrId);
-    if (!norm) return false;
-    const before = customAbilities.length;
-    customAbilities = customAbilities.filter(
-        (entry) => normalizedLookup(entry.ability.slug) !== norm
-            && normalizedLookup(entry.ability.id) !== norm,
-    );
-    return customAbilities.length < before;
 }
 
 /** Drop all custom registrations (catalog entries are immutable). Test isolation. */

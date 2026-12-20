@@ -20,7 +20,7 @@
  *   grouping, custom-ability participation
  * - flag + keyword filters
  * - search ranking
- * - custom ability registration / unregistration / reset isolation
+ * - custom ability registration / reset isolation
  */
 
 import {
@@ -32,7 +32,6 @@ import {
     getAbilityFamilyKey,
     getAbilityUpgradeFamily,
     registerCustomAbility,
-    unregisterCustomAbility,
     clearCustomAbilities,
     registerPresetEnemyAbilities,
     type AbilityFilter,
@@ -379,22 +378,6 @@ describe('ability-database custom abilities', () => {
             'Homebrew Blast:1',
             'Homebrew Blast II:2',
         ]);
-    });
-
-    it('unregisters by slug or id and is idempotent', () => {
-        registerCustomAbility(CUSTOM_RAPID);
-        expect(unregisterCustomAbility('test-rapid-strike')).toBe(true);
-        expect(getAbility('Test Rapid Strike')).toBeUndefined();
-        expect(unregisterCustomAbility('test-rapid-strike')).toBe(false);
-
-        registerCustomAbility(CUSTOM_RAPID);
-        expect(unregisterCustomAbility('test-rapid-strike')).toBe(true);
-        expect(listAbilities({ custom: true } as AbilityFilter)).toHaveLength(0);
-    });
-
-    it('does not unregister catalog abilities', () => {
-        expect(unregisterCustomAbility('fireball')).toBe(false);
-        expect(getAbility('Fireball')).toBeDefined();
     });
 
     it('clearCustomAbilities removes every registration', () => {

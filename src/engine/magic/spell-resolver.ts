@@ -7,11 +7,11 @@ import type { Spell, DamageType, SpellCastResult } from '../../schema/spell.js';
 import type { Character } from '../../schema/character.js';
 import { calculateUpcastDice } from './spell-database.js';
 import { calculateSpellSaveDC, calculateSpellAttackBonus, getSpellcastingAbilityModifier } from './spell-validator.js';
-import { assertDiceWithinLimits } from '../../math/dice-limits.js';
+import { parseDiceTerms } from '../combat/rng.js';
 
 /**
  * Roll dice and return total
- * @param diceNotation - e.g., "8d6", "3d4+3", "1d8+4"
+ * @param diceNotation - e.g., "8d6", "3d4+3", "2d4+1d4", "1d8-1+1d4"
  */
 export function rollDice(
     diceNotation: string,
@@ -21,31 +21,32 @@ export function rollDice(
     const rolls: number[] = [];
     let total = 0;
 
-    // Parse dice notation: XdY+Z or XdY-Z
-    const match = notation.match(/^(\d+)d(\d+)([+-]\d+)?$/);
-    if (!match) {
-        // Try to parse as just a number
-        const num = parseInt(notation);
-        if (!isNaN(num)) {
-            return { total: num, rolls: [num], notation };
-        }
+    // AF-10: multi-term signed notation rides the house parseDiceTerms
+    // parser (the same one CombatRNG.rollDamageDetailed uses) instead of
+    // zeroing everything beyond a single XdY+-Z shape. Empty notation -
+    // a damage effect with no dice - keeps the legacy zero result.
+    if (!notation) {
         return { total: 0, rolls: [], notation };
     }
 
-    const count = parseInt(match[1]);
-    const size = parseInt(match[2]);
-    const modifier = match[3] ? parseInt(match[3]) : 0;
-    assertDiceWithinLimits(count, size);
-
-    for (let i = 0; i < count; i++) {
-        const roll = Math.floor(random() * size) + 1;
-        rolls.push(roll);
-        total += roll;
+    for (const term of parseDiceTerms(notation)) {
+        if (term.kind === 'dice') {
+            for (let i = 0; i < term.count; i++) {
+                const roll = term.sign * (Math.floor(random() * term.sides) + 1);
+                rolls.push(roll);
+                total += roll;
+            }
+        } else {
+            total += term.sign * term.value;
+        }
     }
 
-    total += modifier;
-
     return { total: Math.max(0, total), rolls, notation };
+}
+
+/** AF-10: a spell may carry several damage effects; keep every rolled notation. */
+function appendDiceRolled(existing: string, next: string): string {
+    return existing ? `${existing}, ${next}` : next;
 }
 
 /**
@@ -140,11 +141,12 @@ export function resolveSpell(
                     // Cantrip - scales with character level
                     diceNotation = getCantripDamage(effect.dice || '1d10', caster.level ?? 1);
                 } else {
-                    // Leveled spell - may scale with slot level
-                    diceNotation = calculateUpcastDice(spell, slotLevel);
+                    // Leveled spell - may scale with slot level. AF-10: pass
+                    // the current effect so each damage effect scales from
+                    // its own dice.
+                    diceNotation = calculateUpcastDice(spell, slotLevel, effect);
                 }
 
-                result.diceRolled = diceNotation;
                 result.damageType = effect.damageType;
 
                 // Special handling for Magic Missile
@@ -156,23 +158,27 @@ export function resolveSpell(
                     for (let i = 0; i < darts; i++) {
                         totalDamage += Math.floor(random() * 4) + 1 + 1;
                     }
-                    result.damage = totalDamage;
-                    result.damageRolled = totalDamage;
-                    result.damageApplied = totalDamage;
                     result.autoHit = true;
-                    result.diceRolled = `${darts}d4+${darts}`;
+                    // AF-10: accumulate across damage effects instead of
+                    // overwriting; every rolled notation stays visible.
+                    result.diceRolled = appendDiceRolled(result.diceRolled, `${darts}d4+${darts}`);
+                    result.damageRolled = (result.damageRolled ?? 0) + totalDamage;
+                    result.damageApplied = (result.damageApplied ?? 0) + totalDamage;
+                    result.damage = result.damageApplied;
                     break;
                 }
 
                 // Roll damage
                 const damageRoll = rollDice(diceNotation, random);
-                result.damageRolled = damageRoll.total;
+                result.diceRolled = appendDiceRolled(result.diceRolled, diceNotation);
+                result.damageRolled = (result.damageRolled ?? 0) + damageRoll.total;
 
-                // Check if spell requires attack roll or saving throw
+                // Check if spell requires attack roll or saving throw.
+                // AF-10: each effect contributes to the accumulated totals.
+                let applied: number;
                 if (spell.autoHit) {
                     result.autoHit = true;
-                    result.damageApplied = damageRoll.total;
-                    result.damage = damageRoll.total;
+                    applied = damageRoll.total;
                 } else if (effect.saveType && effect.saveType !== 'none') {
                     // Saving throw spell
                     result.saveDC = spellSaveDC;
@@ -183,16 +189,13 @@ export function resolveSpell(
 
                     if (saveTotal >= spellSaveDC) {
                         result.saveResult = 'passed';
-                        if (effect.saveEffect === 'half') {
-                            result.damageApplied = Math.floor(damageRoll.total / 2);
-                        } else {
-                            result.damageApplied = 0;
-                        }
+                        applied = effect.saveEffect === 'half'
+                            ? Math.floor(damageRoll.total / 2)
+                            : 0;
                     } else {
                         result.saveResult = 'failed';
-                        result.damageApplied = damageRoll.total;
+                        applied = damageRoll.total;
                     }
-                    result.damage = result.damageApplied;
                 } else {
                     // Spell attack roll
                     const attackRoll = Math.floor(random() * 20) + 1;
@@ -204,14 +207,10 @@ export function resolveSpell(
                     // whatever the bonus or the armor class.
                     result.hit = attackRoll === 20 || (attackRoll !== 1 && result.attackTotal >= targetAC);
 
-                    if (result.hit) {
-                        result.damageApplied = damageRoll.total;
-                        result.damage = damageRoll.total;
-                    } else {
-                        result.damageApplied = 0;
-                        result.damage = 0;
-                    }
+                    applied = result.hit ? damageRoll.total : 0;
                 }
+                result.damageApplied = (result.damageApplied ?? 0) + applied;
+                result.damage = result.damageApplied;
 
                 // Apply conditions if any
                 if (effect.conditions && effect.conditions.length > 0) {
@@ -236,14 +235,14 @@ export function resolveSpell(
                     }
                 }
 
-                result.diceRolled = healingDice;
+                result.diceRolled = appendDiceRolled(result.diceRolled, healingDice);
 
                 // Roll healing
                 const healingRoll = rollDice(healingDice, random);
 
                 // Add spellcasting modifier
                 const abilityMod = options.casterAbilityMod ?? getSpellcastingAbilityModifier(caster);
-                result.healing = healingRoll.total + abilityMod;
+                result.healing = (result.healing ?? 0) + healingRoll.total + abilityMod;
                 break;
             }
 
@@ -259,7 +258,7 @@ export function resolveSpell(
                 }
 
                 if (effect.dice) {
-                    result.diceRolled = effect.dice;
+                    result.diceRolled = appendDiceRolled(result.diceRolled, effect.dice);
                 }
                 break;
             }

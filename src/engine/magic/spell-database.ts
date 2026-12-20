@@ -3,7 +3,7 @@
  * Used for validation against LLM hallucination (CRIT-006)
  */
 
-import type { Spell, SpellcastingClass } from '../../schema/spell.js';
+import type { Spell, SpellcastingClass, SpellEffect } from '../../schema/spell.js';
 
 // Full spell database
 export const SPELL_DATABASE: Map<string, Spell> = new Map();
@@ -719,12 +719,14 @@ export function getCantripDice(baseCount: number, characterLevel: number): strin
 /**
  * Calculate upcast damage dice
  */
-export function calculateUpcastDice(spell: Spell, slotLevel: number): string {
-    const effect = spell.effects.find(e => e.dice);
-    if (!effect?.dice) return '';
+export function calculateUpcastDice(spell: Spell, slotLevel: number, effect?: SpellEffect): string {
+    // AF-10: callers resolving one damage effect pass it so each effect
+    // scales from its own dice; the find() below is the legacy fallback.
+    const source = effect ?? spell.effects.find(e => e.dice);
+    if (!source?.dice) return '';
 
-    const baseDice = effect.dice;
-    const upcastBonus = effect.upcastBonus;
+    const baseDice = source.dice;
+    const upcastBonus = source.upcastBonus;
 
     if (!upcastBonus || slotLevel <= spell.level) {
         return baseDice;

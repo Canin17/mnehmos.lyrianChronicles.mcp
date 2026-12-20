@@ -28,13 +28,6 @@ import type { SessionContext } from '../server/types.js';
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Handler function for a specific action
- */
-export type ActionHandler<TArgs = unknown, TResult = unknown> = (
-    args: TArgs
-) => Promise<TResult> | TResult;
-
-/**
  * Definition for a single action within a consolidated tool
  *
  * Note: Handler uses 'any' for flexibility since Zod schema validates at runtime.
@@ -84,20 +77,6 @@ export interface ActionRouterConfig<TActions extends string> {
 export interface McpResponse {
     content: Array<{ type: 'text'; text: string }>;
     isError?: boolean;
-}
-
-/**
- * Enhanced result with fuzzy match metadata
- */
-export interface EnhancedResult<T> {
-    result: T;
-    _meta?: {
-        fuzzyMatch?: {
-            requested: string;
-            resolved: string;
-            similarity: number;
-        };
-    };
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -224,58 +203,6 @@ export function createActionSchemaDocumentation<TActions extends string>(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// DISCRIMINATED UNION ROUTER (ALTERNATIVE PATTERN)
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Create a router using Zod discriminated unions
- *
- * This approach uses Zod's discriminatedUnion for compile-time type safety.
- * Better for complex tools where each action has very different schemas.
- *
- * @example
- * const schema = z.discriminatedUnion('action', [
- *     z.object({ action: z.literal('create'), name: z.string() }),
- *     z.object({ action: z.literal('get'), id: z.string() }),
- * ]);
- *
- * const router = createDiscriminatedRouter(schema, {
- *     create: async (args) => { ... },
- *     get: async (args) => { ... },
- * });
- */
-export function createDiscriminatedRouter<TSchema extends z.ZodSchema>(
-    schema: TSchema,
-    handlers: Record<string, ActionHandler>
-): (args: unknown) => Promise<McpResponse> {
-    return async function route(args: unknown): Promise<McpResponse> {
-        // Parse and validate
-        const parseResult = schema.safeParse(args);
-
-        if (!parseResult.success) {
-            return formatValidationError('unknown', parseResult.error);
-        }
-
-        const parsed = parseResult.data as { action: string };
-        const handler = handlers[parsed.action];
-
-        if (!handler) {
-            return formatMcpError(`No handler for action: ${parsed.action}`, {});
-        }
-
-        try {
-            const result = await handler(parsed);
-            return formatMcpSuccess(result, { matched: parsed.action, exact: true, similarity: 1 });
-        } catch (error) {
-            return formatMcpError(
-                error instanceof Error ? error.message : String(error),
-                { action: parsed.action }
-            );
-        }
-    };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
 // RESPONSE FORMATTERS
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -300,7 +227,6 @@ export function formatMcpSuccess(
                 try {
                     const data = JSON.parse(content[0].text);
                     data._fuzzyMatch = {
-                        requested: matchInfo.matched, // Original would need to be passed
                         resolved: matchInfo.matched,
                         similarity: Math.round(matchInfo.similarity * 100)
                     };
@@ -383,61 +309,4 @@ export function formatValidationError(
             }, null, 2)
         }]
     };
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// HELPER: Build action description for tool schema
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Generate description text for the 'action' parameter
- * Includes all valid actions and their aliases
- */
-export function buildActionDescription<TActions extends string>(
-    actions: readonly TActions[],
-    definitions: Record<TActions, ActionDefinition>
-): string {
-    const parts = [`Action to perform: ${actions.join(', ')}`];
-
-    // Collect aliases
-    const aliasLines: string[] = [];
-    for (const [action, def] of Object.entries(definitions) as Array<[TActions, ActionDefinition]>) {
-        if (def.aliases && def.aliases.length > 0) {
-            aliasLines.push(`${def.aliases.join('/')} -> ${action}`);
-        }
-    }
-
-    if (aliasLines.length > 0) {
-        parts.push(`Aliases: ${aliasLines.join(', ')}`);
-    }
-
-    return parts.join('. ');
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// TYPE HELPERS FOR CONSOLIDATED TOOL SCHEMAS
-// ═══════════════════════════════════════════════════════════════════════════
-
-/**
- * Create the base schema for a consolidated tool
- * Includes the action parameter with description
- */
-export function createConsolidatedSchema<TActions extends string>(
-    actions: readonly TActions[],
-    definitions: Record<TActions, ActionDefinition>
-): z.ZodObject<{ action: z.ZodString }> {
-    return z.object({
-        action: z.string().describe(buildActionDescription(actions, definitions))
-    });
-}
-
-/**
- * Merge common schema with action-specific schema
- * Useful for building the full input schema for documentation
- */
-export function mergeSchemas(
-    common: z.ZodObject,
-    specific: z.ZodObject
-): z.ZodObject {
-    return common.merge(specific);
 }
