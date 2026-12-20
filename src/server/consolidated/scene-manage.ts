@@ -17,6 +17,10 @@
  *   outline  — 1-line roadmap for every scene in a world (Turn-0 safe)
  *   reveal_scene   — mark a scene revealed/entered; returns its full payload
  *   reveal_secret   — reveal a named sealed entry (chest/loot/reward/trap)
+ *   list_assets    — spoiler-safe module asset listing for a scene/world
+ *                    (context/trigger metadata; gm_only media never postable)
+ *   show_asset     — post the player-safe discordAsset payload for an asset
+ *                    (gm_only refused; missing media → missingMedia notice)
  */
 
 import { z } from 'zod';
@@ -29,12 +33,14 @@ import {
     sceneRoadmapRow,
     getDisclosure,
     sealedEntryIds,
-    findSealedEntry
+    findSealedEntry,
+    type Scene
 } from '../../storage/repos/scene.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { ModuleAssetSchema, ModuleAssetKindSchema, type ModuleAsset } from '../../schema/module-asset.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 
-const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret'] as const;
+const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret', 'list_assets', 'show_asset'] as const;
 type SceneAction = typeof ACTIONS[number];
 
 function ensureDb() {
@@ -88,6 +94,73 @@ const RevealSecretSchema = z.object({
     secretId: z.string().describe('Sealed entry id (engineState.sealed[].id) or conventional key (combat/rewards/loot/dmNotes/...)')
 });
 
+const ListAssetsSchema = z.object({
+    action: z.literal('list_assets'),
+    sceneId: z.string().optional().describe('Scene to list assets for'),
+    worldId: z.string().optional().describe('List assets across every scene in the world (used when sceneId is omitted)')
+});
+
+const ShowAssetSchema = z.object({
+    action: z.literal('show_asset'),
+    sceneId: z.string().describe('Scene carrying the asset'),
+    assetId: z.string().describe('Asset id (engineState.assets[].id)')
+});
+
+// MODULE ASSETS (Chunk M2) — spoiler-safe listing + player-safe posting.
+//
+// Assets ride the scene's engineState.assets, validated against M1's
+// ModuleAssetSchema. list_assets exposes context/trigger metadata with
+// hasMedia booleans — raw media references never surface, so a gm_only
+// URL sitting in the output is never one copy-paste from the player chat.
+// show_asset is the ONLY path that returns a media reference, and it
+// hard-refuses gm_only first: the player Discord chat can never leak a
+// labeled GM map. Reveal bookkeeping rides the raw asset entry
+// (revealed: true) — the same no-migration pattern as disclosure.
+
+/** The player-safe Discord post payload for a revealed asset (version 1). */
+export const DiscordAssetSchema = z.object({
+    version: z.literal(1),
+    assetId: z.string(),
+    title: z.string(),
+    caption: z.string(),
+    kind: ModuleAssetKindSchema,
+    url: z.string().optional(),
+    localPath: z.string().optional(),
+    audience: z.literal('player')
+});
+export type DiscordAsset = z.infer<typeof DiscordAssetSchema>;
+
+/** A scene asset entry read off engineState.assets: schema-validated + reveal bookkeeping. */
+interface ParsedAssetEntry {
+    asset: ModuleAsset;
+    revealed: boolean;
+    raw: Record<string, unknown>;
+}
+
+/**
+ * Read engineState.assets and validate every entry against ModuleAssetSchema.
+ * `set` gates authoring with this (trust boundary); the read actions reuse it
+ * so hand-seeded scenes fail soft (invalid entries are reported/skipped).
+ */
+function parseAssetEntries(raw: unknown): { assets: ParsedAssetEntry[]; invalid: Array<{ id: string; issues: string[] }> } {
+    const assets: ParsedAssetEntry[] = [];
+    const invalid: Array<{ id: string; issues: string[] }> = [];
+    if (!Array.isArray(raw)) return { assets, invalid };
+    raw.forEach((entry, i) => {
+        const e = (entry ?? {}) as Record<string, unknown>;
+        const parsed = ModuleAssetSchema.safeParse(e);
+        if (parsed.success) {
+            assets.push({ asset: parsed.data, revealed: e.revealed === true, raw: e });
+        } else {
+            invalid.push({
+                id: typeof e.id === 'string' ? e.id : `#${i}`,
+                issues: parsed.error.issues.map(iss => `${iss.path.join('.') || '(root)'}: ${iss.message}`)
+            });
+        }
+    });
+    return { assets, invalid };
+}
+
 async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
     const db = ensureDb();
 
@@ -125,9 +198,26 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
             suggestion: 'Omit sceneId to auto-generate a UUID, or provide a new unique sceneId.'
         };
     }
+    // Module assets (Chunk M2): engineState.assets is a ModuleAssetSchema
+    // manifest — validate at the trust boundary so malformed entries fail
+    // the set with a clean error instead of leaking into every reader.
+    const baseState = args.engineState ?? {};
+    if (baseState.assets !== undefined) {
+        const { invalid } = parseAssetEntries(baseState.assets);
+        if (!Array.isArray(baseState.assets) || invalid.length > 0) {
+            return {
+                error: true,
+                code: 'INVALID_ASSET',
+                message: 'engineState.assets must be an array of module assets (ModuleAssetSchema).',
+                suggestion: invalid.length > 0
+                    ? invalid.map(a => `"${a.id}": ${a.issues.join('; ')}`).join(' | ')
+                    : 'Each entry: { id, module, name, kind, audience, source?, triggerHint?, contextForLlm?, notes? } — player assets require triggerHint + contextForLlm.'
+            };
+        }
+    }
+
     // Progressive disclosure: the committed scene IS the live scene — mark it
     // revealed (DM-authored revealedSecrets survive).
-    const baseState = args.engineState ?? {};
     const existingDisclosure = (baseState.disclosure && typeof baseState.disclosure === 'object')
         ? baseState.disclosure as Record<string, unknown>
         : {};
@@ -282,6 +372,138 @@ async function handleRevealSecret(args: z.infer<typeof RevealSecretSchema>): Pro
     };
 }
 
+async function handleListAssets(args: z.infer<typeof ListAssetsSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    let scenes: Scene[];
+    if (args.sceneId) {
+        const scene = repo.findById(args.sceneId);
+        if (!scene) {
+            return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
+        }
+        scenes = [scene];
+    } else if (args.worldId) {
+        scenes = repo.listAll(args.worldId);
+    } else {
+        return {
+            error: true,
+            code: 'SCOPE_REQUIRED',
+            message: 'Provide sceneId (one scene) or worldId (every scene in the world).',
+            suggestion: 'list_assets needs a scope: { action: "list_assets", sceneId } or { action: "list_assets", worldId }.'
+        };
+    }
+    // Spoiler-safe rows: context/trigger metadata + hasMedia booleans. Raw
+    // media references are never listed — a gm_only URL in the output would
+    // be one copy-paste away from the player chat.
+    const assets: object[] = [];
+    for (const scene of scenes) {
+        for (const { asset, revealed } of parseAssetEntries(scene.engineState.assets).assets) {
+            assets.push({
+                sceneId: scene.id,
+                assetId: asset.id,
+                title: asset.name,
+                kind: asset.kind,
+                audience: asset.audience,
+                triggerHint: asset.triggerHint,
+                contextForLlm: asset.contextForLlm,
+                revealed,
+                hasMedia: Boolean(asset.source && asset.source.trim())
+            });
+        }
+    }
+    return {
+        actionType: 'list_assets',
+        success: true,
+        count: assets.length,
+        assets,
+        message: assets.length === 0
+            ? 'No assets on the listed scene(s) yet — author engineState.assets with ModuleAssetSchema entries at set time.'
+            : 'Assets listed with context metadata. show_asset posts the player-safe payload (gm_only is refused).'
+    };
+}
+
+async function handleShowAsset(args: z.infer<typeof ShowAssetSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    const scene = repo.findById(args.sceneId);
+    if (!scene) {
+        return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
+    }
+    const { assets } = parseAssetEntries(scene.engineState.assets);
+    const entry = assets.find(a => a.asset.id === args.assetId);
+    if (!entry) {
+        const known = assets.map(a => a.asset.id);
+        return {
+            error: true,
+            code: 'ASSET_NOT_FOUND',
+            message: `Asset "${args.assetId}" not found on scene "${scene.id}".`,
+            suggestion: known.length > 0
+                ? `Assets on this scene: ${known.join(', ')}`
+                : 'No valid assets on this scene yet (author engineState.assets with ModuleAssetSchema entries).'
+        };
+    }
+    const asset = entry.asset;
+    // HARD GUARD: the gm_only audience never posts to the player chat —
+    // labeled GM maps and secret reveals stay in the DM's hands.
+    if (asset.audience === 'gm_only') {
+        return {
+            error: true,
+            code: 'GM_ONLY_ASSET',
+            message: 'GM-only asset cannot be posted to player chat',
+            sceneId: scene.id,
+            assetId: asset.id,
+            title: asset.name,
+            kind: asset.kind,
+            suggestion: 'Describe it in prose, or show_asset a player-audience asset instead.'
+        };
+    }
+    // Mark revealed (persists) before either return path: the asset has been
+    // surfaced, and later reads should show it as consumed.
+    const rawList = scene.engineState.assets;
+    const updatedAssets = Array.isArray(rawList)
+        ? rawList.map(e => {
+            const rec = (e ?? {}) as Record<string, unknown>;
+            return rec.id === asset.id ? { ...entry.raw, revealed: true } : e;
+        })
+        : rawList;
+    repo.updateEngineState(scene.id, { ...scene.engineState, assets: updatedAssets });
+
+    const source = asset.source?.trim();
+    if (!source) {
+        // Reference-only asset (no media configured yet): a clean notice with
+        // the description so the DM can narrate it instead of crashing.
+        return {
+            actionType: 'show_asset',
+            success: true,
+            sceneId: scene.id,
+            assetId: asset.id,
+            title: asset.name,
+            kind: asset.kind,
+            audience: 'player',
+            missingMedia: true,
+            contextForLlm: asset.contextForLlm ?? '',
+            revealed: true,
+            message: `No media configured for "${asset.name}" — describe it with contextForLlm instead of posting.`
+        };
+    }
+    const discordAsset: DiscordAsset = {
+        version: 1,
+        assetId: asset.id,
+        title: asset.name,
+        caption: asset.contextForLlm ?? '',
+        kind: asset.kind,
+        ...(/^https?:\/\//i.test(source) ? { url: source } : { localPath: source }),
+        audience: 'player'
+    };
+    return {
+        actionType: 'show_asset',
+        success: true,
+        sceneId: scene.id,
+        assetId: asset.id,
+        revealed: true,
+        discordAsset,
+        message: `Asset "${asset.name}" is player-safe — posting the discordAsset payload above to the player chat.`
+    };
+}
+
 const definitions: Record<SceneAction, ActionDefinition> = {
     set: {
         schema: SetSchema,
@@ -324,6 +546,18 @@ const definitions: Record<SceneAction, ActionDefinition> = {
         handler: handleRevealSecret,
         aliases: ['reveal_container', 'reveal_item', 'open_chest', 'open', 'unseal'],
         description: 'Reveal a named sealed entry (chest, loot cache, hidden reward, trap, bonus objective) on a scene — returns exact contents; persists.'
+    },
+    list_assets: {
+        schema: ListAssetsSchema,
+        handler: handleListAssets,
+        aliases: ['assets', 'list_media', 'media'],
+        description: 'List module assets for a scene (sceneId) or every scene in a world (worldId): assetId, title, kind, audience, triggerHint, contextForLlm, revealed, hasMedia. Raw gm_only media references are never exposed.'
+    },
+    show_asset: {
+        schema: ShowAssetSchema,
+        handler: handleShowAsset,
+        aliases: ['post_asset', 'show_image', 'post_image', 'display_asset'],
+        description: 'Post a player-safe discordAsset payload ({ version, assetId, title, caption, kind, url?, localPath?, audience: "player" }) and mark the asset revealed. gm_only assets are refused; missing media returns a missingMedia notice with contextForLlm.'
     }
 };
 
@@ -364,20 +598,34 @@ export const SceneManageTool = {
   scene as a system slice — same narration, same engine state, same party
   roster for everyone. Agents submit INTENT; they do not author the scene.
 
+🖼️ MODULE ASSETS (spoiler-safe media — premade handouts/maps/tokens):
+  Assets ride scene engineState.assets (ModuleAssetSchema: id, module, name,
+  kind, audience player|gm_only, source?, triggerHint?, contextForLlm?).
+  - 'list_assets' → sceneId or worldId scope: rows of { sceneId, assetId,
+    title, kind, audience, triggerHint, contextForLlm, revealed, hasMedia }.
+    Raw media URLs/paths are NEVER listed — gm_only media is not postable.
+  - 'show_asset' → sceneId + assetId: returns the player-safe discordAsset
+    payload ({ version: 1, assetId, title, caption, kind, url?, localPath?,
+    audience: "player" }) and marks the asset revealed. HARD GUARD: gm_only
+    assets are refused ("GM-only asset cannot be posted to player chat");
+    assets without configured media return missingMedia: true +
+    contextForLlm so you can describe them instead.
+
 ⏪ AUDIT:
   - 'list' recent scenes (spoiler-safe; includeSpoilers: true for raw rows)
   - 'get' one by id (raw)
   - 'current' to preview what a given character's next invoke will see
 
-Actions: set, list, get, current, outline, reveal_scene, reveal_secret
-Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret`,
+Actions: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset
+Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret, assets/media→list_assets, post_asset/show_image→show_asset`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
-        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret'),
+        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset'),
         worldId: z.string().optional(),
         sceneId: z.string().optional(),
         characterId: z.string().optional(),
         secretId: z.string().optional(),
+        assetId: z.string().optional(),
         includeSpoilers: z.boolean().optional(),
         title: z.string().optional(),
         whenLabel: z.string().optional(),
