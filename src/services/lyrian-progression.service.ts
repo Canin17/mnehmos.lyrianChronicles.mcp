@@ -46,6 +46,7 @@ import {
     findLyrianBreakthrough,
     findLyrianClass,
     findLyrianKeyAbility,
+    getLyrianCatalog,
     normalizedLookup,
     searchLyrianCatalog,
 } from '../content/lyrian-catalog.js';
@@ -185,8 +186,10 @@ const ELEMENTAL_MASTERY_WORDS = new Set([
 /** Clauses are joined by sentence ends, ";", "+", "plus"; within a sentence
  *  commas/"and" only split when BOTH sides carry a fact verb ("Thief mastered
  *  and mage mastered."), so shared-verb lists ("Mage, Artificer or Aeromancer
- *  mastered.") stay one disjunction. */
-const FACT_VERB = /\b(?:mastered|mastery|breakthrough)\b/i;
+ *  mastered.") stay one disjunction. The verb set covers the requirement
+ *  grammar of the corpus (audit M6/S1): mastery gates, breakthroughs,
+ *  proficiencies, learned abilities, possessed abilities. */
+const FACT_VERB = /\b(?:mastered|mastery|breakthrough|proficient|proficiency|learned|possess)\b/i;
 
 function splitSentences(text: string): string[] {
     return text
@@ -210,6 +213,63 @@ function splitVerbAnchored(sentence: string): string[] {
     }
     if (current.trim()) clauses.push(current.trim());
     return clauses;
+}
+
+/** Three-valued verdict combination (audit M6): a `false` conjunct blocks
+ *  even when a sibling is GM-only; an unverifiable (`null`) conjunct is
+ *  surfaced for GM review instead of silently passing. */
+function andVerdict(values: Array<boolean | null>): boolean | null {
+    if (values.length === 0) return null;
+    if (values.some((value) => value === false)) return false;
+    if (values.some((value) => value === null)) return null;
+    return true;
+}
+
+/** "Alternatively" rescue: any satisfied sentence rescues the group. */
+function orVerdict(values: Array<boolean | null>): boolean | null {
+    if (values.length === 0) return null;
+    if (values.some((value) => value === true)) return true;
+    if (values.some((value) => value === null)) return null;
+    return false;
+}
+
+/** S8: upstream data quirks — requirement text may name a class differently
+ *  from the catalog (Sword Saint's "Iaido style mastered." vs the class
+ *  "Iai Style"). Keyed by normalizedLookup. */
+const CLASS_NAME_ALIASES: Record<string, string> = {
+    iaidostyle: 'Iai Style',
+};
+
+/** M5: named-list items may carry leading verbs/articles ("Be a rabbitfolk
+ *  or have Rogue mastered") — strip them before the lookup so the real name
+ *  resolves instead of the whole span failing and masking the facts below. */
+const LIST_ITEM_LEADING_NOISE_RE =
+    /^(?:must|shall|be|have|has|had|possess|get|gain|require|with)(?:\s+(?:a|an|the|to))?\s+/i;
+
+/** A fact with its clause span + producing regex match, so evaluateClause
+ *  can fold "A or B, C" as (A || B) && C in clause order (audit M6). */
+interface LocatedFact {
+    fact: LyrianRequirementFact;
+    /** The regex match that produced this fact — facts of ONE match are
+     *  or-list alternatives ("Mage, Artificer or Aeromancer mastered"). */
+    matchId: string;
+    start: number;
+    end: number;
+    /** Joiner to the previous fact (assigned by extractFacts). */
+    join: 'or' | 'and';
+}
+
+/** M7: bare-ancestry scan — match ANY catalog ancestry name, not just the
+ *  "be a X" phrasing ("Evil Eye mastered or Lamiafolk plus any tier 2
+ *  mastered."). Longest names first; rebuilt per call (the catalog is a
+ *  cached singleton and 44 alternatives compile in microseconds). */
+function bareAncestryRe(): RegExp | undefined {
+    const names = getLyrianCatalog().ancestries
+        .map((record) => record.name)
+        .sort((left, right) => right.length - left.length)
+        .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    if (names.length === 0) return undefined;
+    return new RegExp(`\\b(${names.join('|')})\\b`, 'gi');
 }
 
 function anyClassFact(text: string, tier: number | undefined, ctx: LyrianRequirementContext): LyrianRequirementFact {
@@ -237,12 +297,14 @@ function elementalFact(element: string, ctx: LyrianRequirementContext): LyrianRe
     };
 }
 
-/** Extract the engine-verifiable facts from one clause; mask resolved spans
- *  so later fact regexes (race, ancestry) don't re-read class names. */
-function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequirementFact[] {
-    const facts: LyrianRequirementFact[] = [];
+/** Extract the engine-verifiable facts from one clause, each located by its
+ *  span in the clause and joined to its neighbors by the text between them
+ *  (audit M5/M6/M7); mask resolved spans so later fact regexes (race,
+ *  ancestry) don't re-read class names. */
+function extractFacts(clause: string, ctx: LyrianRequirementContext): LocatedFact[] {
+    const located: LocatedFact[] = [];
     const seen = new Set<string>();
-    const addFact = (fact: LyrianRequirementFact): void => {
+    const addFact = (fact: LyrianRequirementFact, matchId: string, start: number, end: number): void => {
         // Any-class facts dedupe on tier (not text): "Any class mastered" and
         // "Any tier 2 class mastered" are the same kind of gate.
         const key = fact.kind === 'any_class'
@@ -250,100 +312,146 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
             : `${fact.kind}:${normalizedLookup(fact.text)}`;
         if (!seen.has(key)) {
             seen.add(key);
-            facts.push(fact);
+            located.push({ fact, matchId, start, end, join: 'and' });
         }
     };
 
     let masked = clause;
+    const mask = (text: string): void => {
+        if (!text) return;
+        masked = masked.replace(text, '·'.repeat(text.length));
+    };
+    const span = (match: RegExpMatchArray): [number, number] => {
+        const start = match.index ?? 0;
+        return [start, start + match[0].length];
+    };
 
-    // "N classes mastered" (incl. "At least 1 class mastered", "Two classes
-    // mastered, of which 1 must be a tier 2 class"). Runs BEFORE the
-    // named-class masking pass so digit-anchored facts are never masked.
-    const countRe = /\b(?:at\s+least\s+)?(\d+|one|two|three|four|five|six)\s+(?:other\s+)?classe?s\s+mastered\b/gi;
+    // M1: "N classes mastered" (incl. "At least 1 class mastered",
+    // "one tier 2 class mastered", "Two classes mastered, of which 1 must
+    // be a tier 2 class"). Runs BEFORE the named-class masking pass so
+    // digit-anchored facts are never masked. The old `classe?s` token was
+    // "classe" + optional "s" — the singular "class" NEVER matched.
+    const countRe = /\b(?<!tier\s)(?:at\s+least\s+)?(\d+|one|two|three|four|five|six)\s+(?:other\s+)?(?:tier\s+(\d+)\s+)?class(?:es)?\s+mastered\b/gi;
     for (const match of clause.matchAll(countRe)) {
         const words: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
         const needed = words[match[1].toLowerCase()] ?? Number(match[1]);
+        const inlineTier = match[2] ? Number(match[2]) : undefined;
         const ofWhich = /of\s+which\s+(\d+)\s+must\s+be\s+a\s+tier\s+(\d+)\s+class/i.exec(clause);
+        const tierCount = (tier: number): number => [...ctx.masteredClassSlugs]
+            .filter((slug) => findLyrianClass(slug)?.tier === tier).length;
         let satisfied = ctx.masteredClassSlugs.size >= needed;
-        if (satisfied && ofWhich) {
-            const tierNeeded = Number(ofWhich[2]);
-            const tierCount = [...ctx.masteredClassSlugs]
-                .filter((slug) => findLyrianClass(slug)?.tier === tierNeeded).length;
-            satisfied = tierCount >= Number(ofWhich[1]);
-        }
+        if (satisfied && inlineTier !== undefined) satisfied = tierCount(inlineTier) >= needed;
+        if (satisfied && ofWhich) satisfied = tierCount(Number(ofWhich[2])) >= Number(ofWhich[1]);
+        const [start, end] = span(match);
         addFact({
             kind: 'mastered_count',
             text: match[0],
             satisfied,
-            detail: `${ctx.masteredClassSlugs.size} class(es) mastered, ${needed} required`,
-        });
+            detail: `${ctx.masteredClassSlugs.size} class(es) mastered, ${needed} required`
+                + (inlineTier !== undefined ? ` (tier ${inlineTier})` : '')
+                + (ofWhich ? `, of which ${ofWhich[1]} must be tier ${ofWhich[2]}` : ''),
+        }, `count:${match.index ?? 0}`, start, end);
     }
 
     // "Any class mastered" / "any tier 2 mastered" / "Any mastered class".
-    const anyRe = /\bany\s+(?:tier\s+(\d+)\s+)?(?:classe?\s+)?mastered\b|\bany\s+mastered\s+classe?s\b/gi;
+    const anyRe = /\bany\s+(?:tier\s+(\d+)\s+)?(?:class(?:es)?\s+)?mastered\b|\bany\s+mastered\s+class(?:es)?\b/gi;
     for (const match of clause.matchAll(anyRe)) {
         const tierMatch = /\btier\s+(\d+)\b/.exec(match[0]);
-        addFact(anyClassFact(match[0], tierMatch ? Number(tierMatch[1]) : undefined, ctx));
+        const [start, end] = span(match);
+        addFact(
+            anyClassFact(match[0], tierMatch ? Number(tierMatch[1]) : undefined, ctx),
+            `any:${match.index ?? 0}`,
+            start,
+            end,
+        );
     }
 
     // Named-class mastery lists ("Mage, Artificer or Aeromancer mastered.").
     // Name words exclude fact verbs/connectors: under the `i` flag [A-Za-z]
     // matches every word, so a bare word class would swallow "mastered or
-    // Wind" and capture whole clauses as one "name".
+    // Wind" and capture whole clauses as one "name". The intra-name
+    // separator allows ":" so colon-named classes resolve (audit N3:
+    // "Fae Knight: Willow Style").
     const nameWord = "(?<![\\w])(?!(?:mastered|mastery|or|and|plus)\\b)[A-Za-z][A-Za-z0-9'’-]*";
     const namedRe = new RegExp(
-        `(${nameWord}(?:\\s+${nameWord})*(?:\\s*(?:,| or | and |\\+)\\s*${nameWord}(?:\\s+${nameWord})?)*)\\s+(?:mastered|mastery)\\b`,
+        `(${nameWord}(?:[\\s:]+${nameWord})*(?:\\s*(?:,| or | and |\\+)\\s*${nameWord}(?:\\s+${nameWord})?)*)\\s+(?:mastered|mastery)\\b`,
         'gi',
     );
     for (const match of clause.matchAll(namedRe)) {
+        const matchId = `named:${match.index ?? 0}`;
         const listText = match[1].trim();
-        const anyTier = /^any\s+(?:tier\s+(\d+)\s+)?classe?$/i.exec(listText);
+        const anyTier = /^any\s+(?:tier\s+(\d+)\s+)?class(?:es)?$/i.exec(listText);
         if (anyTier) {
-            addFact(anyClassFact(listText, anyTier[1] ? Number(anyTier[1]) : undefined, ctx));
-        } else {
-            for (const name of listText.split(/\s*(?:,| or | and |\+)\s*/i)) {
-                const trimmedName = name.trim();
-                if (!trimmedName) continue;
-                const klass = findLyrianClass(trimmedName);
-                if (klass) {
-                    const satisfied = ctx.masteredClassSlugs.has(klass.slug);
-                    addFact({
-                        kind: 'named_class',
-                        text: `${trimmedName} mastered`,
-                        satisfied,
-                        detail: satisfied
-                            ? `${klass.name} mastered`
-                            : `${klass.name} not mastered`,
-                    });
-                } else if (ELEMENTAL_MASTERY_WORDS.has(normalizedLookup(trimmedName))) {
-                    // "Wind mastered" / "Frost mastery" — element, not class.
-                    addFact(elementalFact(trimmedName, ctx));
-                }
-                // Unresolvable names are GM jurisdiction: no fact, clause
-                // stays unverifiable unless another fact decides it.
-            }
+            const [start, end] = span(match);
+            addFact(
+                anyClassFact(listText, anyTier[1] ? Number(anyTier[1]) : undefined, ctx),
+                matchId,
+                start,
+                end,
+            );
+            mask(match[0]);
+            continue;
         }
-        masked = masked.replace(match[0], '·'.repeat(match[0].length));
+        // M5: strip leading verbs per item ("Be a rabbitfolk or have Rogue
+        // mastered") and resolve each; mask ONLY resolved items so an
+        // unresolved span keeps hiding nothing — elemRe/ancestry still see
+        // "have Lightning element mastered" through the failed list.
+        let searchFrom = match.index ?? 0;
+        for (const name of listText.split(/\s*(?:,| or | and |\+)\s*/i)) {
+            const item = name.trim().replace(LIST_ITEM_LEADING_NOISE_RE, '').trim();
+            if (!item) continue;
+            const alias: string | undefined = CLASS_NAME_ALIASES[normalizedLookup(item)];
+            const klass = findLyrianClass(alias ?? item);
+            const at = clause.indexOf(item, searchFrom);
+            const itemStart = at >= 0 ? at : searchFrom;
+            const itemEnd = itemStart + item.length;
+            searchFrom = itemEnd;
+            if (klass) {
+                const satisfied = ctx.masteredClassSlugs.has(klass.slug);
+                addFact({
+                    kind: 'named_class',
+                    text: `${item} mastered`,
+                    satisfied,
+                    detail: satisfied
+                        ? `${klass.name} mastered`
+                        : `${klass.name} not mastered`,
+                }, matchId, itemStart, itemEnd);
+                mask(item);
+            } else if (ELEMENTAL_MASTERY_WORDS.has(normalizedLookup(item))) {
+                // "Wind mastered" / "Frost mastery" — element, not class.
+                addFact(elementalFact(item, ctx), matchId, itemStart, itemEnd);
+                mask(item);
+            }
+            // Unresolvable names are GM jurisdiction: no fact, clause
+            // stays unverifiable unless another fact decides it.
+        }
     }
 
     // Elemental mastery ("Wind mastered", "Frost mastery", "Lightning element mastered").
     const elemRe = /\b(frost|fire|wind|earth|water|lightning|arcane|holy|dark|astra|light)\s+(?:element\s+)?(?:mastered|mastery)\b/gi;
     for (const match of masked.matchAll(elemRe)) {
-        addFact(elementalFact(match[1], ctx));
+        const [start, end] = span(match);
+        addFact(elementalFact(match[1], ctx), `elem:${match.index ?? 0}`, start, end);
     }
 
     // Breakthroughs ("Must have the Touched by Death breakthrough.").
-    const btRe = /(?:must\s+have\s+|have\s+|the\s+)?[""'']?([A-Za-z][A-Za-z0-9''\s()-]*?)[""'']?\s+breakthrough\b/gi;
+    // M2: the prefix eats "Must have " but not the following "the ", so the
+    // capture leaks the article — strip it before the lookup. M3: the quote
+    // wrappers and capture class were ASCII-only — the curly quotes of the
+    // Faerie Light Eyes requirement (U+201C/U+201D) defeated both.
+    const btRe = /(?:must\s+have\s+|have\s+|the\s+|must\s+possess\s+|possess\s+)?["“”‘’']?([A-Za-z][A-Za-z0-9''“”\s()-]*?)["“”‘’']?\s+breakthrough\b/gi;
     for (const match of masked.matchAll(btRe)) {
-        const record = findLyrianBreakthrough(match[1].trim());
+        const name = match[1].trim().replace(/^(?:the|a|an)\s+/i, '');
+        const record = findLyrianBreakthrough(name);
         if (!record) continue; // unresolved name: GM jurisdiction
         const owned = ctx.ownedBreakthroughSlugs.has(record.slug);
+        const [start, end] = span(match);
         addFact({
             kind: 'breakthrough',
             text: match[0].trim(),
             satisfied: owned,
             detail: owned ? `${record.name} taken` : `${record.name} not taken`,
-        });
+        }, `bt:${match.index ?? 0}`, start, end);
     }
 
     // Races ("Human.", "Fae only.", "or be human", "or Demon").
@@ -351,27 +459,32 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
     for (const match of masked.matchAll(raceRe)) {
         const race = match[1].toLowerCase();
         const satisfied = normalizedLookup(ctx.primaryRace ?? '') === race;
+        const [start, end] = span(match);
         addFact({
             kind: 'race',
             text: match[0],
             satisfied,
             detail: satisfied ? `${race} confirmed` : `character is ${ctx.primaryRace ?? 'unknown'}, not ${race}`,
-        });
+        }, `race:${match.index ?? 0}`, start, end);
     }
 
-    // Ancestries ("Be a rabbitfolk", "or be a Jiangshi").
-    const ancRe = /\bbe\s+a\s+([a-z]+)\b/gi;
-    for (const match of masked.matchAll(ancRe)) {
+    // Ancestries — "Be a rabbitfolk", "or be a Jiangshi", or a BARE catalog
+    // name ("Evil Eye mastered or Lamiafolk plus any tier 2 mastered.").
+    // M7: the old `be\s+a\s+([a-z]+)`-only regex dropped every bare name.
+    const ancestryRe = bareAncestryRe();
+    for (const match of ancestryRe ? masked.matchAll(ancestryRe) : []) {
         const record = findLyrianAncestry(match[1]);
         if (!record) continue;
         const satisfied = normalizedLookup(ctx.ancestry ?? '') === normalizedLookup(record.slug)
             || normalizedLookup(ctx.ancestry ?? '') === normalizedLookup(record.name);
+        const [start, end] = span(match);
         addFact({
             kind: 'ancestry',
             text: match[0],
             satisfied,
             detail: satisfied ? `${record.name} confirmed` : `ancestry is ${ctx.ancestry ?? 'none'}, not ${record.name}`,
-        });
+        }, `anc:${match.index ?? 0}`, start, end);
+        mask(match[1]);
     }
 
     // Skill points ("5 skill points in the history skill",
@@ -381,21 +494,47 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LyrianRequ
         const needed = Number(match[1]);
         const skill = match[2].toLowerCase();
         const have = ctx.skills?.[skill] ?? 0;
+        const [start, end] = span(match);
         addFact({
             kind: 'skill_points',
             text: match[0],
             satisfied: have >= needed,
             detail: `${skill}: ${have}/${needed}`,
-        });
+        }, `skill:${match.index ?? 0}`, start, end);
     }
 
-    return facts;
+    // M6 join detection: sort by span; facts from the SAME regex match are
+    // or-list alternatives ("Mage, Artificer or Aeromancer mastered");
+    // facts from different matches join by the text between them — " or "
+    // disjoins, everything else (", ", " and ", bare juxtaposition) joins.
+    located.sort((left, right) => left.start - right.start || left.end - right.end);
+    for (let i = 1; i < located.length; i += 1) {
+        const previous = located[i - 1];
+        const current = located[i];
+        if (current.matchId === previous.matchId) {
+            current.join = 'or';
+            continue;
+        }
+        // shortcut: overlapping spans fall back to no gap (= conjunction);
+        // every corpus joiner sits between non-overlapping fact spans.
+        const gap = previous.end <= current.start ? clause.slice(previous.end, current.start) : '';
+        current.join = /\bor\b/i.test(gap) ? 'or' : 'and';
+    }
+
+    return located;
 }
 
 function evaluateClause(text: string, ctx: LyrianRequirementContext): LyrianRequirementClause {
-    const facts = extractFacts(text, ctx);
-    if (facts.length === 0) return { text, satisfied: null, facts };
-    return { text, satisfied: facts.some((fact) => fact.satisfied), facts };
+    const located = extractFacts(text, ctx);
+    if (located.length === 0) return { text, satisfied: null, facts: [] };
+    // M6: fold in clause order with each fact's joiner — "A or B, C" is
+    // (A || B) && C, not some()/every() over unordered facts.
+    let satisfied = located[0].fact.satisfied;
+    for (let i = 1; i < located.length; i += 1) {
+        const next = located[i].fact.satisfied;
+        satisfied = located[i].join === 'or' ? satisfied || next : satisfied && next;
+    }
+    return { text, satisfied, facts: located.map((entry) => entry.fact) };
 }
 
 /** "X mastered. Alternatively, Y." — the alternative rescues the group. */
@@ -413,9 +552,11 @@ function groupSentences(sentences: string[]): string[][] {
 
 /**
  * Evaluate a catalog `requirements` string against the character's persisted
- * state. `met` is false only when an engine-verifiable clause is unmet;
- * clauses the engine cannot verify (learned abilities, mystic eye slots,
- * proficiencies, ...) are surfaced for GM review instead of blocking.
+ * state. `met` is false only when an engine-verifiable conjunct is unmet
+ * (audit M6: "and"/comma/";"/"+" joins are conjunctive; "or" and
+ * "Alternatively" disjoin); clauses the engine cannot verify (learned
+ * abilities, mystic eye slots, proficiencies, ...) are surfaced for GM
+ * review instead of blocking.
  */
 export function evaluateClassRequirements(
     text: string,
@@ -430,13 +571,23 @@ export function evaluateClassRequirements(
     const unmetGroups: string[] = [];
     const unverifiableGroups: string[] = [];
     for (const group of groupSentences(splitSentences(trimmed))) {
-        const evaluated = group.flatMap(splitVerbAnchored).map((clause) => evaluateClause(clause, ctx));
-        clauses.push(...evaluated);
-        if (evaluated.some((clause) => clause.satisfied === true)) continue;
-        if (evaluated.some((clause) => clause.satisfied === null)) {
-            unverifiableGroups.push(group.join(' '));
-        } else {
+        // M6: "Alternatively" sentences RESCUE their group (disjunction);
+        // every other join is conjunctive — splitVerbAnchored only splits
+        // on conjunctive joiners, and sentence boundaries AND (RB L144).
+        const rescues = group.some(
+            (sentence, index) => index > 0 && /^alternatively\b/i.test(sentence),
+        );
+        const sentenceVerdicts = group.map((sentence) => {
+            const evaluated = splitVerbAnchored(sentence)
+                .map((clause) => evaluateClause(clause, ctx));
+            clauses.push(...evaluated);
+            return andVerdict(evaluated.map((clause) => clause.satisfied));
+        });
+        const verdict = rescues ? orVerdict(sentenceVerdicts) : andVerdict(sentenceVerdicts);
+        if (verdict === false) {
             unmetGroups.push(group.join(' '));
+        } else if (verdict === null) {
+            unverifiableGroups.push(group.join(' '));
         }
     }
 

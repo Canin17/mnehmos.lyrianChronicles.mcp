@@ -160,7 +160,19 @@ export function findLyrianKeyAbility(query: string): LyrianKeyAbility | undefine
 }
 
 export function findLyrianBreakthrough(query: string): LyrianBreakthrough | undefined {
-    return findLyrianRecord('breakthroughs', query) as LyrianBreakthrough | undefined;
+    const exact = findLyrianRecord('breakthroughs', query);
+    if (exact) return exact as LyrianBreakthrough;
+    // Audit M4: catalog names carry parenthetical suffixes ("Angelblooded
+    // (Human) (Restricted)", "Mystic Eyes of Faerie Light (Fae)") while
+    // requirement text uses the base name — fall back to the base name.
+    // An ambiguous prefix ("Blend In" matches two catalog entries) stays a
+    // miss so the caller's close-match suggestions decide.
+    const normalized = normalizedLookup(query);
+    if (!normalized) return undefined;
+    const prefixMatches = getLyrianCatalog().breakthroughs
+        .filter((record) => normalizedLookup(record.name).startsWith(normalized));
+    if (prefixMatches.length !== 1) return undefined;
+    return prefixMatches[0] as LyrianBreakthrough;
 }
 
 export function findLyrianKeyword(query: string): LyrianKeyword | undefined {
