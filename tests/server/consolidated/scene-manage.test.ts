@@ -1,4 +1,4 @@
-import { handleSceneManage, SceneManageTool } from '../../../src/server/consolidated/scene-manage.js';
+import { handleSceneManage, SceneManageTool, DiscordAssetSchema } from '../../../src/server/consolidated/scene-manage.js';
 import { getDb, closeDb } from '../../../src/storage/index.js';
 import { WorldRepository } from '../../../src/storage/repos/world.repo.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
@@ -498,6 +498,211 @@ describe('scene_manage consolidated tool', () => {
             const slice = buildSceneSlice(coleId, new SceneRepository(db), new CharacterRepository(db));
             expect(slice).toContain('vas: 6412/15468');
             expect(slice).not.toContain('disclosure');
+        });
+    });
+
+    // ── Module assets (Chunk M2) ───────────────────────────────────────────
+    // Spoiler-safe asset listing/display: assets ride scene
+    // engineState.assets (ModuleAssetSchema, Chunk M1). list_assets exposes
+    // context/trigger metadata with hasMedia booleans — raw media references
+    // never surface — and show_asset posts the player-safe discordAsset
+    // payload, hard-refusing gm_only assets so a labeled GM map can never
+    // leak into the player Discord chat.
+    describe('module assets — spoiler-safe list_assets / show_asset', () => {
+        const PLAYER_MAP = {
+            id: 'swh-map-vengeance-gale-decks',
+            module: 'skywrecked-heist',
+            name: 'Flying Ship (Decks).jpg',
+            kind: 'battle_map',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/Flying Ship (Decks).jpg',
+            triggerHint: 'Show when the party boards the Vengeance Gale (Scene 2 infiltration).',
+            contextForLlm: 'Unlabeled deck plan of the prototype skyship The Vengeance Gale.'
+        };
+        const HOSTED_TOKEN = {
+            id: 'agm-token-ancient-demonic-script',
+            module: 'a-grave-mistake',
+            name: 'Ancient Demonic Script',
+            kind: 'token',
+            audience: 'player',
+            source: 'https://rpg.angelssword.com/assets/ancient-demonic-script.png',
+            triggerHint: 'Show when the party deciphers the Woodcutter\'s House murals.',
+            contextForLlm: 'Demonic script token art from the Lyrian bestiary.'
+        };
+        const GM_MAP = {
+            id: 'swh-map-dm-ship-labeled',
+            module: 'skywrecked-heist',
+            name: 'dm ship map.png',
+            kind: 'battle_map',
+            audience: 'gm_only',
+            source: 'assets/skywrecked-heist/dm ship map.png'
+        };
+        const TEXT_HANDOUT = {
+            id: 'agm-handout-letter-of-investigation',
+            module: 'a-grave-mistake',
+            name: 'Player Handout 2: The Letter Of Investigation',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'Show at the guild commission (adventure start).',
+            contextForLlm: 'Guild letter commissioning the investigation of the Woodcutter\'s House.'
+        };
+
+        const seedSceneWithAssets = async (assets: unknown[]): Promise<string> => {
+            const setRes = await handleSceneManage({
+                action: 'set',
+                worldId,
+                narration: 'The party boards the Vengeance Gale.',
+                engineState: { assets },
+                participants: [coleId]
+            }, ctx) as any;
+            const payload = JSON.parse(setRes.content[0].text);
+            expect(payload.success).toBe(true);
+            return payload.sceneId as string;
+        };
+        const callListAssets = async (extra: Record<string, unknown> = {}) =>
+            JSON.parse((await handleSceneManage({ action: 'list_assets', worldId, ...extra }, ctx) as any).content[0].text);
+        const callShowAsset = async (extra: Record<string, unknown>) =>
+            JSON.parse((await handleSceneManage({ action: 'show_asset', worldId, ...extra }, ctx) as any).content[0].text);
+
+        it('list_assets returns context/trigger metadata for player and gm_only assets without making gm_only postable', async () => {
+            const sceneId = await seedSceneWithAssets([PLAYER_MAP, GM_MAP]);
+            const payload = await callListAssets({ sceneId });
+            expect(payload.count).toBe(2);
+            const playerRow = payload.assets.find((a: any) => a.assetId === PLAYER_MAP.id);
+            expect(playerRow).toMatchObject({
+                sceneId,
+                assetId: PLAYER_MAP.id,
+                title: PLAYER_MAP.name,
+                kind: 'battle_map',
+                audience: 'player',
+                triggerHint: PLAYER_MAP.triggerHint,
+                contextForLlm: PLAYER_MAP.contextForLlm,
+                revealed: false,
+                hasMedia: true
+            });
+            const gmRow = payload.assets.find((a: any) => a.assetId === GM_MAP.id);
+            expect(gmRow).toMatchObject({ assetId: GM_MAP.id, kind: 'battle_map', audience: 'gm_only', revealed: false, hasMedia: true });
+            expect(gmRow.triggerHint).toBeUndefined();
+            expect(gmRow.contextForLlm).toBeUndefined();
+            // Raw media references never surface — nothing gm_only is postable.
+            const text = JSON.stringify(payload);
+            expect(text).not.toContain('assets/skywrecked-heist');
+            expect(playerRow.source).toBeUndefined();
+            expect(gmRow.source).toBeUndefined();
+        });
+
+        it('list_assets scopes by worldId across every scene; unscoped is a clean error', async () => {
+            const s1 = await seedSceneWithAssets([PLAYER_MAP]);
+            const s2 = await seedSceneWithAssets([GM_MAP]);
+            const payload = await callListAssets();
+            expect(payload.count).toBe(2);
+            expect(payload.assets.find((a: any) => a.assetId === PLAYER_MAP.id).sceneId).toBe(s1);
+            expect(payload.assets.find((a: any) => a.assetId === GM_MAP.id).sceneId).toBe(s2);
+            const noScope = JSON.parse((await handleSceneManage({ action: 'list_assets' }, ctx) as any).content[0].text);
+            expect(noScope.error).toBe(true);
+            expect(noScope.code).toBe('SCOPE_REQUIRED');
+        });
+
+        it('show_asset returns a valid discordAsset for a player asset and marks it revealed', async () => {
+            const sceneId = await seedSceneWithAssets([PLAYER_MAP, HOSTED_TOKEN]);
+            const payload = await callShowAsset({ sceneId, assetId: PLAYER_MAP.id });
+            expect(payload.success).toBe(true);
+            expect(payload.discordAsset).toEqual({
+                version: 1,
+                assetId: PLAYER_MAP.id,
+                title: PLAYER_MAP.name,
+                caption: PLAYER_MAP.contextForLlm,
+                kind: 'battle_map',
+                localPath: PLAYER_MAP.source,
+                audience: 'player'
+            });
+            expect(DiscordAssetSchema.safeParse(payload.discordAsset).success).toBe(true);
+            // Marked revealed and persisted on the scene row.
+            expect(payload.revealed).toBe(true);
+            const after = await callListAssets({ sceneId });
+            expect(after.assets.find((a: any) => a.assetId === PLAYER_MAP.id).revealed).toBe(true);
+            const persisted = new SceneRepository(db).findById(sceneId)!;
+            expect((persisted.engineState.assets as any[])[0].revealed).toBe(true);
+            // Hosted URL sources post as url (never localPath).
+            const hosted = await callShowAsset({ sceneId, assetId: HOSTED_TOKEN.id });
+            expect(hosted.discordAsset.url).toBe(HOSTED_TOKEN.source);
+            expect(hosted.discordAsset.localPath).toBeUndefined();
+        });
+
+        it('show_asset hard-refuses gm_only assets', async () => {
+            const sceneId = await seedSceneWithAssets([GM_MAP]);
+            const payload = await callShowAsset({ sceneId, assetId: GM_MAP.id });
+            expect(payload.error).toBe(true);
+            expect(payload.code).toBe('GM_ONLY_ASSET');
+            expect(payload.message).toBe('GM-only asset cannot be posted to player chat');
+            expect(payload.discordAsset).toBeUndefined();
+            // The refusal does not reveal: the labeled map stays sealed.
+            const after = await callListAssets({ sceneId });
+            expect(after.assets.find((a: any) => a.assetId === GM_MAP.id).revealed).toBe(false);
+            // Unknown asset on a known scene; unknown scene entirely.
+            const bad = await callShowAsset({ sceneId, assetId: 'nope' });
+            expect(bad.error).toBe(true);
+            expect(bad.code).toBe('ASSET_NOT_FOUND');
+            expect(bad.suggestion).toContain(GM_MAP.id);
+            const missing = await callShowAsset({ sceneId: 'ghost', assetId: GM_MAP.id });
+            expect(missing.error).toBe(true);
+            expect(missing.code).toBe('NOT_FOUND');
+        });
+
+        it('show_asset handles a missing media path/URL gracefully (reference-only handout)', async () => {
+            const sceneId = await seedSceneWithAssets([TEXT_HANDOUT]);
+            const payload = await callShowAsset({ sceneId, assetId: TEXT_HANDOUT.id });
+            expect(payload.success).toBe(true);
+            expect(payload.missingMedia).toBe(true);
+            expect(payload.assetId).toBe(TEXT_HANDOUT.id);
+            expect(payload.title).toBe(TEXT_HANDOUT.name);
+            expect(payload.kind).toBe('handout');
+            expect(payload.audience).toBe('player');
+            expect(payload.contextForLlm).toBe(TEXT_HANDOUT.contextForLlm);
+            expect(payload.discordAsset).toBeUndefined();
+            // Still marked revealed — the DM described it instead of posting.
+            const after = await callListAssets({ sceneId });
+            expect(after.assets.find((a: any) => a.assetId === TEXT_HANDOUT.id)).toMatchObject({ revealed: true, hasMedia: false });
+        });
+
+        it('set validates engineState.assets against ModuleAssetSchema at the trust boundary', async () => {
+            const badKind = JSON.parse((await handleSceneManage({
+                action: 'set',
+                worldId,
+                narration: 'x',
+                participants: [coleId],
+                engineState: { assets: [{ ...PLAYER_MAP, kind: 'poster' }] }
+            }, ctx) as any).content[0].text);
+            expect(badKind.error).toBe(true);
+            expect(badKind.code).toBe('INVALID_ASSET');
+            expect(badKind.suggestion).toContain('kind');
+
+            const missingContext = JSON.parse((await handleSceneManage({
+                action: 'set',
+                worldId,
+                narration: 'x',
+                participants: [coleId],
+                engineState: { assets: [{ ...TEXT_HANDOUT, contextForLlm: undefined }] }
+            }, ctx) as any).content[0].text);
+            expect(missingContext.code).toBe('INVALID_ASSET');
+            expect(missingContext.suggestion).toContain('contextForLlm');
+
+            // No assets key at all: the scene commits as before (backward compat).
+            const noAssets = JSON.parse((await handleSceneManage({
+                action: 'set',
+                worldId,
+                narration: 'x',
+                participants: [coleId]
+            }, ctx) as any).content[0].text);
+            expect(noAssets.success).toBe(true);
+        });
+
+        it('aliases route the asset actions', async () => {
+            const sceneId = await seedSceneWithAssets([PLAYER_MAP]);
+            const listed = JSON.parse((await handleSceneManage({ action: 'assets', worldId, sceneId }, ctx) as any).content[0].text);
+            expect(listed.actionType).toBe('list_assets');
+            const shown = JSON.parse((await handleSceneManage({ action: 'post_asset', worldId, sceneId, assetId: PLAYER_MAP.id }, ctx) as any).content[0].text);
+            expect(shown.actionType).toBe('show_asset');
         });
     });
 });
