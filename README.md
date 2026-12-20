@@ -295,6 +295,10 @@ Security note: pin an explicit package version in `args` to avoid unintentionall
 }
 ```
 
+### Environment Variables
+
+- `RPG_AUDIT_LOG_MAX_ROWS` — newest audit-log rows to keep. Default is a 5,000-row rolling recent-history buffer (pruned as calls are logged); set higher for a longer buffer, or `0` to disable pruning and keep every row. See `.env.example`.
+
 ---
 
 ## Core Systems
@@ -489,6 +493,7 @@ Contributions welcome! Please:
 - **[docs/WHITE_PAPER.md](docs/WHITE_PAPER.md)** - Design philosophy and architecture
 - **[docs/LLMSpatialGuide.md](docs/LLMSpatialGuide.md)** - LLM spatial navigation guide
 - **[docs/ADR-006-lyrian-chronicles-ruleset.md](docs/ADR-006-lyrian-chronicles-ruleset.md)** - The Lyrian Chronicles ruleset decision
+- **[docs/ADR-007-internal-pubsub-listener-policy.md](docs/ADR-007-internal-pubsub-listener-policy.md)** - The three log tables and the internal Pub/Sub listener policy
 - **[docs/fort-caen/](docs/fort-caen/)** - *Trouble At Fort Caen* scenario bundle (module text, bootstrap JSON, seed SPEC)
 - **[docs/ADR-005-unified-ownership-architecture.md](docs/ADR-005-unified-ownership-architecture.md)** - Target ownership architecture
 - **[docs/EXECUTION-PRIORITIES-unified-ownership.md](docs/EXECUTION-PRIORITIES-unified-ownership.md)** - Outcome-based execution priorities

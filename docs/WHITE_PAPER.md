@@ -212,8 +212,11 @@ For AI research, **reproducibility is paramount**.
 
 A Pub/Sub architecture decouples systems.
 - **Emitters:** Actions trigger events (`ENTITY_MOVED`, `ATTACK_HIT`).
-- **Listeners:** Systems react (e.g., Quest System listens for `RAT_KILLED` to update objective).
-- **Audit:** All events are serialized to the `event_logs` table.
+- **Listeners:** Systems react (e.g., Quest System listens for `RAT_KILLED` to update objective). Internal listener wiring is deliberately narrow — only strict numeric counters (e.g. "kill 5 goblins") justify a listener, and narrative objectives stay DM-judged. See [ADR-007](ADR-007-internal-pubsub-listener-policy.md).
+- **Log tables:** Three tables, three distinct roles — engine events are *not* all serialized to one of them:
+  - `audit_logs` — rolling MCP tool-call buffer: every audited tool call appends a row, and the newest 5,000 are kept by default (`RPG_AUDIT_LOG_MAX_ROWS` env var; `0` disables pruning). A recent-history aid, not an archive.
+  - `event_inbox` — durable notification queue polled by the frontend/agent (e.g. `npc_action` events emitted by `invokeAgent`; `world`/`combat` pubsub events bridged in by `registerEventInboxBridge`).
+  - `event_logs` — structured domain event log, written today only by `perception_manage` and `math_manage` (historical quirk — engine events flow through pubsub and the inbox instead).
 
 ---
 
