@@ -67,6 +67,12 @@ import {
     validateSkillAllocation,
     type SkillCaps,
 } from '../engine/lyrian/skill-caps.js';
+import {
+    LYRIAN_WEAPON_GROUPS,
+    type LyrianWeaponGroupId,
+    type LyrianWeaponGroupProfile,
+} from '../engine/lyrian/weapons.js';
+import { LYRIAN_ARMOR_BURDEN } from '../engine/lyrian/armor.js';
 import type { Character, NPC, LyrianMainStats, LyrianSubStats } from '../schema/character.js';
 import {
     validateArtisanExpertise,
@@ -150,6 +156,23 @@ export interface LyrianRequirementContext {
     ancestry?: string;
     elementalMasteries?: string[];
     skills?: Record<string, number | undefined>;
+    /** M8: expertises — a topic-named skill requirement ("Athletics
+     *  (Jumping)") checks the expertise pool for that skill+topic. Absent
+     *  = legacy callers: raw-skill check (pre-M8 behavior). */
+    expertises?: readonly LyrianExpertise[];
+    /** S3: catalog indexIds of the abilities the character already knows
+     *  (key abilities + purchased ladder steps + breakthrough-linked). */
+    learnedAbilityIds?: Set<string>;
+    /** S2: known abilities carrying the catalog Spell flag (spell counts). */
+    spellCount?: number;
+    /** S1: persisted weapon/armor proficiency entries (free-form GM
+     *  strings, AF-07 normalization; empty list = default-proficient). */
+    weaponProficiencies?: readonly string[];
+    armorProficiencies?: readonly string[];
+    /** S4: mystic-eye slot sources owned (eye-named breakthroughs). */
+    mysticEyeSlots?: number;
+    /** S5: catalog slug → purchased internal class level (ladder track). */
+    ownedClassSteps?: Record<string, number>;
     /** Catalog slugs of the character's Mastered classes. */
     masteredClassSlugs: Set<string>;
     /** Catalog slugs of breakthroughs the character has taken. */
@@ -199,16 +222,20 @@ function splitSentences(text: string): string[] {
 }
 
 function splitVerbAnchored(sentence: string): string[] {
-    const parts = sentence.split(/\s*,\s*|\s+and\s+|\s+plus\s+|\s\+\s+/i);
+    const parts = sentence.split(/(\s*,\s*|\s+and\s+|\s+plus\s+|\s\+\s+)/i);
     const clauses: string[] = [];
     let current = parts[0] ?? '';
-    for (let i = 1; i < parts.length; i += 1) {
-        if (FACT_VERB.test(current) && FACT_VERB.test(parts[i])) {
+    for (let i = 1; i < parts.length; i += 2) {
+        const separator = parts[i] ?? ', ';
+        const next = parts[i + 1] ?? '';
+        if (FACT_VERB.test(current) && FACT_VERB.test(next)) {
             clauses.push(current.trim());
-            current = parts[i];
+            current = next;
         } else {
-            // Shared-verb list or a verb-less remainder: same clause.
-            current = `${current}, ${parts[i]}`;
+            // Shared-verb list or a verb-less remainder: same clause. The
+            // ORIGINAL separator is preserved (", " vs " and ") so the S1
+            // proficiency segment folding still sees the and/or joiners.
+            current = `${current}${separator}${next}`;
         }
     }
     if (current.trim()) clauses.push(current.trim());
@@ -295,6 +322,107 @@ function elementalFact(element: string, ctx: LyrianRequirementContext): LyrianRe
         satisfied: mastered,
         detail: mastered ? `${element} mastered` : `${element} not mastered`,
     };
+}
+
+/** M8: expertise points invested in one skill+topic — the pool a topic-named
+ *  requirement gates on ("10 Points in the Athletics (Jumping) expertise
+ *  skill"). Expertise points are invested separately ("Any skill point added
+ *  as expertise grants 2 points instead of 1"); the requirement counts the
+ *  invested points, not the raw skill total. */
+function expertisePoints(
+    expertises: readonly LyrianExpertise[],
+    skill: string,
+    topic: string,
+): number {
+    const skillKey = normalizedLookup(skill);
+    const topicKey = normalizedLookup(topic);
+    return expertises
+        .filter((entry) => normalizedLookup(entry.skill) === skillKey
+            && normalizedLookup(entry.topic) === topicKey)
+        .reduce((sum, entry) => sum + entry.points, 0);
+}
+
+// S1 — weapon/armor proficiency matching (12 classes). The persisted lists
+// are free-form GM strings; matching reuses the AF-07 precedent
+// (combat-lyrian-actions characterWeaponProficiency: normalize, then
+// equals-or-prefix) and the lyrian-item.service group-derivation scoring
+// (exact beats prefix, longest token wins).
+
+/** S1: AF-07 normalization — trim, lowercase, strip non-alphanumerics. */
+function proficiencyNormalize(value: string): string {
+    return value.trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** S1: does a recorded weapon proficiency entry cover a weapon group? */
+function weaponProficiencyCovers(entry: string, group: LyrianWeaponGroupId): boolean {
+    const profile: LyrianWeaponGroupProfile = LYRIAN_WEAPON_GROUPS[group];
+    const tokens = [group, group.replace(/_/g, ' '), profile.name, ...(profile.passive.examples ?? [])];
+    const normalizedEntry = proficiencyNormalize(entry);
+    if (!normalizedEntry) return false;
+    return tokens.some((token) => {
+        const normalizedToken = proficiencyNormalize(token);
+        return normalizedToken.length >= 3
+            && (normalizedEntry === normalizedToken
+                || normalizedEntry.startsWith(normalizedToken)
+                || normalizedToken.startsWith(normalizedEntry));
+    });
+}
+
+/** S1: best weapon-group match for a phrase ("throwing weapons" is the
+ *  requirement's name for the Thrown group; exact beats prefix, longest
+ *  token wins). */
+function bestWeaponGroupMatch(phrase: string): LyrianWeaponGroupId | undefined {
+    const base = proficiencyNormalize(phrase.replace(/\bthrowing\b/gi, 'thrown'));
+    if (!base) return undefined;
+    let best: { group: LyrianWeaponGroupId; score: number } | undefined;
+    for (const [groupId, profile] of Object.entries(LYRIAN_WEAPON_GROUPS) as Array<[LyrianWeaponGroupId, LyrianWeaponGroupProfile]>) {
+        for (const token of [groupId.replace(/_/g, ' '), profile.name, ...(profile.passive.examples ?? [])]) {
+            const normalizedToken = proficiencyNormalize(token);
+            if (normalizedToken.length < 3) continue;
+            const exact = base === normalizedToken;
+            // No bare-substring direction: "Bludgeoning Weapons" would
+            // otherwise swallow the generic "weapon" target ("1 weapon").
+            const partial = base.startsWith(normalizedToken) || normalizedToken.startsWith(base);
+            if (!exact && !partial) continue;
+            const score = exact ? 1000 + normalizedToken.length : normalizedToken.length;
+            if (!best || score > best.score) best = { group: groupId as LyrianWeaponGroupId, score };
+        }
+    }
+    return best?.group;
+}
+
+type ProficiencyTarget =
+    | { kind: 'groups'; groups: LyrianWeaponGroupId[] }
+    | { kind: 'anyWeapon' }
+    | { kind: 'armor'; categories: string[] };
+
+/** S1: leading quantifiers of a target phrase ("at least one of …"). */
+const PROF_QUANTIFIER_RE = /^(?:at\s+least\s+)?(?:any|all|one|two|three|four|five|six|\d+)(?:\s+of)?\s+/i;
+
+/** S1: resolve a proficiency target phrase to the groups/categories it
+ *  names. Named groups resolve FIRST so "heavy blades" maps to the Heavy
+ *  Blades group and not to armor. */
+function resolveProficiencyTarget(phrase: string): ProficiencyTarget | undefined {
+    const base = proficiencyNormalize(phrase);
+    if (!base) return undefined;
+    const named = bestWeaponGroupMatch(phrase);
+    if (named) return { kind: 'groups', groups: [named] };
+    if (/melee/.test(base)) {
+        // "any melee weapon" / "any two-handed melee weapon" — category
+        // filter. Two-handed reading: melee groups usable with two hands
+        // (two_handed or one_or_two_handed handedness; RB "Two-Handed
+        // Weapons" — Versatile/special melee weapons qualify too).
+        const twoHanded = /twohanded/.test(base);
+        const groups = (Object.entries(LYRIAN_WEAPON_GROUPS) as Array<[LyrianWeaponGroupId, LyrianWeaponGroupProfile]>)
+            .filter(([, profile]) => profile.category === 'melee'
+                && (!twoHanded || profile.handedness !== 'one_handed'))
+            .map(([groupId]) => groupId);
+        return { kind: 'groups', groups };
+    }
+    const categories = Object.keys(LYRIAN_ARMOR_BURDEN).filter((category) => base.includes(category));
+    if (categories.length > 0) return { kind: 'armor', categories };
+    if (/weapons?/.test(base)) return { kind: 'anyWeapon' };
+    return undefined;
 }
 
 /** Extract the engine-verifiable facts from one clause, each located by its
@@ -488,19 +616,221 @@ function extractFacts(clause: string, ctx: LyrianRequirementContext): LocatedFac
     }
 
     // Skill points ("5 skill points in the history skill",
-    // "10 Points in the Athletics (Jumping) expertise skill").
-    const skillRe = /(\d+)\s+(?:skill\s+)?points?\s+(?:in\s+)?(?:the\s+|an\s+)?([a-z_]+)/gi;
+    // "10 Points in the Athletics (Jumping) expertise skill"). M8: a
+    // TOPIC-NAMED requirement checks the expertise pool for that
+    // skill+topic when the caller wired expertises; unwired callers keep the
+    // raw-skill check. Digit-anchored matches also record their threshold +
+    // matchId so the digit-less list items below can inherit them.
+    const skillAnchors: Array<{ matchId: string; threshold: number; start: number; end: number }> = [];
+    const skillRe = /(\d+)\s+(?:skill\s+)?points?\s+(?:in\s+)?(?:the\s+|an\s+)?([a-z_]+)(?:\s*\(([^)]+)\))?/gi;
     for (const match of masked.matchAll(skillRe)) {
         const needed = Number(match[1]);
         const skill = match[2].toLowerCase();
-        const have = ctx.skills?.[skill] ?? 0;
+        const topic = match[3];
         const [start, end] = span(match);
+        const matchId = `skill:${match.index ?? 0}`;
+        skillAnchors.push({ matchId, threshold: needed, start, end });
+        const pool = topic !== undefined ? ctx.expertises : undefined;
+        const expertiseGated = pool !== undefined;
+        const have = expertiseGated
+            ? expertisePoints(pool, skill, topic)
+            : (ctx.skills?.[skill] ?? 0);
         addFact({
-            kind: 'skill_points',
+            kind: expertiseGated ? 'expertise_points' : 'skill_points',
             text: match[0],
             satisfied: have >= needed,
-            detail: `${skill}: ${have}/${needed}`,
-        }, `skill:${match.index ?? 0}`, start, end);
+            detail: expertiseGated
+                ? `${skill} (${topic}) expertise: ${have}/${needed}`
+                : `${skill}: ${have}/${needed}`,
+        }, matchId, start, end);
+    }
+
+    // M8 digit-less list items ("…Art (Singing) expertise, Art (Idol)
+    // expertise or …") share the preceding digit-anchored threshold of the
+    // same or-list; inheriting its matchId folds them as alternatives.
+    const bareTopicRe = /\b([a-z_]+)\s*\(([^)]+)\)\s*(?:expertise|skill)\b/gi;
+    for (const match of masked.matchAll(bareTopicRe)) {
+        const [start, end] = span(match);
+        // Items already digit-anchored are covered by the pass above.
+        if (skillAnchors.some((anchor) => start < anchor.end && anchor.start < end)) continue;
+        const anchor = [...skillAnchors].reverse().find((item) => item.end <= start);
+        if (!anchor) continue; // no preceding anchor: GM jurisdiction
+        const skill = match[1].toLowerCase();
+        const topic = match[2];
+        const pool = ctx.expertises;
+        const expertiseGated = pool !== undefined;
+        const have = expertiseGated
+            ? expertisePoints(pool, skill, topic)
+            : (ctx.skills?.[skill] ?? 0);
+        addFact({
+            kind: expertiseGated ? 'expertise_points' : 'skill_points',
+            text: match[0],
+            satisfied: have >= anchor.threshold,
+            detail: expertiseGated
+                ? `${skill} (${topic}) expertise: ${have}/${anchor.threshold} (inherited threshold)`
+                : `${skill}: ${have}/${anchor.threshold} (inherited threshold)`,
+        }, anchor.matchId, start, end);
+    }
+
+    // S3 — learned/possessed abilities ("Arcane Barrier learned", "possess
+    // the Decipher Magic ability"). Backing = the service's knownAbilityIds
+    // (key abilities + purchased ladder steps + breakthrough-linked
+    // abilities, all catalog indexIds). Unwired callers: GM jurisdiction.
+    if (ctx.learnedAbilityIds !== undefined) {
+        const learnedNameWord = "(?!(?:learned|ability|possess|possesses|have|has|had|must|shall|the|a|an|mastered|mastery|and|or|plus|any|all|at|least|of|in|with|that|this|be|get|gain|require|know|known|learn)\\b)[A-Za-z][A-Za-z0-9''()-]*";
+        const learnedRe = new RegExp(
+            `\\b(${learnedNameWord}(?:\\s+${learnedNameWord})*?)\\s+(?:learned|ability)\\b`,
+            'gi',
+        );
+        for (const match of masked.matchAll(learnedRe)) {
+            const name = match[1].trim();
+            const record = findLyrianAbility(name) ?? findLyrianKeyAbility(name);
+            if (!record) continue; // unresolved name: GM jurisdiction
+            const known = ctx.learnedAbilityIds.has(record.indexId);
+            const [start, end] = span(match);
+            addFact({
+                kind: 'learned_ability',
+                text: match[0],
+                satisfied: known,
+                detail: known ? `${record.name} known` : `${record.name} not learned`,
+            }, `learned:${match.index ?? 0}`, start, end);
+        }
+    }
+
+    // S2 — spell counts ("at least 1 spell that deals damage" (Abjurer),
+    // "Have at least 1 spell" (Battle Mage/Spellblade)). A spell = a known
+    // ability carrying the catalog Spell flag (flags.isSpell — the audit's
+    // "mana cost" suggestion is empirically wrong: Fireball has no mana
+    // cost but is a Spell). The "deals damage" qualifier stays GM judgment.
+    if (ctx.spellCount !== undefined) {
+        const spellRe = /\b(?:at\s+least\s+)?(\d+|one|two|three)\s+spells?\b/gi;
+        for (const match of masked.matchAll(spellRe)) {
+            const words: Record<string, number> = { one: 1, two: 2, three: 3 };
+            const needed = words[match[1].toLowerCase()] ?? Number(match[1]);
+            const [start, end] = span(match);
+            addFact({
+                kind: 'spell_count',
+                text: match[0],
+                satisfied: ctx.spellCount >= needed,
+                detail: `${ctx.spellCount} spell(s) known, ${needed} required `
+                    + '(Spell-flagged abilities; "deals damage" is GM-judged)',
+            }, `spell:${match.index ?? 0}`, start, end);
+        }
+    }
+
+    // Spellblade "Have one element mastered" — ANY elemental mastery counts
+    // (elementalMasteries is persisted; a GM may still waive via
+    // overrideRequirements).
+    const anyElementRe = /\b(?:one|1|any)\s+elements?\s+mastered\b/gi;
+    for (const match of masked.matchAll(anyElementRe)) {
+        const have = (ctx.elementalMasteries ?? []).length;
+        const [start, end] = span(match);
+        addFact({
+            kind: 'any_element',
+            text: match[0],
+            satisfied: have >= 1,
+            detail: have >= 1 ? `${have} element(s) mastered` : 'no element mastered',
+        }, `anyelem:${match.index ?? 0}`, start, end);
+    }
+
+    // S4 — mystic eye slots ("at least 1 mystic eye slot open"). No character
+    // field persists slots and the rulebook never defines the term; the
+    // engine counts the persisted eye-source breakthroughs (Third Eye,
+    // 8 Eyes, Mystic Eyes of Faerie Light). "Open" (unused) stays GM
+    // judgment. Unwired callers: GM jurisdiction.
+    if (ctx.mysticEyeSlots !== undefined) {
+        const eyeRe = /\b(?:at\s+least\s+)?(\d+|one|any)\s+mystic\s+eye\s+slots?\b/gi;
+        for (const match of masked.matchAll(eyeRe)) {
+            const needed = match[1] === 'any' || match[1] === 'one' ? 1 : Number(match[1]);
+            const [start, end] = span(match);
+            addFact({
+                kind: 'mystic_eye_slot',
+                text: match[0],
+                satisfied: ctx.mysticEyeSlots >= needed,
+                detail: `${ctx.mysticEyeSlots} mystic-eye slot source(s) owned `
+                    + '(Third Eye / 8 Eyes / Mystic Eyes of Faerie Light); "open" is GM-judged',
+            }, `eye:${match.index ?? 0}`, start, end);
+        }
+    }
+
+    // S5 — "Any points in \\<class\\>" (Executor). Skill points land in the
+    // flat pool and are not attributable per class, so the only persisted
+    // reading of "points in" a class is its ladder track: any internal
+    // level purchased (unlockedStep >= 1). Unwired callers: GM jurisdiction.
+    if (ctx.ownedClassSteps !== undefined) {
+        const anyPointsRe = /\bany\s+points?\s+in\s+([A-Za-z][A-Za-z0-9''\s()-]*?)\s*(?=[.,;]|$)/gi;
+        for (const match of masked.matchAll(anyPointsRe)) {
+            const klass = findLyrianClass(match[1]);
+            if (!klass) continue; // unresolved: GM jurisdiction
+            const step = ctx.ownedClassSteps[klass.slug] ?? 0;
+            const [start, end] = span(match);
+            addFact({
+                kind: 'class_points',
+                text: match[0],
+                satisfied: step >= 1,
+                detail: step >= 1
+                    ? `${klass.name} at internal level ${step}`
+                    : `no points purchased in ${klass.name}`,
+            }, `classpts:${match.index ?? 0}`, start, end);
+        }
+    }
+
+    // S1 — weapon/armor proficiencies ("Proficient with Katana.",
+    // "Proficiency in any two-handed melee weapon.", "proficient with
+    // shields and medium or heavy armor."). Backing = the persisted
+    // weaponProficiencies/armorProficiencies lists (free-form GM strings,
+    // AF-07 normalization). "and"-joined segments conjunct; or/comma lists
+    // within a segment disjunct ("at least one of …"). An empty recorded
+    // list stays default-proficient (AF-07 precedent); unwired callers keep
+    // GM jurisdiction.
+    if (ctx.weaponProficiencies !== undefined || ctx.armorProficiencies !== undefined) {
+        const profRe = /\bproficien(?:t|cy|ts?)\s+(?:in|with|of)?\s*([\s\S]+)$/gi;
+        for (const match of masked.matchAll(profRe)) {
+            const [start, end] = span(match);
+            const weaponProf = (ctx.weaponProficiencies ?? []).map(proficiencyNormalize);
+            const armorProf = (ctx.armorProficiencies ?? []).map(proficiencyNormalize);
+            const covered = (target: ProficiencyTarget): boolean => {
+                if (target.kind === 'anyWeapon') {
+                    return weaponProf.length === 0
+                        || weaponProf.some((entry) => bestWeaponGroupMatch(entry) !== undefined);
+                }
+                if (target.kind === 'armor') {
+                    return armorProf.length === 0
+                        || target.categories.some((category) => armorProf.some(
+                            (entry) => entry.startsWith(category) || category.startsWith(entry),
+                        ));
+                }
+                return target.groups.some((group) => weaponProf.length === 0
+                    || weaponProf.some((entry) => weaponProficiencyCovers(entry, group)));
+            };
+            const segments = match[1].split(/\s+and\s+/i).map((part) => part.trim()).filter(Boolean);
+            const summaries: string[] = [];
+            let anyResolved = false;
+            let allSegmentsMet = true;
+            for (const segment of segments) {
+                const targets = segment
+                    .split(/\s+or\s+|\s*,\s*|\s*\+\s*/i)
+                    .map((target) => target.replace(PROF_QUANTIFIER_RE, '').trim())
+                    .filter(Boolean);
+                let segmentMet = false;
+                for (const targetText of targets) {
+                    const target = resolveProficiencyTarget(targetText);
+                    if (!target) continue; // unresolvable: GM jurisdiction
+                    anyResolved = true;
+                    const hit = covered(target);
+                    segmentMet = segmentMet || hit;
+                    summaries.push(`${targetText}: ${hit ? 'covered' : 'not covered'}`);
+                }
+                if (!segmentMet) allSegmentsMet = false;
+            }
+            if (!anyResolved) continue; // nothing resolvable: GM-only
+            addFact({
+                kind: 'proficiency',
+                text: match[0],
+                satisfied: allSegmentsMet,
+                detail: `proficiency — ${summaries.join('; ')}`,
+            }, `prof:${match.index ?? 0}`, start, end);
+        }
     }
 
     // M6 join detection: sort by span; facts from the SAME regex match are
@@ -2154,17 +2484,38 @@ export class LyrianProgressionService {
         characterId: string,
         character: Character | NPC,
     ): LyrianRequirementContext {
+        const knownAbilityIds = this.knownAbilityIds(characterId);
+        const ownedBreakthroughSlugs = new Set(
+            this.classRepo.getBreakthroughs(characterId).map((entry) => entry.breakthroughId),
+        );
         return {
             primaryRace: character.primaryRace,
             ancestry: character.ancestry,
             elementalMasteries: character.elementalMasteries ?? [],
             skills: (character.skills ?? {}) as Record<string, number | undefined>,
+            // Audit task 4 (§3 M8/S1-S5): the persisted fields the
+            // requirement parser verifies — expertises (topic-named skill
+            // gates), known abilities (learned-ability + spell-count facts),
+            // proficiencies, mystic-eye slot sources (eye-named
+            // breakthroughs) and per-class ladder tracks ("any points in
+            // \\<class\\>").
+            expertises: (character.expertises ?? []) as readonly LyrianExpertise[],
+            learnedAbilityIds: knownAbilityIds,
+            spellCount: [...knownAbilityIds]
+                .filter((id) => findLyrianAbility(id)?.flags.isSpell)
+                .length,
+            weaponProficiencies: character.weaponProficiencies ?? [],
+            armorProficiencies: character.armorProficiencies ?? [],
+            mysticEyeSlots: getLyrianCatalog().breakthroughs
+                .filter((record) => ownedBreakthroughSlugs.has(record.slug) && /\beye/i.test(record.name))
+                .length,
+            ownedClassSteps: Object.fromEntries(
+                this.classRepo.getClasses(characterId).map((entry) => [entry.classId, entry.unlockedStep]),
+            ),
             masteredClassSlugs: new Set(
                 this.classRepo.getMasteredClasses(characterId).map((entry) => entry.classId),
             ),
-            ownedBreakthroughSlugs: new Set(
-                this.classRepo.getBreakthroughs(characterId).map((entry) => entry.breakthroughId),
-            ),
+            ownedBreakthroughSlugs,
         };
     }
 }
