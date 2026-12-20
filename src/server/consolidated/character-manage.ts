@@ -48,11 +48,16 @@ import {
     getLyrianCharacterOptions,
     findLyrianPrimaryRace,
     findLyrianAncestry,
+    findLyrianAbility,
+    findLyrianBreakthrough,
+    findLyrianClass,
+    findLyrianKeyAbility,
 } from '../../content/lyrian-catalog.js';
 import {
     type LyrianPrimaryRace as LyrianPrimaryRaceRecord,
     type LyrianAncestry as LyrianAncestryRecord,
     type LyrianStatBonuses,
+    type LyrianTrueAbility,
 } from '../../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
 import { extractEquippedArmorLoadout } from '../../engine/lyrian/armor.js';
@@ -68,12 +73,13 @@ import {
     buildDiscordSheetPayload,
     DISCORD_SHEET_DEFAULT_VIEW,
     DISCORD_SHEET_VIEWS,
+    type DiscordSheetAbility,
     type DiscordSheetGearItem,
     type DiscordSheetPayload,
     type DiscordSheetView,
 } from '../utils/discord-sheet.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { RichFormatter } from '../utils/formatter.js';
+import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -1652,6 +1658,97 @@ function resolveDiscordSheetCharacter(
     return candidates[0];
 }
 
+/** Format a true ability's catalog costs the way the player sheet reads
+ *  them ("2 MP 2 AP"); undefined when the ability is costless. */
+function formatLyrianAbilityCost(ability: LyrianTrueAbility): string | undefined {
+    const parts: string[] = [];
+    const mana = ability.manaCost;
+    const ap = ability.apCost;
+    const rp = ability.rpCost;
+    if (mana !== null && mana !== undefined && `${mana}`.trim() !== '') parts.push(`${mana} MP`);
+    if (ap !== null && ap !== undefined && `${ap}`.trim() !== '') parts.push(`${ap} AP`);
+    if (rp !== null && rp !== undefined && `${rp}`.trim() !== '') parts.push(`${rp} RP`);
+    if (ability.otherCosts?.trim()) parts.push(ability.otherCosts.trim());
+    return parts.length > 0 ? parts.join(' ') : undefined;
+}
+
+/**
+ * Unlocked abilities for the Discord sheet (Chunk A3) — the same set
+ * LyrianProgressionService.knownAbilityIds computes for duplicate refunds:
+ * the key abilities of every owned class (plus the True Abilities their
+ * benefits grant), the ladder steps already purchased on each one, the
+ * breakthrough-linked True Abilities, and the persisted spellbook
+ * (knownSpells). Deduped by catalog id — the first class taught wins, the
+ * rulebook's refund order.
+ */
+function resolveDiscordSheetAbilities(
+    classRepo: ClassProgressionRepo,
+    character: Character | NPC,
+): DiscordSheetAbility[] {
+    const abilities: DiscordSheetAbility[] = [];
+    const seen = new Set<string>();
+    const pushTrueAbility = (
+        id: string | null | undefined,
+        source: string,
+        kind: DiscordSheetAbility['kind'],
+        ultimate = false,
+    ): void => {
+        if (!id || seen.has(id)) return;
+        const ability = findLyrianAbility(id);
+        if (!ability) return;
+        seen.add(id);
+        const requirement = ability.requirement?.trim() ?? '';
+        abilities.push({
+            name: ability.name,
+            source,
+            cost: formatLyrianAbilityCost(ability),
+            requirement: requirement && requirement !== '-' ? requirement : undefined,
+            description: ability.description?.trim() || undefined,
+            kind,
+            ultimate: ultimate || ability.flags.isSecretArt || undefined,
+        });
+    };
+    for (const entry of classRepo.getClasses(character.id)) {
+        const klass = findLyrianClass(entry.classId);
+        const source = klass?.name ?? prettifyLyrianToken(entry.classId);
+        for (const keyAbilityId of klass?.keyAbilityIds ?? []) {
+            const keyAbility = findLyrianKeyAbility(keyAbilityId);
+            if (!keyAbility || seen.has(keyAbility.indexId)) continue;
+            seen.add(keyAbility.indexId);
+            abilities.push({
+                name: keyAbility.name,
+                source,
+                description: keyAbility.benefits.join(' ') || undefined,
+                kind: 'key',
+            });
+            // The key ability's benefit text grants the associated True
+            // Ability ("You gain Alchemist Core Crafting Abilities").
+            pushTrueAbility(keyAbility.associatedAbilityId, source, 'key');
+        }
+        const progression = klass?.progression;
+        if (!progression) continue;
+        if (entry.unlockedStep >= 1) pushTrueAbility(progression.step1AbilityId, source, 'step');
+        if (entry.unlockedStep >= 3) pushTrueAbility(progression.step3AbilityId, source, 'step');
+        if (entry.unlockedStep >= 5) pushTrueAbility(progression.step5AbilityId, source, 'step');
+        if (entry.unlockedStep >= 7) {
+            pushTrueAbility(progression.step7UltimateAbilityId, source, 'ultimate', true);
+        }
+    }
+    for (const entry of classRepo.getBreakthroughs(character.id)) {
+        const breakthrough = findLyrianBreakthrough(entry.breakthroughId);
+        pushTrueAbility(breakthrough?.abilityId, 'Breakthrough', 'breakthrough');
+    }
+    // Persisted spellbook (legacy 5e field; Lyrian casters learn by class).
+    const knownNames = new Set(abilities.map((ability) => ability.name.toLowerCase()));
+    for (const spell of character.knownSpells ?? []) {
+        const name = spell?.trim();
+        if (!name || knownNames.has(name.toLowerCase())) continue;
+        knownNames.add(name.toLowerCase());
+        abilities.push({ name, source: 'Spellbook', kind: 'spellbook' });
+    }
+    return abilities;
+}
+
 /** Compact LLM-safe digest of the built payload — mirrors the Discord render. */
 function summarizeDiscordSheet(payload: DiscordSheetPayload): string {
     const d = payload.data;
@@ -1664,6 +1761,16 @@ function summarizeDiscordSheet(payload: DiscordSheetPayload): string {
         lines.push(
             `Class: ${c.className} T${c.tier} — Class Level ${c.displayLevel}/${c.displayMaxLevel}` +
             (c.mastered ? ' (Mastered)' : ''),
+        );
+    }
+    if (d.abilities.length > 0) {
+        const crafting = d.abilities.filter((a) => a.tab === 'crafting').length;
+        const gathering = d.abilities.filter((a) => a.tab === 'gathering').length;
+        lines.push(
+            `Abilities: ${d.abilities.length} unlocked` +
+            (crafting + gathering > 0
+                ? ` (${crafting} crafting, ${gathering} gathering)`
+                : ''),
         );
     }
     const trained = d.skills.filter((s) => s.points > 0);
@@ -1691,7 +1798,8 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
     // Lyrian rows recompute derived stats on read (P3.2/P3.8 pattern);
     // legacy 5e rows fall back to the builder's em-dash placeholders.
     const derivedStats = character.mainStats ? computeLyrianSheetDerivedStats(character) : {};
-    const classProgress = new ClassProgressionRepo(db).getClasses(character.id);
+    const classRepo = new ClassProgressionRepo(db);
+    const classProgress = classRepo.getClasses(character.id);
     const gear: DiscordSheetGearItem[] = new InventoryRepository(db)
         .getInventoryWithDetails(character.id)
         .items.map((row) => ({
@@ -1716,6 +1824,7 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
         derivedStats,
         classProgress,
         { view, showAll: showAllSkills },
+        resolveDiscordSheetAbilities(classRepo, character),
     );
 
     return {
@@ -1908,8 +2017,12 @@ export const CharacterManageTool = {
 📬 DISCORD SHEET (read-only):
 |- discord_sheet — build the Discord character-sheet payload for any tab.
 |  Lookup: characterId, or name (case-insensitive exact, then unique substring).
-|  view: overview|combat|classes|skills|gear|injuries|bio (default overview —
-|  combat auto-defaults when the character is in an active encounter).
+|  view: overview|combat|classes|skills|abilities|crafting|gear|injuries|bio
+|  (default overview — combat auto-defaults when the character is in an
+|  active encounter). The abilities/crafting tabs list the unlocked ability
+|  set (key abilities + associated True Abilities, purchased ladder steps,
+|  breakthrough-linked abilities, persisted knownSpells); crafting/gathering
+|  session abilities route to the crafting tab.
 |  showAllSkills: true reveals untrained (0-point) skills on the skills tab.
 |  Returns a compact LLM-safe summary plus the structured discordSheet payload
 |  (embeds, components, data mirror) the Discord service renders verbatim.

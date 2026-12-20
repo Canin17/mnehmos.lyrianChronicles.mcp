@@ -8,7 +8,7 @@
  * is a deterministic function of its inputs and unit-testable.
  *
  * Approved design decisions:
- * - 7 select-menu tabs (`view`); `overview` is the default.
+ * - 9 select-menu tabs (`view`); `overview` is the default.
  * - Pinned header on EVERY tab (Name, Race/Sub-race, Spirit Core, EXP,
  *   Clim, Breakthrough EXP, HP, Mana, AP, RP, Speed, active Injury count)
  *   rides the embed DESCRIPTION; tab content rides FIELDS.
@@ -22,6 +22,11 @@
  *   Sheet) while the structured data keeps internalLevel + tier.
  * - Skills group by governing sub stat (FIT/CUN/RSN/AWR/PRS); untrained
  *   (0-point) skills hide unless showAll, collapsing to a count.
+ * - Abilities/crafting tabs (Chunk A3): the handler resolves the unlocked
+ *   ability set (key abilities + their associated True Abilities, purchased
+ *   ladder steps, breakthrough-linked True Abilities, persisted knownSpells);
+ *   the builder routes crafting/gathering session abilities to the crafting
+ *   tab and groups the rest by teaching source.
  * - Every string is clamped to the Discord limits (title 256, field value
  *   1024, description 4096, 25 fields, customId 100).
  */
@@ -41,12 +46,14 @@ import { prettifyLyrianToken } from './formatter.js';
 // VIEWS
 // ============================================================================
 
-/** The 7 sheet tabs, in select-menu order. `overview` is the default. */
+/** The 9 sheet tabs, in select-menu order. `overview` is the default. */
 export const DISCORD_SHEET_VIEWS = [
     'overview',
     'combat',
     'classes',
     'skills',
+    'abilities',
+    'crafting',
     'gear',
     'injuries',
     'bio',
@@ -64,6 +71,8 @@ export const DISCORD_SHEET_VIEW_META: Record<
     combat: { label: 'Combat', emoji: '⚔️', blurb: 'AP/RP economy, defenses, carrying' },
     classes: { label: 'Classes', emoji: '🎓', blurb: 'Class tracks and internal levels' },
     skills: { label: 'Skills', emoji: '📜', blurb: 'Skills grouped by sub stat' },
+    abilities: { label: 'Abilities', emoji: '✨', blurb: 'Unlocked class abilities' },
+    crafting: { label: 'Crafting / Gathering', emoji: '⚒️', blurb: 'Crafting & gathering session abilities' },
     gear: { label: 'Gear', emoji: '🎒', blurb: 'Carried and equipped items' },
     injuries: { label: 'Injuries', emoji: '🩹', blurb: 'Active injuries and effects' },
     bio: { label: 'Bio', emoji: '📖', blurb: 'Background, alignment, languages' },
@@ -95,10 +104,10 @@ export interface DiscordSheetCustomId {
 
 /**
  * Encode `lyrian_sheet:<characterId>:<view>:<showAll>` (showAll as 0/1).
- * Well under Discord's 100-char customId limit: the worst view ('overview')
- * leaves 76 chars for the character id. Throws on an unknown view or an id
- * that cannot fit (trust-boundary validation — the interaction handler
- * round-trips through parseSheetCustomId).
+ * Well under Discord's 100-char customId limit: the worst view ('abilities',
+ * 9 chars) leaves 75 chars for the character id. Throws on an unknown view
+ * or an id that cannot fit (trust-boundary validation — the interaction
+ * handler round-trips through parseSheetCustomId).
  */
 export function encodeSheetCustomId(
     characterId: string,
@@ -384,6 +393,18 @@ export interface DiscordSheetSkillRow {
     hidden: boolean;
 }
 
+export interface DiscordSheetAbilityRow {
+    name: string;
+    source: string;
+    kind?: DiscordSheetAbilityKind;
+    cost?: string;
+    requirement?: string;
+    description?: string;
+    ultimate: boolean;
+    /** Which tab renders this ability ('abilities' when unclassified). */
+    tab: DiscordSheetAbilityTab;
+}
+
 export interface DiscordSheetData {
     characterId: string;
     view: DiscordSheetView;
@@ -400,6 +421,7 @@ export interface DiscordSheetData {
     hp: { current: number; max: number; ratio: number; color: number };
     classes: DiscordSheetClassRow[];
     skills: DiscordSheetSkillRow[];
+    abilities: DiscordSheetAbilityRow[];
     injuries: { count: number; items: Array<{ name: string; type?: string; effect?: string }> };
     gearCount: number;
 }
@@ -407,7 +429,7 @@ export interface DiscordSheetData {
 export interface DiscordSheetPayload {
     /** Exactly one embed — the current tab. */
     embeds: DiscordSheetEmbed[];
-    /** Row 1: the 7-tab select menu. Row 2: Refresh + context button. */
+    /** Row 1: the 9-tab select menu. Row 2: Refresh + context button. */
     components: DiscordSheetActionRow[];
     /** Structured mirror of everything rendered (keeps internalLevel/tier). */
     data: DiscordSheetData;
@@ -535,6 +557,163 @@ function skillGroupField(
             ? 'OTH · Artisan & Gathering'
             : `${SUB_STAT_ABBREV[subStat]} · ${prettifyLyrianToken(subStat)}`;
     return sheetField(label, codeBlock(lines));
+}
+
+/**
+ * One unlocked ability, resolved by the caller (Chunk A3 handler): the same
+ * set LyrianProgressionService.knownAbilityIds computes for duplicate
+ * refunds — key abilities (+ associated True Abilities), purchased ladder
+ * steps, breakthrough-linked True Abilities, persisted knownSpells.
+ */
+export interface DiscordSheetAbility {
+    /** Display name (catalog name; never empty). */
+    name: string;
+    /** Teaching source — class display name, 'Breakthrough', 'Spellbook'. */
+    source?: string;
+    /** Formatted cost text, e.g. "2 MP 1 AP" or "1 Crafting Dice". */
+    cost?: string;
+    /** Requirement text ('-' / empty reads as none). */
+    requirement?: string;
+    /** Short description (the builder clamps). */
+    description?: string;
+    /** Resolver hint — 'crafting'/'gathering' force crafting-tab routing. */
+    kind?: DiscordSheetAbilityKind;
+    /** Step-7 Ultimate / Secret Art — renders with a ★ marker. */
+    ultimate?: boolean;
+}
+
+/** Resolver provenance hint; the two session kinds force crafting-tab routing. */
+export type DiscordSheetAbilityKind =
+    | 'key'
+    | 'step'
+    | 'spell'
+    | 'ultimate'
+    | 'breakthrough'
+    | 'spellbook'
+    | 'crafting'
+    | 'gathering';
+
+/** Which tab an ability routes to (null = the abilities tab). */
+export type DiscordSheetAbilityTab = 'abilities' | 'crafting' | 'gathering';
+
+/**
+ * Crafting/gathering session vocabulary (RB L1062-1168): Strike Dice,
+ * Node/Lucky Points, Outcrop (gathering) vs Crafting Dice/Points (crafting).
+ * Gathering is checked first — session abilities name both currencies
+ * ("Novice's Perseverance: 1 Strike Dice … crafting skill").
+ */
+const GATHERING_VOCAB = /strike dice|node points|lucky points|outcrop|gathering/i;
+const CRAFTING_VOCAB = /crafting|craft dice|crafting points|\bcraft\b|artifice/i;
+
+export function classifyDiscordSheetAbility(
+    ability: DiscordSheetAbility,
+): DiscordSheetAbilityTab | null {
+    if (ability.kind === 'crafting' || ability.kind === 'gathering') return ability.kind;
+    const text =
+        `${ability.name} ${ability.cost ?? ''} ${ability.requirement ?? ''} ` +
+        `${ability.description ?? ''}`;
+    if (GATHERING_VOCAB.test(text)) return 'gathering';
+    if (CRAFTING_VOCAB.test(text)) return 'crafting';
+    return null;
+}
+
+/** Abilities rendered per source-group field before collapsing to a count. */
+const ABILITIES_PER_FIELD = 8;
+
+/**
+ * One ability line: `Name [cost] ★ — Req: … · description`. Every part is
+ * clamped so a group of 8 stays inside the 1024-char field value even with
+ * fat catalog text.
+ */
+function abilityLine(ability: DiscordSheetAbility, withSource: boolean): string {
+    const source = ability.source?.trim();
+    const head =
+        clamp(ability.name, 36) +
+        (withSource && source ? ` [${clamp(source, 14)}]` : '') +
+        (ability.cost ? ` [${clamp(ability.cost, 18)}]` : '') +
+        (ability.ultimate ? ' ★' : '');
+    const requirement = ability.requirement?.trim() ?? '';
+    const detail = [
+        requirement && requirement !== '-' ? `Req: ${clamp(requirement, 30)}` : null,
+        ability.description?.trim() ? clamp(ability.description.trim(), 44) : null,
+    ].filter((part): part is string => part !== null);
+    return detail.length > 0 ? `${head} — ${detail.join(' · ')}` : head;
+}
+
+/**
+ * One ability group field. Renders at most ABILITIES_PER_FIELD entries; the
+ * rest collapse to a `(+N more)` count line (the skills tab's pattern).
+ */
+function abilityGroupField(
+    label: string,
+    abilities: DiscordSheetAbility[],
+    withSource: boolean,
+): DiscordSheetEmbedField {
+    const lines: string[] = [];
+    let chars = 0;
+    let shown = 0;
+    for (const ability of abilities) {
+        if (shown >= ABILITIES_PER_FIELD) break;
+        const line = abilityLine(ability, withSource);
+        // Reserve room for the code fence + the count line under 1024.
+        if (shown > 0 && chars + line.length + 1 > DISCORD_LIMITS.fieldValue - 24) break;
+        lines.push(line);
+        chars += line.length + 1;
+        shown += 1;
+    }
+    const hidden = abilities.length - shown;
+    if (hidden > 0) lines.push(`(+${hidden} more)`);
+    return sheetField(label, codeBlock(lines));
+}
+
+/**
+ * The abilities tab: every unlocked ability that is NOT a crafting/gathering
+ * session ability, grouped by teaching source (Map insertion order = the
+ * resolver's order). Ultimate entries carry the ★ marker.
+ */
+function abilityTabFields(abilities: DiscordSheetAbility[]): DiscordSheetEmbedField[] {
+    const combat = abilities.filter(
+        (ability) => classifyDiscordSheetAbility(ability) === null,
+    );
+    if (combat.length === 0) {
+        return [sheetField('✨ Abilities', 'No abilities unlocked yet.')];
+    }
+    const groups = new Map<string, DiscordSheetAbility[]>();
+    for (const ability of combat) {
+        const source = ability.source?.trim() || 'Abilities';
+        const group = groups.get(source);
+        if (group) group.push(ability);
+        else groups.set(source, [ability]);
+    }
+    return [...groups].map(([source, group]) =>
+        abilityGroupField(`✨ ${source}`, group, false),
+    );
+}
+
+/**
+ * The crafting tab: crafting/gathering session abilities split into two
+ * fields, each entry tagged with its teaching source (the fields are fixed
+ * labels, so provenance rides the line).
+ */
+function craftingTabFields(abilities: DiscordSheetAbility[]): DiscordSheetEmbedField[] {
+    const crafting: DiscordSheetAbility[] = [];
+    const gathering: DiscordSheetAbility[] = [];
+    for (const ability of abilities) {
+        const tab = classifyDiscordSheetAbility(ability);
+        if (tab === 'crafting') crafting.push(ability);
+        else if (tab === 'gathering') gathering.push(ability);
+    }
+    if (crafting.length === 0 && gathering.length === 0) {
+        return [sheetField('⚒️ Crafting', 'No crafting or gathering abilities yet.')];
+    }
+    const fields: DiscordSheetEmbedField[] = [];
+    if (crafting.length > 0) {
+        fields.push(abilityGroupField(`⚒️ Crafting (${crafting.length})`, crafting, true));
+    }
+    if (gathering.length > 0) {
+        fields.push(abilityGroupField(`⛏️ Gathering (${gathering.length})`, gathering, true));
+    }
+    return fields;
 }
 
 /**
@@ -693,7 +872,7 @@ function bioFields(character: DiscordSheetCharacter): DiscordSheetEmbedField[] {
 }
 
 // ============================================================================
-// COMPONENTS — row 1: the 7-tab select menu; row 2: Refresh + context button
+// COMPONENTS — row 1: the 9-tab select menu; row 2: Refresh + context button
 // ============================================================================
 
 function buildComponents(
@@ -761,13 +940,17 @@ function buildComponents(
 /**
  * Build the Discord character sheet payload for one view. Pure: the result
  * is a deterministic function of (character, derivedStats, classProgress,
- * options) — no clock, no RNG, no I/O beyond the read-only class catalog.
+ * options, abilities) — no clock, no RNG, no I/O beyond the read-only class
+ * catalog. `abilities` is the caller-resolved unlocked set (Chunk A3); the
+ * builder classifies crafting/gathering session abilities to the crafting
+ * tab and groups the rest by source on the abilities tab.
  */
 export function buildDiscordSheetPayload(
     character: DiscordSheetCharacter,
     derivedStats: DiscordSheetDerivedStats = {},
     classProgress: DiscordSheetClassProgress[] = [],
     options: DiscordSheetOptions = {},
+    abilities: DiscordSheetAbility[] = [],
 ): DiscordSheetPayload {
     const view = options.view ?? DISCORD_SHEET_DEFAULT_VIEW;
     if (!isDiscordSheetView(view)) {
@@ -813,6 +996,12 @@ export function buildDiscordSheetPayload(
             }
             break;
         }
+        case 'abilities':
+            fields = abilityTabFields(abilities);
+            break;
+        case 'crafting':
+            fields = craftingTabFields(abilities);
+            break;
         case 'gear':
             fields = [gearField(gear)];
             break;
@@ -860,6 +1049,16 @@ export function buildDiscordSheetPayload(
         },
         classes: classRows,
         skills: skillRows,
+        abilities: abilities.map((ability) => ({
+            name: ability.name,
+            source: ability.source?.trim() || 'Abilities',
+            kind: ability.kind,
+            cost: ability.cost,
+            requirement: ability.requirement,
+            description: ability.description,
+            ultimate: ability.ultimate ?? false,
+            tab: classifyDiscordSheetAbility(ability) ?? 'abilities',
+        })),
         injuries: {
             count: injuries.length,
             items: injuries.map((injury) => ({

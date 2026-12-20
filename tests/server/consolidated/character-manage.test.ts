@@ -979,6 +979,109 @@ describe('character_manage consolidated tool', () => {
             expect(parsed.summary).toContain('Class Level 1/8');
         });
 
+        it('resolves unlocked class abilities onto the abilities + crafting tabs', async () => {
+            const char = await seedSheetCharacter('Ability Hero');
+            const classRepo = new ClassProgressionRepo(db);
+            classRepo.unlockClass({ characterId: char.id, classId: 'alchemist', tier: 1 });
+            for (let step = 1; step <= 5; step += 1) {
+                classRepo.advanceClassStep(char.id, 'alchemist', step, 100);
+            }
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'abilities',
+            }, ctx)).content[0].text);
+            const rows = parsed.discordSheet.data.abilities;
+            // Key ability learned on unlock + the True Ability it grants.
+            expect(rows.some((a: any) => a.name === 'The Alchemist')).toBe(true);
+            expect(rows.some((a: any) => a.name === 'Alchemist Core Crafting')).toBe(true);
+            // Ladder steps 1/3/5 purchased; step 7 (ultimate) not yet.
+            expect(rows.some((a: any) => a.name === 'Throw Potion')).toBe(true);
+            expect(rows.some((a: any) => a.name === 'Doctor Jekyll')).toBe(true);
+            expect(rows.some((a: any) => a.name === 'Light Work')).toBe(true);
+            expect(rows.some((a: any) => a.name === 'Quickdraw Alchemy')).toBe(false);
+            // Every row carries its teaching class.
+            expect(rows.length).toBeGreaterThan(0);
+            expect(rows.every((a: any) => a.source === 'Alchemist')).toBe(true);
+            // The LLM digest mirrors the render.
+            expect(parsed.summary).toContain('Abilities:');
+
+            const fields = parsed.discordSheet.embeds[0].fields
+                .map((f: any) => `${f.name}\n${f.value}`).join('\n');
+            // Non-session abilities render on the abilities tab with costs.
+            expect(fields).toContain('Throw Potion');
+            expect(fields).toContain('1 AP');
+            expect(fields).toContain('Doctor Jekyll');
+
+            // The crafting/gathering subset routes to the crafting tab.
+            const crafting = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'crafting',
+            }, ctx)).content[0].text);
+            const craftingFields = crafting.discordSheet.embeds[0].fields
+                .map((f: any) => `${f.name}\n${f.value}`).join('\n');
+            expect(craftingFields).toContain('The Alchemist');
+            expect(craftingFields).toContain('Alchemist Core Crafting');
+            expect(craftingFields).toContain('Light Work');
+            expect(craftingFields).toContain('Costs 1 Crafting Dice.');
+        });
+
+        it('lists breakthrough-linked abilities under Breakthrough', async () => {
+            const char = await seedSheetCharacter('Sky Hero');
+            new ClassProgressionRepo(db).recordBreakthrough({
+                characterId: char.id, breakthroughId: 'racial-flight',
+            });
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'abilities',
+            }, ctx)).content[0].text);
+            expect(parsed.discordSheet.data.abilities).toContainEqual(
+                expect.objectContaining({
+                    name: 'Flight', source: 'Breakthrough', kind: 'breakthrough',
+                }),
+            );
+            const fields = parsed.discordSheet.embeds[0].fields
+                .map((f: any) => f.value).join('\n');
+            expect(fields).toContain('Flight');
+        });
+
+        it('lists persisted knownSpells under Spellbook', async () => {
+            const legacy = extractJson((await handleCharacterManage({
+                action: 'create',
+                name: 'Spellbook Hero',
+                race: 'Human',
+                class: 'Wizard',
+                level: 3,
+                knownSpells: ['Magic Missile'],
+            }, ctx)).content[0].text);
+
+            const parsed = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: legacy.id, view: 'abilities',
+            }, ctx)).content[0].text);
+            expect(parsed.discordSheet.data.abilities).toContainEqual(
+                expect.objectContaining({
+                    name: 'Magic Missile', source: 'Spellbook', kind: 'spellbook',
+                }),
+            );
+            const fields = parsed.discordSheet.embeds[0].fields
+                .map((f: any) => f.value).join('\n');
+            expect(fields).toContain('Magic Missile');
+        });
+
+        it('says so when nothing is unlocked yet', async () => {
+            const char = await seedSheetCharacter('Fresh Hero');
+
+            const abilities = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'abilities',
+            }, ctx)).content[0].text);
+            expect(abilities.discordSheet.embeds[0].fields[0].value)
+                .toContain('No abilities unlocked yet.');
+
+            const crafting = extractJson((await handleCharacterManage({
+                action: 'discord_sheet', characterId: char.id, view: 'crafting',
+            }, ctx)).content[0].text);
+            expect(crafting.discordSheet.embeds[0].fields[0].value)
+                .toContain('No crafting or gathering abilities yet.');
+        });
+
         it('lists carried gear on the gear tab', async () => {
             const char = await seedSheetCharacter('Gear Hero');
             const now = new Date().toISOString();

@@ -1,9 +1,10 @@
 /**
  * Chunk A1 — Discord character sheet payload builder: contract tests.
- * Covers the 7 tabs, the pinned header, HP-ratio colors, the showAll
+ * Covers the 9 tabs, the pinned header, HP-ratio colors, the showAll
  * toggle, customId round-trip/bounds, sheet-style Class Level display
  * (internalLevel + 1, Mastered = 8/8), the button row (no Private Copy),
- * and every Discord length limit under fat fixtures.
+ * the abilities/crafting tabs (Chunk A3), and every Discord length
+ * limit under fat fixtures.
  */
 import {
     buildDiscordSheetPayload,
@@ -11,11 +12,13 @@ import {
     parseSheetCustomId,
     sheetHpColor,
     isDiscordSheetView,
+    classifyDiscordSheetAbility,
     DISCORD_SHEET_VIEWS,
     DISCORD_SHEET_DEFAULT_VIEW,
     DISCORD_SHEET_COLORS,
     DISCORD_SHEET_VIEW_META,
     DISCORD_LIMITS,
+    type DiscordSheetAbility,
     type DiscordSheetButton,
     type DiscordSheetCharacter,
     type DiscordSheetClassProgress,
@@ -82,13 +85,28 @@ const CLASS_PROGRESS: DiscordSheetClassProgress[] = [
     { classId: 'acolyte', tier: 1, internalLevel: 7, isMastered: true, expSpent: 700 },
 ];
 
+/** Resolved unlocked abilities (Chunk A3) — what the handler feeds in. */
+const ABILITIES: DiscordSheetAbility[] = [
+    // Key abilities (passive, no cost) — Acolyte track.
+    { name: "Acolyte's Journey", source: 'Acolyte', kind: 'key' },
+    // Ladder true abilities with costs.
+    { name: 'Arcane Blast', source: 'Acolyte', kind: 'spell', cost: '3 MP 1 AP', description: 'Heavy attack dealing Arcane damage.' },
+    { name: 'Throw Potion', source: 'Alchemist', kind: 'step', cost: '1 MP', description: 'Throw a potion at a willing ally.' },
+    // Crafting/gathering session abilities — crafting tab.
+    { name: 'Basic Craft', source: 'Alchemist', kind: 'crafting', cost: '1 Crafting Dice', description: 'Add a crafting check to the item.' },
+    { name: 'Basic Strike', source: 'Miner', kind: 'gathering', cost: '1 Strike Dice', description: 'Add a gathering check to the node points.' },
+    // Ultimate (step 7) — abilities tab, ★ marker.
+    { name: 'Secret Art: Entropic Magic Pulse', source: 'Acolyte', kind: 'ultimate', cost: '2 MP', ultimate: true },
+];
+
 function build(
     character: DiscordSheetCharacter = CHARACTER,
     derived: DiscordSheetDerivedStats = DERIVED,
     classProgress: DiscordSheetClassProgress[] = CLASS_PROGRESS,
     options: { view?: DiscordSheetView; showAll?: boolean } = {},
+    abilities: DiscordSheetAbility[] = [],
 ): DiscordSheetPayload {
-    return buildDiscordSheetPayload(character, derived, classProgress, options);
+    return buildDiscordSheetPayload(character, derived, classProgress, options, abilities);
 }
 
 function fieldsOf(payload: DiscordSheetPayload): DiscordSheetEmbedField[] {
@@ -101,6 +119,16 @@ function fieldByName(
 ): DiscordSheetEmbedField {
     const field = fieldsOf(payload).find((f) => f.name === name);
     expect(field, `field ${name} present`).toBeDefined();
+    return field as DiscordSheetEmbedField;
+}
+
+/** Lookup for fields whose names carry rendered counts (e.g. "⚒️ Crafting (3)"). */
+function fieldStartingWith(
+    payload: DiscordSheetPayload,
+    prefix: string,
+): DiscordSheetEmbedField {
+    const field = fieldsOf(payload).find((f) => f.name.startsWith(prefix));
+    expect(field, `field starting with "${prefix}" present`).toBeDefined();
     return field as DiscordSheetEmbedField;
 }
 
@@ -120,12 +148,14 @@ function buttonsOf(payload: DiscordSheetPayload): DiscordSheetButton[] {
 // ============================================================================
 
 describe('DISCORD_SHEET_VIEWS', () => {
-    it('is exactly the 7 approved tabs in select-menu order', () => {
+    it('is exactly the 9 approved tabs in select-menu order', () => {
         expect(DISCORD_SHEET_VIEWS).toEqual([
             'overview',
             'combat',
             'classes',
             'skills',
+            'abilities',
+            'crafting',
             'gear',
             'injuries',
             'bio',
@@ -195,10 +225,10 @@ describe('encodeSheetCustomId / parseSheetCustomId', () => {
     });
 
     it('stays within the 100-char Discord customId limit', () => {
-        // Worst view ('overview') leaves 76 chars for the character id.
-        const maxId = 'a'.repeat(76);
-        expect(encodeSheetCustomId(maxId, 'overview', false).length).toBe(100);
-        expect(() => encodeSheetCustomId('a'.repeat(77), 'overview', false)).toThrow(
+        // Worst view ('abilities', 9 chars) leaves 75 chars for the id.
+        const maxId = 'a'.repeat(75);
+        expect(encodeSheetCustomId(maxId, 'abilities', false).length).toBe(100);
+        expect(() => encodeSheetCustomId('a'.repeat(76), 'abilities', false)).toThrow(
             RangeError,
         );
         // A UUID-shaped id keeps the real payload well under the limit.
@@ -556,14 +586,164 @@ describe('bio tab', () => {
 });
 
 // ============================================================================
+// ABILITIES + CRAFTING TABS (Chunk A3)
+// ============================================================================
+
+describe('classifyDiscordSheetAbility', () => {
+    it('routes Strike Dice / Node / Lucky / Outcrop / gathering text to gathering', () => {
+        expect(
+            classifyDiscordSheetAbility({ name: 'Basic Strike', cost: '1 Strike Dice' }),
+        ).toBe('gathering');
+        expect(
+            classifyDiscordSheetAbility({
+                name: 'Efficient Strike',
+                description: 'Make a gathering check and apply it to NP.',
+            }),
+        ).toBe('gathering');
+    });
+
+    it('routes Crafting Dice / Crafting Points / craft text to crafting', () => {
+        expect(
+            classifyDiscordSheetAbility({ name: 'Basic Craft', cost: '1 Crafting Dice' }),
+        ).toBe('crafting');
+        expect(
+            classifyDiscordSheetAbility({
+                name: 'Alchemist Core Crafting',
+                description: 'Efficient Dilution Cost: 10 Crafting Points.',
+            }),
+        ).toBe('crafting');
+    });
+
+    it('leaves combat/spell/passive abilities unclassified', () => {
+        expect(
+            classifyDiscordSheetAbility({ name: 'Arcane Blast', cost: '3 MP 1 AP' }),
+        ).toBeNull();
+        expect(classifyDiscordSheetAbility({ name: "Acolyte's Journey" })).toBeNull();
+    });
+
+    it('gathering wins when both vocabularies appear (session abilities name both)', () => {
+        expect(
+            classifyDiscordSheetAbility({
+                name: 'Novice Gathering',
+                description: '1 Strike Dice. Crafting skill is not added.',
+            }),
+        ).toBe('gathering');
+    });
+});
+
+describe('abilities tab', () => {
+    it('groups unlocked non-crafting abilities by source with costs', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'abilities' }, ABILITIES);
+        const acolyte = fieldByName(payload, '✨ Acolyte');
+        expect(acolyte.value).toContain("Acolyte's Journey");
+        expect(acolyte.value).toContain('Arcane Blast');
+        expect(acolyte.value).toContain('3 MP 1 AP');
+        expect(acolyte.value).toContain('Heavy attack dealing Arcane damage.');
+        const alchemist = fieldByName(payload, '✨ Alchemist');
+        expect(alchemist.value).toContain('Throw Potion');
+        expect(alchemist.value).toContain('1 MP');
+        // Crafting/gathering abilities route to the crafting tab, not here.
+        expect(acolyte.value).not.toContain('Basic Craft');
+        expect(fieldsOf(payload).find((f) => f.name.includes('Basic Strike'))).toBeUndefined();
+    });
+
+    it('marks the ultimate ability with ★', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'abilities' }, ABILITIES);
+        expect(fieldByName(payload, '✨ Acolyte').value).toContain(
+            'Secret Art: Entropic Magic Pulse [2 MP] ★',
+        );
+    });
+
+    it('says so when the character has no unlocked abilities', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'abilities' }, []);
+        expect(fieldsOf(payload)).toHaveLength(1);
+        expect(fieldByName(payload, '✨ Abilities').value).toContain(
+            'No abilities unlocked yet.',
+        );
+    });
+
+    it('collapses a fat source group to a count line and clamps the field', () => {
+        const fat: DiscordSheetAbility[] = Array.from({ length: 12 }, (_, i) => ({
+            name: `Ability ${i} ${'A'.repeat(40)}`,
+            source: 'Fighter',
+            kind: 'step',
+            cost: '1 MP',
+            description: `${'D'.repeat(120)} tail`,
+        }));
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'abilities' }, fat);
+        const field = fieldByName(payload, '✨ Fighter');
+        expect(field.value).toContain('(+4 more)');
+        expect(field.value.length).toBeLessThanOrEqual(DISCORD_LIMITS.fieldValue);
+    });
+
+    it('mirrors the abilities into structured data', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'abilities' }, ABILITIES);
+        expect(payload.data.abilities).toHaveLength(ABILITIES.length);
+        expect(
+            payload.data.abilities.find((a) => a.name === 'Arcane Blast'),
+        ).toMatchObject({ name: 'Arcane Blast', source: 'Acolyte', ultimate: false });
+        expect(
+            payload.data.abilities.find((a) => a.name === 'Secret Art: Entropic Magic Pulse'),
+        ).toMatchObject({ ultimate: true });
+    });
+});
+
+describe('crafting tab', () => {
+    it('splits crafting and gathering abilities into separate fields', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'crafting' }, ABILITIES);
+        const crafting = fieldStartingWith(payload, '⚒️ Crafting');
+        expect(crafting.value).toContain('Basic Craft');
+        expect(crafting.value).toContain('1 Crafting Dice');
+        expect(crafting.value).toContain('Add a crafting check to the item.');
+        const gathering = fieldStartingWith(payload, '⛏️ Gathering');
+        expect(gathering.value).toContain('Basic Strike');
+        expect(gathering.value).toContain('1 Strike Dice');
+    });
+
+    it('shows the source class on each entry', () => {
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'crafting' }, ABILITIES);
+        expect(fieldStartingWith(payload, '⚒️ Crafting').value).toContain('Alchemist');
+        expect(fieldStartingWith(payload, '⛏️ Gathering').value).toContain('Miner');
+    });
+
+    it('says so when the character has no crafting or gathering abilities', () => {
+        const payload = build(
+            CHARACTER,
+            DERIVED,
+            CLASS_PROGRESS,
+            { view: 'crafting' },
+            [{ name: 'Arcane Blast', source: 'Acolyte', kind: 'spell' }],
+        );
+        expect(fieldByName(payload, '⚒️ Crafting').value).toContain(
+            'No crafting or gathering abilities yet.',
+        );
+        expect(fieldsOf(payload)).toHaveLength(1);
+    });
+
+    it('clamps a fat crafting group', () => {
+        const fat: DiscordSheetAbility[] = Array.from({ length: 15 }, (_, i) => ({
+            name: `Core Crafting ${i} ${'C'.repeat(40)}`,
+            source: 'Blacksmith',
+            kind: 'crafting',
+            description: `${'E'.repeat(160)} tail`,
+        }));
+        const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'crafting' }, fat);
+        const field = fieldStartingWith(payload, '⚒️ Crafting');
+        expect(field.value).toContain('(+7 more)');
+        expect(field.value.length).toBeLessThanOrEqual(DISCORD_LIMITS.fieldValue);
+    });
+});
+
+// ============================================================================
 // COMPONENTS — select menu + button row
 // ============================================================================
 
 describe('components — select menu + button row', () => {
-    it('row 1 is a 7-option select menu bound to the current state', () => {
+    it('row 1 is a 9-option select menu bound to the current state', () => {
         const payload = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view: 'gear' });
         const select = selectMenuOf(payload);
         expect(select.custom_id).toBe(encodeSheetCustomId(CHAR_ID, 'gear', false));
+        expect(select.options).toHaveLength(9);
         expect(select.options.map((o) => o.value)).toEqual([...DISCORD_SHEET_VIEWS]);
         expect(
             select.options.filter((o) => o.default).map((o) => o.value),
@@ -581,7 +761,15 @@ describe('components — select menu + button row', () => {
     });
 
     it('every non-combat, non-skills tab gets Refresh + Combat', () => {
-        const views: DiscordSheetView[] = ['overview', 'classes', 'gear', 'injuries', 'bio'];
+        const views: DiscordSheetView[] = [
+            'overview',
+            'classes',
+            'abilities',
+            'crafting',
+            'gear',
+            'injuries',
+            'bio',
+        ];
         for (const view of views) {
             const buttons = buttonsOf(
                 build(CHARACTER, DERIVED, CLASS_PROGRESS, { view }),
@@ -665,10 +853,20 @@ describe('Discord length limits', () => {
             internalLevel: i % 8,
         }),
     );
+    // Fat ability groups: 30 per source (cap 8 → count lines), fat names,
+    // fat costs and descriptions; ~half route to the crafting tab.
+    const fatAbilities: DiscordSheetAbility[] = Array.from({ length: 60 }, (_, i) => ({
+        name: `Ability ${i} ${'F'.repeat(60)}`,
+        source: i % 2 === 0 ? 'Acolyte' : 'Alchemist',
+        kind: i % 3 === 0 ? 'crafting' : i % 3 === 1 ? 'gathering' : 'step',
+        cost: `${'C'.repeat(40)} MP`,
+        description: `${'D'.repeat(200)} tail`,
+        ultimate: i % 7 === 0,
+    }));
 
     it('clamps title, description, every field, the field count and the embed total', () => {
         for (const view of DISCORD_SHEET_VIEWS) {
-            const payload = build(fatCharacter, DERIVED, fatClasses, { view });
+            const payload = build(fatCharacter, DERIVED, fatClasses, { view }, fatAbilities);
             const embed = payload.embeds[0];
             expect(embed.title!.length).toBeLessThanOrEqual(DISCORD_LIMITS.embedTitle);
             expect(embed.description!.length).toBeLessThanOrEqual(
@@ -714,8 +912,10 @@ describe('purity', () => {
     it('does not mutate its inputs', () => {
         const character = JSON.parse(JSON.stringify(CHARACTER));
         const classProgress = JSON.parse(JSON.stringify(CLASS_PROGRESS));
-        build(character, DERIVED, classProgress, { view: 'skills', showAll: true });
+        const abilities = JSON.parse(JSON.stringify(ABILITIES));
+        build(character, DERIVED, classProgress, { view: 'skills', showAll: true }, abilities);
         expect(character).toEqual(CHARACTER);
         expect(classProgress).toEqual(CLASS_PROGRESS);
+        expect(abilities).toEqual(ABILITIES);
     });
 });
