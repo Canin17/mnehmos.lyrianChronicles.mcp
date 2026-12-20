@@ -2,10 +2,10 @@
   "name": "mnehmos.rpg.mcp",
   "version": "1.0.3",
   "type": "module",
-  "main": "dist/index.js",
+  "main": "dist/src/index.js",
   "bin": {
-    "mnehmos-rpg-mcp": "dist/cli.js",
-    "mnehmos.rpg.mcp": "dist/cli.js"
+    "mnehmos-rpg-mcp": "dist/src/cli.js",
+    "mnehmos.rpg.mcp": "dist/src/cli.js"
   },
   "files": [
     "dist",
@@ -20,7 +20,7 @@
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
     "build": "tsc",
-    "start": "node dist/server/index.js",
+    "start": "node dist/src/server/index.js",
     "build:binaries": "npm run build && node esbuild.config.mjs",
     "open5e:sync-runtime": "node scripts/generate-open5e-runtime-catalog.mjs",
     "lyrian:sync-runtime": "node scripts/generate-lyrian-runtime-catalog.mjs",

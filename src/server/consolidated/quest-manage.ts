@@ -60,8 +60,9 @@ const CreateSchema = z.object({
     rewards: z.object({
         experience: z.number().int().min(0).default(0),
         clim: z.number().int().min(0).default(0),
-        items: z.array(z.string()).default([])
-    }).default({ experience: 0, clim: 0, items: [] }),
+        items: z.array(z.string()).default([]),
+        interludePoints: z.number().int().min(0).default(0)
+    }).default({ experience: 0, clim: 0, items: [], interludePoints: 0 }),
     prerequisites: z.array(z.string()).default([]).describe('Required completed quest IDs'),
     status: z.enum(['available', 'active', 'completed', 'failed']).default('available')
 });
@@ -380,9 +381,12 @@ async function handleComplete(args: z.infer<typeof CompleteSchema>): Promise<obj
     }
 
     // Grant rewards
-    const rewardsGranted: { xp: number; clim: number; items: string[] } = {
+    const rewardsGranted: { xp: number; clim: number; interludePoints: number; items: string[] } = {
         xp: quest.rewards.experience || 0,
         clim: quest.rewards.clim || 0,
+        // Report-only like xp/clim: character-level granting stays with the
+        // existing progression surfaces (add_xp / interlude actions).
+        interludePoints: quest.rewards.interludePoints || 0,
         items: []
     };
 

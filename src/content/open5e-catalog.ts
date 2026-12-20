@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';
+import { resolveRuntimeConfigUrl } from './runtime-config.js';
 
 const AbilityBonusesSchema = z.object({
     str: z.number().int(),
@@ -152,7 +153,7 @@ function matchesRecord(record: { sourceKey: string; contentKey: string; name: st
 export function getOpen5eCatalog(): Open5eCatalog {
     if (catalogCache) return catalogCache;
 
-    const catalogUrl = new URL('../../config/open5e-srd-2014-runtime.json', import.meta.url);
+    const catalogUrl = resolveRuntimeConfigUrl('open5e-srd-2014-runtime.json', import.meta.url);
     const parsed = JSON.parse(readFileSync(catalogUrl, 'utf8'));
     catalogCache = RuntimeCatalogSchema.parse(parsed);
     return catalogCache;

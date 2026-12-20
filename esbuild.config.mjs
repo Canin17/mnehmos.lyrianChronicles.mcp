@@ -389,7 +389,7 @@ async function build() {
         // Bundle with esbuild
         console.log('📦 Bundling with esbuild...');
         await esbuild.build({
-            entryPoints: ['dist/server/index.js'],
+            entryPoints: ['dist/src/server/index.js'],
             bundle: true,
             platform: 'node',
             target: 'node20',

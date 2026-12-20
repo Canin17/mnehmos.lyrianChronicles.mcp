@@ -59,7 +59,7 @@
  *   this module is pure engine.
  */
 
-import { LYRIAN_INJURY_TYPES, type LyrianInjuryType } from '../../schema/character';
+import { LYRIAN_INJURY_TYPES, type LyrianInjuryType } from '../../schema/character.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants

@@ -100,12 +100,12 @@
  *   (the engine counts growthPotionsUsed).
  */
 
-import { roundDown } from './rules-math';
+import { roundDown } from './rules-math.js';
 import {
   resolveSkillCheck,
   type LyrianSkillCheckInput,
   type LyrianSkillCheckResult,
-} from './skill-check';
+} from './skill-check.js';
 
 // ---------------------------------------------------------------------------
 // Land and Property — plot pricing (L1394-1399)

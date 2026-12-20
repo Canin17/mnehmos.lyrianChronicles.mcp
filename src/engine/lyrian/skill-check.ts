@@ -30,7 +30,7 @@ import {
   type LyrianExpertise,
   type LyrianSkillId,
   type LyrianSubStat,
-} from '../../schema/skills';
+} from '../../schema/skills.js';
 import seedrandom from 'seedrandom';
 
 // ---------------------------------------------------------------------------

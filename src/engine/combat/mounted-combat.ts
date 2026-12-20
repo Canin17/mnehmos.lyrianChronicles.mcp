@@ -92,16 +92,16 @@
  *   module is pure engine.
  */
 
-import { computeTurnAngleDeg } from '../lyrian/airships';
-import { roundDown } from '../lyrian/rules-math';
+import { computeTurnAngleDeg } from '../lyrian/airships.js';
+import { roundDown } from '../lyrian/rules-math.js';
 import {
   resolveSkillCheck,
   type LyrianSkillCheckInput,
   type LyrianSkillCheckResult,
-} from '../lyrian/skill-check';
+} from '../lyrian/skill-check.js';
 import seedrandom from 'seedrandom';
-import type { SizeCategory } from '../../schema/encounter';
-import type { LyrianUnitTier } from '../../schema/character';
+import type { SizeCategory } from '../../schema/encounter.js';
+import type { LyrianUnitTier } from '../../schema/character.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants

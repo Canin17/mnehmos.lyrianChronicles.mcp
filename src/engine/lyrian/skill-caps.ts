@@ -34,7 +34,7 @@ import {
   type LyrianExpertise,
   type LyrianSkillCategory,
   type LyrianSkillId,
-} from '../../schema/skills';
+} from '../../schema/skills.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants (rulebook-0.13.3.md)

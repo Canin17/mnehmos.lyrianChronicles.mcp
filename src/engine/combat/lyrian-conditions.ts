@@ -83,9 +83,9 @@
 import {
     resolveLyrianSave,
     type LyrianSaveResult,
-} from '../magic/ability-resolver';
-import type { LyrianModifier } from '../lyrian/rules-math';
-import type { LyrianStatName } from '../lyrian/derived-stats';
+} from '../magic/ability-resolver.js';
+import type { LyrianModifier } from '../lyrian/rules-math.js';
+import type { LyrianStatName } from '../lyrian/derived-stats.js';
 
 // ---------------------------------------------------------------------------
 // Condition ids & canon constants

@@ -124,7 +124,7 @@ describe('currency on entity schemas', () => {
             createdAt: FIXED_TIMESTAMP,
             updatedAt: FIXED_TIMESTAMP,
         });
-        expect(parsed.rewards).toEqual({ experience: 0, clim: 0, items: [] });
+        expect(parsed.rewards).toEqual({ experience: 0, clim: 0, items: [], interludePoints: 0 });
 
         const withClim = QuestSchema.parse({
             id: 'quest-clim-2',

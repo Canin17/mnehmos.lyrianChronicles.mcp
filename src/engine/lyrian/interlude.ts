@@ -80,7 +80,7 @@
  *   both and reports the discarded totals.
  */
 
-import { halve, roundDown } from './rules-math';
+import { halve, roundDown } from './rules-math.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants

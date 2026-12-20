@@ -87,8 +87,8 @@ import seedrandom from 'seedrandom';
 import {
   rollLyrianInjury,
   type LyrianInjuryTableEntry,
-} from '../combat/encounter-conclusion';
-import { applyModifiers, type LyrianModifier } from './rules-math';
+} from '../combat/encounter-conclusion.js';
+import { applyModifiers, type LyrianModifier } from './rules-math.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants

@@ -27,7 +27,7 @@
  *   failPressuredTask takes a reason, so the state records it.
  */
 
-import type { LyrianSkillId } from '../../schema/skills';
+import type { LyrianSkillId } from '../../schema/skills.js';
 
 // ---------------------------------------------------------------------------
 // Types

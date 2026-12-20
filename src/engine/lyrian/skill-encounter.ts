@@ -78,13 +78,13 @@
  *   applied by the engine.
  */
 
-import type { LyrianUnitTier } from '../../schema/character';
+import type { LyrianUnitTier } from '../../schema/character.js';
 import type {
   LyrianExpertise,
   LyrianSkillId,
   LyrianSubStat,
-} from '../../schema/skills';
-import { resolveSkillCheck, type LyrianSkillCheckResult } from './skill-check';
+} from '../../schema/skills.js';
+import { resolveSkillCheck, type LyrianSkillCheckResult } from './skill-check.js';
 import seedrandom from 'seedrandom';
 
 // ---------------------------------------------------------------------------

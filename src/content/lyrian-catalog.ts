@@ -14,6 +14,7 @@ import {
     type LyrianStatBonuses,
     type LyrianTrueAbility,
 } from './lyrian-catalog.schema.js';
+import { resolveRuntimeConfigUrl } from './runtime-config.js';
 
 // Runtime loader + query API for the Lyrian Chronicles v0.13.3 catalog
 // (config/lyrian-v0.13.3-runtime.json, produced by npm run lyrian:sync-runtime).
@@ -88,9 +89,9 @@ function displayName(record: LyrianRecord): string {
 export function getLyrianCatalog(): LyrianRuntimeCatalog {
     if (catalogCache) return catalogCache;
 
-    // Depth-relative URL: resolves to <repo>/config from both src/content/
-    // and compiled dist/content/ (same trick as open5e-catalog.ts).
-    const catalogUrl = new URL('../../config/lyrian-v0.13.3-runtime.json', import.meta.url);
+    // Depth-relative resolution: <repo>/config from src/content/ and any
+    // compiled dist depth (see runtime-config.ts).
+    const catalogUrl = resolveRuntimeConfigUrl('lyrian-v0.13.3-runtime.json', import.meta.url);
     const parsed = JSON.parse(readFileSync(catalogUrl, 'utf8'));
     catalogCache = LyrianRuntimeCatalogSchema.parse(parsed);
     return catalogCache;

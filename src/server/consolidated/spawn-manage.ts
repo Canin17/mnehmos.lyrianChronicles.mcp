@@ -1191,7 +1191,7 @@ const LYRIAN_ENEMY_RACE_BY_CATEGORY: Record<LyrianEnemyCategory, string> = {
  * round-trips with zero 5e data. HP/mana carry the derived maxima; the
  * persisted sheet carries mainStats/subStats/unitTier/clim.
  */
-function buildLyrianEnemyCharacter(data: {
+export function buildLyrianEnemyCharacter(data: {
     id: string;
     name: string;
     generated: LyrianGeneratedEnemy;

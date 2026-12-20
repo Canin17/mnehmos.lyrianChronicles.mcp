@@ -22,11 +22,13 @@
     "allowSyntheticDefaultImports": true
   },
   "include": [
-    "src/**/*"
+    "src/**/*",
+    "scripts/seed-fort-caen.ts"
   ],
+  "rootDir": ".",
   "exclude": [
     "node_modules",
     "dist",
-    "tests",
+    "tests"
   ]
 }

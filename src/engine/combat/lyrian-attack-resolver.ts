@@ -117,9 +117,9 @@
  */
 
 import seedrandom from 'seedrandom';
-import { isTrueDamage, matchesDamageType } from '../../schema/damage';
-import { applyModifiers, halve, roundDown, type LyrianModifier } from '../lyrian/rules-math';
-import type { LyrianAttackType } from '../lyrian/weapons';
+import { isTrueDamage, matchesDamageType } from '../../schema/damage.js';
+import { applyModifiers, halve, roundDown, type LyrianModifier } from '../lyrian/rules-math.js';
+import type { LyrianAttackType } from '../lyrian/weapons.js';
 
 // ---------------------------------------------------------------------------
 // Types

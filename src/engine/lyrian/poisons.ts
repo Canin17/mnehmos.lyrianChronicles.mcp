@@ -38,7 +38,7 @@
  *   caller's concern; the engine tracks charges, duration and targets only.
  */
 
-import { getWeaponGroupProfile, type LyrianWeaponGroupId } from './weapons';
+import { getWeaponGroupProfile, type LyrianWeaponGroupId } from './weapons.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants

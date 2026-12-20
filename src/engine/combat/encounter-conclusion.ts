@@ -92,7 +92,7 @@ import {
     LYRIAN_INJURY_TYPES,
     type LyrianInjuryType,
     type LyrianUnitTier,
-} from '../../schema/character';
+} from '../../schema/character.js';
 
 // ---------------------------------------------------------------------------
 // Canon constants

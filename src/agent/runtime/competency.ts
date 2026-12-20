@@ -2,6 +2,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { z } from 'zod';
 import { isProModel } from '../../schema/agent.js';
+import { resolveRuntimeConfigUrl } from '../../content/runtime-config.js';
 
 export const ReasoningEffortSchema = z.enum(['low', 'medium', 'high', 'xhigh']);
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
@@ -61,7 +62,7 @@ export interface ResolvedCompetency extends CompetencyLadderEntry {
     source: CompetencySource;
 }
 
-const LADDER_PATH = fileURLToPath(new URL('../../../config/competency-ladder.json', import.meta.url));
+const LADDER_PATH = fileURLToPath(resolveRuntimeConfigUrl('competency-ladder.json', import.meta.url));
 
 function assertNoProModel(model: string): void {
     if (isProModel(model)) {
