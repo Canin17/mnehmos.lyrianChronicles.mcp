@@ -17,6 +17,7 @@ import {
 } from '../../src/server/consolidated/gathering-manage.js';
 import { getDb } from '../../src/storage/index.js';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
+import { CraftingRepository } from '../../src/storage/repos/crafting.repo.js';
 import {
     OutcropRepository,
     migrateOutcropTables,
@@ -584,6 +585,92 @@ describe('gathering_manage consolidated tool', () => {
                 action: 'start_session', outcropId, characterId: 'nope',
             }, ctx));
             expect(noChar.message).toContain('Character not found');
+        });
+    });
+
+    // H2-2: settle computed the declared rewards but persisted nothing —
+    // the yield units never reached the material pool and the Explosive
+    // Node injury never reached the character sheet.
+    describe('settle pays its declared rewards (H2-2)', () => {
+        it('credits the cleared yields to the gatherer material pool', async () => {
+            // T1 Easy, Normal variation: HP 2, NP 40, LP 5, yields 500/250.
+            const gen = parseResult(await handleGatheringManage({
+                action: 'generate_outcrop', tier: 1, difficulty: 'easy',
+                variationRoll: 10, rollOverride: [2, 40, 5],
+            }, ctx));
+            expect(gen.success).toBe(true);
+            const johnId = createCharacter('John Mining', { mining: 5 });
+
+            const start = parseResult(await handleGatheringManage({
+                action: 'start_session', outcropId: gen.outcrop.id, characterId: johnId,
+            }, ctx));
+            expect(start.success).toBe(true);
+
+            // Clear both pools: three basic strikes (10 + 5 mining = 15 NP
+            // each) then Novice's Perseverance (2d10 keep highest, no
+            // gathering skill) for the LP requirement.
+            for (let i = 0; i < 3; i += 1) {
+                await handleGatheringManage({
+                    action: 'strike', sessionId: start.session.id,
+                    strikeAction: 'basic_strike', rollOverride: 10,
+                }, ctx);
+            }
+            const perseverance = parseResult(await handleGatheringManage({
+                action: 'strike', sessionId: start.session.id,
+                strikeAction: 'novices_perseverance', target: 'lp', rollOverride: [10, 10],
+            }, ctx));
+            expect(perseverance.success).toBe(true);
+
+            const settle = parseResult(await handleGatheringManage({
+                action: 'settle', sessionId: start.session.id,
+            }, ctx));
+            expect(settle.npCleared).toBe(true);
+            expect(settle.lpCleared).toBe(true);
+            expect(settle.yields.normalYieldUnits).toBe(500);
+            expect(settle.yields.luckyYieldUnits).toBe(250);
+
+            // The settlement's declared rewards are paid for real: mining
+            // cleared the node, so the ore units land in the T1 pool.
+            expect(settle.materialsCredited).toEqual([
+                { materialType: 'ore', tier: 't1', units: 500, kind: 'normal' },
+                { materialType: 'ore', tier: 't1', units: 250, kind: 'lucky' },
+            ]);
+            const craftingRepo = new CraftingRepository(getDb());
+            const pool = craftingRepo.getMaterialPool(johnId, 'ore', 't1');
+            expect(pool).toHaveLength(1);
+            expect(pool[0].units).toBe(750);
+        });
+
+        it('persists the Explosive Node injury onto the character sheet', async () => {
+            // Explosive variation (roll 1): uncleared NP → the rock explodes.
+            const gen = parseResult(await handleGatheringManage({
+                action: 'generate_outcrop', tier: 1, difficulty: 'safe',
+                variationRoll: 1, rollOverride: [2, 20, 0],
+            }, ctx));
+            const johnId = createCharacter('John Mining', { mining: 5 });
+            const start = parseResult(await handleGatheringManage({
+                action: 'start_session', outcropId: gen.outcrop.id, characterId: johnId,
+            }, ctx));
+
+            // No strikes: NP 0 < 20 → the injury roll fires. Face 6 = Head.
+            const settle = parseResult(await handleGatheringManage({
+                action: 'settle', sessionId: start.session.id, rollOverride: 6,
+            }, ctx));
+            expect(settle.npCleared).toBe(false);
+            expect(settle.explosionInjury).toMatchObject({
+                roll: 6, type: 'head', name: 'Head Injury',
+            });
+            // Uncleared NP pays no yield.
+            expect(settle.materialsCredited).toEqual([]);
+            expect(settle.injuryPersisted).toEqual({ type: 'head', name: 'Head Injury' });
+
+            const charRepo = new CharacterRepository(getDb());
+            const injuries = charRepo.findById(johnId)!.injuries ?? [];
+            expect(injuries).toHaveLength(1);
+            expect(injuries[0]).toMatchObject({ type: 'head', name: 'Head Injury' });
+            expect(injuries[0].id).toMatch(
+                /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+            );
         });
     });
 });

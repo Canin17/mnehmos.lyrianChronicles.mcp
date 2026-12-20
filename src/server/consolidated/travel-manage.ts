@@ -11,6 +11,8 @@ import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { PartyRepository } from '../../storage/repos/party.repo.js';
 import { CorpseRepository } from '../../storage/repos/corpse.repo.js';
+import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
+import { ItemRepository } from '../../storage/repos/item.repo.js';
 import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { PoiRepository } from '../../storage/repos/poi.repo.js';
 import { SessionContext } from '../types.js';
@@ -57,6 +59,8 @@ function ensureDb() {
         charRepo: new CharacterRepository(db),
         partyRepo: new PartyRepository(db),
         corpseRepo: new CorpseRepository(db),
+        inventoryRepo: new InventoryRepository(db),
+        itemRepo: new ItemRepository(db),
         spatialRepo: new SpatialRepository(db),
         poiRepo: new PoiRepository(db)
     };
@@ -504,7 +508,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
         };
     }
 
-    const { corpseRepo, charRepo, partyRepo } = ensureDb();
+    const { corpseRepo, charRepo, partyRepo, inventoryRepo, itemRepo } = ensureDb();
 
     // Get corpses from encounter
     const corpses = corpseRepo.findByEncounterId(input.encounterId);
@@ -520,20 +524,36 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
     }
 
     // Collect all loot
-    const allItems: string[] = [];
+    // H2-1: corpse items are collected for real via lootAll (which marks the
+    // corpse_inventory rows — and, once the last item leaves, the corpse
+    // itself — looted). Transfer happens in the distribution phase below,
+    // which decides the recipients, so an even split is real too.
+    const lootedRefs: Array<{ itemId: string; quantity: number }> = [];
     let totalClim = 0;
     const harvestedMaterials: string[] = [];
     let corpsesLooted = 0;
 
     // Determine looter ID
     const looterId = input.looterId || (input.partyId ? partyRepo.getPartyWithMembers(input.partyId)?.members?.[0]?.character.id : undefined);
+    // Even distribution credits each member in the distribution phase; every
+    // other mode credits the looter at loot time (H2-1).
+    const evenSplit = Boolean(input.distributeEvenly && input.partyId);
 
     for (const corpse of corpses) {
         if (corpse.looted) continue;
 
-        // Loot currency using proper method
+        if (input.includeItems !== false) {
+            const lootedItems = corpseRepo.lootAll(corpse.id, looterId ?? '', false);
+            for (const item of lootedItems) {
+                lootedRefs.push({ itemId: item.itemId, quantity: item.quantity });
+            }
+        }
+
+        // Loot currency using proper method — transferToLooter=true credits
+        // the looter for real; the even split defers to the per-member
+        // distribution below.
         if (input.includeCurrency && looterId) {
-            const currencyResult = corpseRepo.lootCurrency(corpse.id, looterId, false);
+            const currencyResult = corpseRepo.lootCurrency(corpse.id, looterId, !evenSplit);
             if (currencyResult.success) {
                 totalClim += currencyResult.currency.clim;
             }
@@ -544,52 +564,68 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
             harvestedMaterials.push(...corpse.harvestableResources.map(r => r.resourceType));
         }
 
+        // H2-1e: persist the looted flag once nothing is left to take —
+        // lootItem flips it when the last item leaves, but a currency-only
+        // corpse has no items to trigger it, so a re-run would otherwise
+        // reprocess the same corpse forever.
+        const post = corpseRepo.findById(corpse.id);
+        if (post && !post.looted && corpseRepo.getAvailableLoot(corpse.id).length === 0) {
+            corpseRepo.markLooted(corpse.id);
+        }
+
         corpsesLooted++;
     }
 
-    // Distribute loot
-    const distributions: Array<{ characterId: string; characterName: string; items: string[]; clim?: number }> = [];
+    const totalItems = lootedRefs.reduce((sum, ref) => sum + ref.quantity, 0);
 
-    if (input.distributeEvenly && input.partyId) {
-        const party = partyRepo.getPartyWithMembers(input.partyId);
+    // Distribute loot
+    // H2-1: the old `inventory` pseudo-column write was stripped by
+    // CharacterSchema.parse (no such column on characters), so nothing
+    // persisted. Items and Clim now move through the InventoryRepository.
+    const distributions: Array<{ characterId: string; characterName: string; items: string[]; clim?: number }> = [];
+    const describeItem = (ref: { itemId: string; quantity: number }): string => {
+        const name = itemRepo.findById(ref.itemId)?.name ?? ref.itemId;
+        return ref.quantity > 1 ? `${ref.quantity}x ${name}` : name;
+    };
+
+    if (evenSplit) {
+        const party = partyRepo.getPartyWithMembers(input.partyId!);
         if (party && party.members) {
             const memberCount = party.members.length;
-            const itemsPerMember = Math.ceil(allItems.length / memberCount);
+            const itemsPerMember = Math.ceil(lootedRefs.length / memberCount);
             const climPerMember = Math.floor(totalClim / memberCount);
 
             for (let i = 0; i < party.members.length; i++) {
                 const member = party.members[i];
-                const memberItems = allItems.splice(0, itemsPerMember);
+                const memberItems = lootedRefs.splice(0, itemsPerMember);
 
-                // Add items to character inventory
-                const char = charRepo.findById(member.character.id);
-                if (char) {
-                    const currentInventory = (char as any).inventory || [];
-                    charRepo.update(member.character.id, {
-                        inventory: [...currentInventory, ...memberItems]
-                    } as any);
+                // Grant the member's share for real.
+                for (const ref of memberItems) {
+                    inventoryRepo.addItem(member.character.id, ref.itemId, ref.quantity);
                 }
+                inventoryRepo.addCurrency(member.character.id, { clim: climPerMember });
 
                 distributions.push({
                     characterId: member.character.id,
                     characterName: member.character.name,
-                    items: memberItems,
+                    items: memberItems.map(describeItem),
                     clim: climPerMember
                 });
             }
         }
-    } else if (input.looterId) {
-        const looter = charRepo.findById(input.looterId);
+    } else if (looterId) {
+        const looter = charRepo.findById(looterId);
         if (looter) {
-            const currentInventory = (looter as any).inventory || [];
-            charRepo.update(input.looterId, {
-                inventory: [...currentInventory, ...allItems]
-            } as any);
+            // The single looter's Clim was already credited by
+            // lootCurrency(transferToLooter=true) above.
+            for (const ref of lootedRefs) {
+                inventoryRepo.addItem(looterId, ref.itemId, ref.quantity);
+            }
 
             distributions.push({
-                characterId: input.looterId,
+                characterId: looterId,
                 characterName: looter.name,
-                items: allItems,
+                items: lootedRefs.map(describeItem),
                 clim: totalClim
             });
         }
@@ -598,7 +634,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
     let output = RichFormatter.header('Loot Collected', '💰');
     output += RichFormatter.keyValue({
         'Corpses Looted': corpsesLooted,
-        'Total Items': allItems.length,
+        'Total Items': totalItems,
         'Clim': totalClim
     });
 
@@ -626,7 +662,7 @@ async function handleLoot(input: TravelManageInput, _ctx: SessionContext): Promi
         actionType: 'loot',
         encounterId: input.encounterId,
         corpsesLooted,
-        totalItems: allItems.length,
+        totalItems,
         currency: { clim: totalClim },
         distributions,
         harvestedMaterials
@@ -661,14 +697,19 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
         };
     }
 
-    // Check if any member is in combat
+    // Check if any member is in combat.
+    // H1-3: party_members columns are snake_case (migrations.ts) — the
+    // camelCase query raised "no such column: characterId" and the
+    // swallow-everything catch let rests slip through mid-encounter. Only a
+    // missing table (pre-migration DB) skips the gate now; real SQL errors
+    // surface.
     try {
         const inCombat = db.prepare(`
             SELECT e.id FROM encounters e
             JOIN json_each(e.tokens) t ON 1=1
             WHERE e.status = 'active'
             AND json_extract(t.value, '$.id') IN (
-                SELECT characterId FROM party_members WHERE partyId = ?
+                SELECT character_id FROM party_members WHERE party_id = ?
             )
         `).get(input.partyId);
 
@@ -681,8 +722,10 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
                 }]
             };
         }
-    } catch {
-        // Tables might not exist, continue
+    } catch (err) {
+        if (!/no such table/i.test(String((err as Error).message))) {
+            throw err;
+        }
     }
 
     const restResults: Array<{
@@ -830,13 +873,14 @@ export const TravelManageTool = {
 
 💰 POST-COMBAT LOOT:
 After combat ends, use loot action to:
-- Collect all items from corpses in encounter
+- Collect all items from corpses in encounter (granted to the looter/party inventory)
 - distributeEvenly: true spreads Clim/items across party
-- Auto-removes looted corpses
+- Looted corpses are flagged, so a re-run skips them
 
 ⏰ PARTY REST:
 - Long rest (8h): Full HP + spell-slot recovery
 - Short rest (1h): CON modifier healing per member (hit dice removed in P12.4)
+- Blocked while any member is in an active encounter (the party combat gate)
 
 🔄 TYPICAL FLOW:
 combat_manage (end) → travel_manage (loot) → travel_manage (rest) → travel_manage (travel)

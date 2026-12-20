@@ -27,15 +27,19 @@
  */
 
 import { z } from 'zod';
+import { randomUUID } from 'crypto';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { OutcropRepository } from '../../storage/repos/outcrop.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { CraftingRepository } from '../../storage/repos/crafting.repo.js';
 import { getDb } from '../../storage/index.js';
 import { atomic } from '../../storage/unit-of-work.js';
 import { withErrorFlag } from '../../utils/tool-response.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
-import { LYRIAN_GATHERING_SKILLS } from '../../schema/skills.js';
+import { LYRIAN_GATHERING_SKILLS, type LyrianGatheringSkill } from '../../schema/skills.js';
+import type { LyrianInjury } from '../../schema/character.js';
+import type { LyrianMaterialCategory } from '../../engine/lyrian/crafting.js';
 import {
     LYRIAN_GATHERING_ACTIONS,
     LYRIAN_OUTCROP_NODE_LISTINGS,
@@ -65,6 +69,17 @@ const OutcropDifficultyEnum = z.enum(
 const StrikeActionEnum = z.enum(
     Object.keys(LYRIAN_GATHERING_ACTIONS) as [StrikeActionId, ...StrikeActionId[]]
 );
+
+// H2-2: the material category a settlement pays follows the gathering skill
+// that cleared the node (tier meta notes: mining -> Iron/Tamahagane,
+// woodcutting -> Pine/Maple, plant gathering -> herbs/alchemy units, trapping
+// -> leather). The session stores the skill VALUE, not its id — see settle.
+const GATHERING_SKILL_MATERIAL: Record<LyrianGatheringSkill, LyrianMaterialCategory> = {
+    mining: 'ore',
+    woodcutting: 'wood',
+    plant_gathering: 'botany',
+    trapping: 'hunter',
+};
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION SCHEMAS
@@ -118,6 +133,7 @@ const StrikeSchema = z.object({
 const SettleSchema = z.object({
     action: z.literal('settle'),
     sessionId: z.string().min(1),
+    gatheringSkillId: z.enum(LYRIAN_GATHERING_SKILLS).optional().describe('Gathering skill that cleared the node (selects the paid material category); derived from the gatherer sheet when omitted'),
     seed: z.string().optional().describe('Deterministic RNG seed for the Explosive injury roll'),
     rollOverride: z.number().optional().describe('Deterministic 1d10 face for the Explosive Node injury roll'),
 });
@@ -131,6 +147,7 @@ function ensureDb() {
     return {
         outcropRepo: new OutcropRepository(db),
         charRepo: new CharacterRepository(db),
+        craftingRepo: new CraftingRepository(db),
     };
 }
 
@@ -345,7 +362,7 @@ const definitions: Record<GatheringAction, ActionDefinition> = {
         schema: SettleSchema,
         aliases: ['finalize', 'end_session'],
         handler: async (params: z.infer<typeof SettleSchema>) => {
-            const { outcropRepo } = ensureDb();
+            const { outcropRepo, charRepo, craftingRepo } = ensureDb();
             const record = outcropRepo.getSession(params.sessionId);
             if (!record) {
                 throw new Error(`Gathering session not found: ${params.sessionId}`);
@@ -364,6 +381,53 @@ const definitions: Record<GatheringAction, ActionDefinition> = {
             // the same unit of work as the settled session.
             const outcrop = outcropRepo.saveOutcrop(record.outcropId, result.outcropAfter);
 
+            // H2-2: the settlement's declared rewards are paid for real. The
+            // yield units go to the gatherer's material pool — the same
+            // CraftingRepository stacks the crafting tools use — tiered by
+            // the outcrop tier.
+            const gatherer = charRepo.findById(record.characterId);
+            // The session stores the gathering skill VALUE, not its id, so
+            // the id is declared at settle (as at start) or derived from the
+            // gatherer's sheet when exactly one gathering skill is trained;
+            // 'mining' is the start_session default.
+            const trainedSkills = LYRIAN_GATHERING_SKILLS.filter(
+                skill => (gatherer?.skills?.[skill] ?? 0) > 0
+            );
+            const gatheringSkillId: LyrianGatheringSkill = params.gatheringSkillId
+                ?? (trainedSkills.length === 1 ? trainedSkills[0] : 'mining');
+            const materialType = GATHERING_SKILL_MATERIAL[gatheringSkillId];
+            const materialTier = outcrop.state.tier === 2 ? 't2' : 't1';
+
+            const materialsCredited: Array<{
+                materialType: string; tier: string; units: number; kind: 'normal' | 'lucky';
+            }> = [];
+            for (const [units, kind] of [
+                [result.yields.normalYieldUnits, 'normal'],
+                [result.yields.luckyYieldUnits, 'lucky'],
+            ] as const) {
+                if (units > 0) {
+                    craftingRepo.adjustMaterial(record.characterId, materialType, units, materialTier);
+                    materialsCredited.push({ materialType, tier: materialTier, units, kind });
+                }
+            }
+
+            // Explosive Node: "the rock explodes and you are inflicted by an
+            // injury" — onto the gatherer's sheet (the combat-manage conclude
+            // pattern: fresh guid, canonical type/name/effect).
+            let injuryPersisted: { type: LyrianInjury['type']; name: string } | null = null;
+            if (result.explosionInjury && gatherer) {
+                const newInjury: LyrianInjury = {
+                    id: randomUUID(),
+                    type: result.explosionInjury.type,
+                    name: result.explosionInjury.name,
+                    effect: result.explosionInjury.effect,
+                };
+                charRepo.update(record.characterId, {
+                    injuries: [...(gatherer.injuries ?? []), newInjury],
+                });
+                injuryPersisted = { type: newInjury.type, name: newInjury.name };
+            }
+
             return {
                 success: true,
                 actionType: 'settle',
@@ -372,12 +436,20 @@ const definitions: Record<GatheringAction, ActionDefinition> = {
                 npCleared: result.npCleared,
                 lpCleared: result.lpCleared,
                 yields: result.yields,
+                materialsCredited,
                 explosionInjury: result.explosionInjury,
+                injuryPersisted,
                 hazardDamageTaken: result.hazardDamageTaken,
                 breakdown: result.breakdown,
                 message: `Settled: normal yield ${result.yields.normalYieldUnits} units, ` +
                     `lucky yield ${result.yields.luckyYieldUnits} units ` +
                     `(${result.yields.rareYieldMaterialCount} rare material(s)); ` +
+                    (materialsCredited.length > 0
+                        ? `credited ${materialsCredited.map(m => `${m.units} ${m.materialType} units (${m.tier})`).join(' + ')} to the material pool; `
+                        : '') +
+                    (injuryPersisted
+                        ? `${injuryPersisted.name} persisted to the character sheet; `
+                        : '') +
                     `outcrop HP now ${outcrop.state.remainingHp}/${outcrop.state.hp}.`,
             };
         },
@@ -413,8 +485,11 @@ export const GatheringManageDescription = `Manage Lyrian Chronicles v0.13.3 gath
    - iron_focus (once, 1 die + 5 LP): check to NP, then +5 to all checks for
      the rest of the session
 4. settle - NP cleared pays the Yield; LP cleared adds the Lucky Yield (variation
-   modifiers apply: Barren/Alloy/Rich/Deep); the outcrop loses 1 HP per attempt
-   and can no longer be gathered from at 0 HP (L1098)
+   modifiers apply: Barren/Alloy/Rich/Deep); the paid units are credited to the
+   gatherer's material pool (category follows the gathering skill, tier follows
+   the outcrop) and an Explosive Node injury persists to the character sheet;
+   the outcrop loses 1 HP per attempt and can no longer be gathered from at 0
+   HP (L1098)
 5. get_outcrop / list_outcrops - read persisted outcrops (HP, NP/LP, variation,
    who gathered today)
 6. reset_day - a new day clears the once-per-day gatherer lock
@@ -488,11 +563,16 @@ async function routeGathering(args: unknown): Promise<McpResponse> {
             'Hazard damage': parsed.hazardDamageTaken,
             'Normal yield': `${parsed.yields.normalYieldUnits} units`,
             'Lucky yield': `${parsed.yields.luckyYieldUnits} units (${parsed.yields.rareYieldMaterialCount} rare material(s))`,
+            'Materials credited': parsed.materialsCredited?.length
+                ? parsed.materialsCredited.map((m: { materialType: string; tier: string; units: number; kind: string }) =>
+                    `${m.units} ${m.materialType} (${m.tier}, ${m.kind} yield)`).join(', ')
+                : '—',
             'Outcrop HP': `${parsed.outcrop.state.remainingHp} / ${parsed.outcrop.state.hp} (${parsed.outcrop.status})`,
         });
         if (parsed.explosionInjury) {
             output += RichFormatter.alert(
-                `Explosive Node: the rock explodes — ${parsed.explosionInjury.name}.`, 'warning');
+                `Explosive Node: the rock explodes — ${parsed.explosionInjury.name}.` +
+                (parsed.injuryPersisted ? ' Injury persisted to the character sheet.' : ''), 'warning');
         }
         if (parsed.breakdown?.length) {
             output += '\n**Breakdown:**\n';

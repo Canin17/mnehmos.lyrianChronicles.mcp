@@ -582,3 +582,35 @@ describe('corpse_manage Clim currency looting', () => {
         expect(charRepo.findById(looter.id)!.currency.clim).toBe(15);
     });
 });
+
+// ---------------------------------------------------------------------------
+// LOOTED-FLAG PERSISTENCE (H2-1e) — travel_manage loot re-runs
+// ---------------------------------------------------------------------------
+
+describe('corpse looted-flag persistence (H2-1e)', () => {
+
+    test('M1 - markLooted flags a stripped corpse so a loot re-run skips it', () => {
+        const corpse = createCorpse('Dead Goblin', []);
+        setCorpseCurrency(corpse.id, 10);
+        // A currency-only corpse never passes through lootItem, so the
+        // looted flag only lands via markLooted.
+        expect(corpseRepo.findById(corpse.id)!.looted).toBe(false);
+
+        corpseRepo.markLooted(corpse.id);
+
+        expect(corpseRepo.findById(corpse.id)!.looted).toBe(true);
+    });
+
+    test('M2 - lootAll flips the looted flag when the last item leaves', () => {
+        const looter = createLyrianHunter();
+        const corpse = createCorpse('Dead Goblin', []);
+        const swordId = createItem('Rusty Sword');
+        corpseRepo.addToCorpseInventory(corpse.id, swordId, 1);
+
+        const looted = corpseRepo.lootAll(corpse.id, looter.id, false);
+        expect(looted).toHaveLength(1);
+        expect(looted[0].transferred).toBe(false);
+        expect(corpseRepo.getAvailableLoot(corpse.id)).toHaveLength(0);
+        expect(corpseRepo.findById(corpse.id)!.looted).toBe(true);
+    });
+});

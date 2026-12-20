@@ -354,6 +354,20 @@ export class CorpseRepository {
     }
 
     /**
+     * Mark a corpse fully looted (H2-1e). lootItem flips `looted` when the
+     * last corpse_inventory item leaves, but a corpse that carried currency
+     * only never passes through that path — travel_manage loot calls this
+     * once nothing is left to take, so a re-run skips the corpse instead of
+     * reprocessing it.
+     */
+    markLooted(corpseId: string): void {
+        const now = new Date().toISOString();
+        this.db.prepare(`
+            UPDATE corpses SET looted = 1, updated_at = ? WHERE id = ?
+        `).run(now, corpseId);
+    }
+
+    /**
      * Generate loot for a corpse based on creature type
      */
     generateLoot(corpseId: string, creatureType: string, cr?: number): {

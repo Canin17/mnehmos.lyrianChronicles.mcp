@@ -7,6 +7,8 @@ import { handleTravelManage, TravelManageTool } from '../../../src/server/consol
 import { getDb, closeDb } from '../../../src/storage/index.js';
 import { PartyRepository } from '../../../src/storage/repos/party.repo.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
+import { CorpseRepository } from '../../../src/storage/repos/corpse.repo.js';
+import { InventoryRepository } from '../../../src/storage/repos/inventory.repo.js';
 import { randomUUID } from 'crypto';
 
 process.env.NODE_ENV = 'test';
@@ -26,6 +28,17 @@ function parseResult(result: { content: Array<{ type: string; text: string }> })
         // Not valid JSON
     }
     return { error: 'parse_failed', rawText: text };
+}
+
+/** Insert an item directly (the corpse_inventory/inventory_items FK needs the items row). */
+function insertItem(name: string): string {
+    const itemId = randomUUID();
+    const nowIso = new Date().toISOString();
+    getDb().prepare(`
+        INSERT INTO items (id, name, description, type, weight, value, created_at, updated_at)
+        VALUES (?, ?, '', 'misc', 1, 10, ?, ?)
+    `).run(itemId, name, nowIso, nowIso);
+    return itemId;
 }
 
 describe('travel_manage consolidated tool', () => {
@@ -508,6 +521,170 @@ describe('travel_manage consolidated tool', () => {
 
             const text = result.content[0].text;
             expect(text).toContain('<!-- TRAVEL_MANAGE_JSON');
+        });
+    });
+
+    // H1-3: the rest combat gate queried camelCase party_members columns
+    // (characterId/partyId) and swallowed the resulting SQL error, so the
+    // gate never fired. The real columns are snake_case.
+    describe('rest party combat gate (H1-3)', () => {
+        function insertEncounter(status: string, memberIds: string[]): string {
+            const id = randomUUID();
+            const nowIso = new Date().toISOString();
+            getDb().prepare(`
+                INSERT INTO encounters (id, tokens, round, active_token_id, status, created_at, updated_at)
+                VALUES (?, ?, 1, NULL, ?, ?, ?)
+            `).run(id, JSON.stringify(memberIds.map(memberId => ({ id: memberId }))), status, nowIso, nowIso);
+            return id;
+        }
+
+        it('blocks rest while a party member is in an active encounter', async () => {
+            insertEncounter('active', [testCharacterId]);
+
+            const data = parseResult(await handleTravelManage({
+                action: 'rest',
+                partyId: testPartyId,
+                restType: 'long'
+            }, ctx));
+
+            expect(data.error).toBe(true);
+            expect(data.message).toBe('In combat');
+        });
+
+        it('allows rest once the encounter is completed', async () => {
+            insertEncounter('completed', [testCharacterId]);
+
+            const data = parseResult(await handleTravelManage({
+                action: 'rest',
+                partyId: testPartyId,
+                restType: 'long'
+            }, ctx));
+
+            expect(data.success).toBe(true);
+        });
+
+        it('surfaces real SQL errors instead of swallowing them', async () => {
+            // Invalid tokens JSON is a genuine query error — the old
+            // swallow-everything catch let the rest slip through.
+            const nowIso = new Date().toISOString();
+            getDb().prepare(`
+                INSERT INTO encounters (id, tokens, round, active_token_id, status, created_at, updated_at)
+                VALUES (?, 'not-json', 1, NULL, 'active', ?, ?)
+            `).run(randomUUID(), nowIso, nowIso);
+
+            await expect(handleTravelManage({
+                action: 'rest',
+                partyId: testPartyId,
+                restType: 'long'
+            }, ctx)).rejects.toThrow();
+        });
+
+        it('tolerates a database without the encounters table', async () => {
+            getDb().exec('DROP TABLE encounters');
+
+            const data = parseResult(await handleTravelManage({
+                action: 'rest',
+                partyId: testPartyId,
+                restType: 'long'
+            }, ctx));
+
+            expect(data.success).toBe(true);
+        });
+    });
+
+    // H2-1: loot computed everything but persisted nothing — the `inventory`
+    // pseudo-column write was stripped by CharacterSchema.parse,
+    // lootCurrency ran with transferToLooter=false, and allItems was never
+    // pushed. Items and Clim must actually move.
+    describe('loot persistence (H2-1)', () => {
+        it('grants corpse items and Clim to the looter and flags the corpses looted', async () => {
+            const corpseRepo = new CorpseRepository(getDb());
+            const corpses = corpseRepo.findByEncounterId(testEncounterId);
+            expect(corpses).toHaveLength(2);
+            const swordId = insertItem('Goblin Sword');
+            corpseRepo.addToCorpseInventory(corpses[0].id, swordId, 2);
+
+            const data = parseResult(await handleTravelManage({
+                action: 'loot',
+                encounterId: testEncounterId,
+                looterId: testCharacterId
+            }, ctx));
+
+            expect(data.success).toBe(true);
+            expect(data.corpsesLooted).toBe(2);
+            expect(data.totalItems).toBe(2);
+
+            // The item stack lands in the looter's inventory for real...
+            const invRepo = new InventoryRepository(getDb());
+            const sword = invRepo.getInventory(testCharacterId).items
+                .find(i => i.itemId === swordId);
+            expect(sword?.quantity).toBe(2);
+            // ...and the distribution report names it.
+            expect(data.distributions[0].items).toEqual(['2x Goblin Sword']);
+
+            // The Clim (5 + 3) is credited, not just marked looted.
+            const charRepo = new CharacterRepository(getDb());
+            expect(charRepo.findById(testCharacterId)!.currency.clim).toBe(8);
+
+            // Both corpses carry the looted flag — a re-run skips them
+            // (the currency-only corpse never passes through lootItem).
+            expect(corpseRepo.findById(corpses[0].id)!.looted).toBe(true);
+            expect(corpseRepo.findById(corpses[1].id)!.looted).toBe(true);
+        });
+
+        it('skips already-looted corpses on a re-run', async () => {
+            await handleTravelManage({
+                action: 'loot',
+                encounterId: testEncounterId,
+                looterId: testCharacterId
+            }, ctx);
+
+            const second = parseResult(await handleTravelManage({
+                action: 'loot',
+                encounterId: testEncounterId,
+                looterId: testCharacterId
+            }, ctx));
+
+            expect(second.success).toBe(true);
+            expect(second.corpsesLooted).toBe(0);
+            expect(second.currency.clim).toBe(0);
+        });
+
+        it('distributes items and Clim evenly across the party', async () => {
+            const corpseRepo = new CorpseRepository(getDb());
+            const corpses = corpseRepo.findByEncounterId(testEncounterId);
+            const swordId = insertItem('Goblin Sword');
+            const bowId = insertItem('Goblin Bow');
+            corpseRepo.addToCorpseInventory(corpses[0].id, swordId, 1);
+            corpseRepo.addToCorpseInventory(corpses[0].id, bowId, 1);
+
+            const data = parseResult(await handleTravelManage({
+                action: 'loot',
+                encounterId: testEncounterId,
+                partyId: testPartyId,
+                distributeEvenly: true
+            }, ctx));
+
+            expect(data.success).toBe(true);
+            expect(data.distributions).toHaveLength(2);
+            // Which member receives which stack follows the
+            // corpse_inventory read order (not contractual), so pin the
+            // split — one item per member, both items accounted for —
+            // not the assignment.
+            const distributed = [
+                data.distributions[0].items[0],
+                data.distributions[1].items[0],
+            ];
+            expect(distributed.slice().sort()).toEqual(['Goblin Bow', 'Goblin Sword']);
+
+            const invRepo = new InventoryRepository(getDb());
+            expect(invRepo.getInventory(testCharacterId).items).toHaveLength(1);
+            expect(invRepo.getInventory(testCharacter2Id).items).toHaveLength(1);
+
+            // Clim splits floor(8 / 2) = 4 per member.
+            const charRepo = new CharacterRepository(getDb());
+            expect(charRepo.findById(testCharacterId)!.currency.clim).toBe(4);
+            expect(charRepo.findById(testCharacter2Id)!.currency.clim).toBe(4);
         });
     });
 });

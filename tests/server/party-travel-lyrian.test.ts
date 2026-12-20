@@ -517,3 +517,42 @@ describe('Stealthy travel (P9.4)', () => {
         expect(data.stealthyTravel).toBeUndefined();
     });
 });
+
+// ═══════════════════════════════════════════════════════════════════════════
+// REST PARTY COMBAT GATE (H1-3)
+// ═══════════════════════════════════════════════════════════════════════════
+
+describe('party rest combat gate (H1-3)', () => {
+    function insertEncounter(status: string, memberIds: string[]): string {
+        const id = randomUUID();
+        const nowIso = new Date().toISOString();
+        getDb().prepare(`
+            INSERT INTO encounters (id, tokens, round, active_token_id, status, created_at, updated_at)
+            VALUES (?, ?, 1, NULL, ?, ?, ?)
+        `).run(id, JSON.stringify(memberIds.map(memberId => ({ id: memberId }))), status, nowIso, nowIso);
+        return id;
+    }
+
+    it('blocks rest while any member — even an inactive one — is in an active encounter', async () => {
+        // Brom is isActive: false; the gate must match the rest loop, which
+        // iterates every member regardless of the flag. (The camelCase
+        // column query used to error and the catch swallowed it.)
+        insertEncounter('active', [bromId]);
+
+        const blocked = extractTravelJson((await handleTravelManage({
+            action: 'rest', partyId, restType: 'long'
+        }, ctx)).content[0].text);
+        expect(blocked.error).toBe(true);
+        expect(blocked.message).toBe('In combat');
+    });
+
+    it('allows the rest once the encounter is completed', async () => {
+        insertEncounter('completed', [lyraId]);
+
+        const allowed = extractTravelJson((await handleTravelManage({
+            action: 'rest', partyId, restType: 'long'
+        }, ctx)).content[0].text);
+        expect(allowed.success).toBe(true);
+        expect(allowed.actionType).toBe('rest');
+    });
+});
