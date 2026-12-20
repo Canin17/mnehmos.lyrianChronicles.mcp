@@ -1,6 +1,35 @@
 import Database from 'better-sqlite3';
 import { Item, ItemSchema } from '../../schema/inventory.js';
 
+/**
+ * P8.3 (RB §Burden): item-level Lyrian fields are first-class on ItemSchema
+ * but have no dedicated columns — `items.properties` is the existing
+ * metadata column that persists them. create/update fold defined top-level
+ * fields into the properties JSON; rowToItem lifts them back so consumers
+ * (inventory burden summary, GM tooling) can read `item.burden` directly.
+ * Top-level values win over stale copies inside properties.
+ */
+function foldLyrianItemFields(item: Item): Record<string, unknown> {
+    const properties: Record<string, unknown> = { ...(item.properties ?? {}) };
+    if (item.burden !== undefined) properties.burden = item.burden;
+    if (item.isKit !== undefined) properties.isKit = item.isKit;
+    if (item.isMaterial !== undefined) properties.isMaterial = item.isMaterial;
+    if (item.materialType !== undefined) properties.materialType = item.materialType;
+    return properties;
+}
+
+function liftLyrianItemFields(item: Item): Item {
+    const props = (item.properties ?? {}) as Record<string, unknown>;
+    const lifted: Partial<Item> = {};
+    if (item.burden === undefined && typeof props.burden === 'number') lifted.burden = props.burden;
+    if (item.isKit === undefined && props.isKit === true) lifted.isKit = true;
+    if (item.isMaterial === undefined && props.isMaterial === true) lifted.isMaterial = true;
+    if (item.materialType === undefined && typeof props.materialType === 'string') {
+        lifted.materialType = props.materialType;
+    }
+    return Object.keys(lifted).length > 0 ? { ...item, ...lifted } : item;
+}
+
 export class ItemRepository {
     constructor(private db: Database.Database) { }
 
@@ -19,7 +48,7 @@ export class ItemRepository {
             type: validItem.type,
             weight: validItem.weight,
             value: validItem.value,
-            properties: JSON.stringify(validItem.properties || {}),
+            properties: JSON.stringify(foldLyrianItemFields(validItem)),
             createdAt: validItem.createdAt,
             updatedAt: validItem.updatedAt
         });
@@ -74,7 +103,7 @@ export class ItemRepository {
             type: updated.type,
             weight: updated.weight,
             value: updated.value,
-            properties: JSON.stringify(updated.properties || {}),
+            properties: JSON.stringify(foldLyrianItemFields(updated)),
             updatedAt: updated.updatedAt
         });
 
@@ -120,7 +149,7 @@ export class ItemRepository {
     }
 
     private rowToItem(row: ItemRow): Item {
-        return ItemSchema.parse({
+        return liftLyrianItemFields(ItemSchema.parse({
             id: row.id,
             name: row.name,
             description: row.description || undefined,
@@ -130,7 +159,7 @@ export class ItemRepository {
             properties: row.properties ? JSON.parse(row.properties) : undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at
-        });
+        }));
     }
 }
 

@@ -1,13 +1,39 @@
 import Database from 'better-sqlite3';
-import { Inventory, InventoryItem, InventorySchema } from '../../schema/inventory.js';
+import { Inventory, InventoryItem, InventorySchema, LyrianStorageZone } from '../../schema/inventory.js';
 import { CharacterRepository } from './character.repo.js';
+import {
+    getLyrianBurdenLimit,
+    isLyrianMaterial,
+    normalizeLyrianStorageZone,
+    LYRIAN_BASE_BURDEN_LIMIT,
+    LYRIAN_MATERIAL_STACK_CAP,
+} from '../../engine/lyrian/burden.js';
 
 export class InventoryRepository {
-    constructor(private db: Database.Database) { }
+    constructor(private db: Database.Database) {
+        this.ensureSchema();
+    }
+
+    /**
+     * P8.3 (RB §Burden): `inventory_items.storage_zone` is added by an
+     * idempotent guarded ALTER here rather than in migrations.ts, so parallel
+     * phase branches never conflict on that file and pre-P8.3 campaign
+     * databases self-heal on first contact (RB L1362-1390 storage zones).
+     */
+    private ensureSchema(): void {
+        const columns = this.db.prepare('PRAGMA table_info(inventory_items)').all() as { name: string }[];
+        // Empty PRAGMA result = table not created yet (migrate() pending) — nothing to alter.
+        if (columns.length === 0) return;
+        if (!columns.some(c => c.name === 'storage_zone')) {
+            this.db.exec(
+                `ALTER TABLE inventory_items ADD COLUMN storage_zone TEXT NOT NULL DEFAULT 'combat'`
+            );
+        }
+    }
 
     getInventory(characterId: string): Inventory {
         const stmt = this.db.prepare(`
-            SELECT i.*, ii.quantity, ii.equipped, ii.slot
+            SELECT i.*, ii.quantity, ii.equipped, ii.slot, ii.storage_zone
             FROM inventory_items ii
             JOIN items i ON ii.item_id = i.id
             WHERE ii.character_id = ?
@@ -15,25 +41,41 @@ export class InventoryRepository {
 
         const rows = stmt.all(characterId) as InventoryRow[];
 
-        const items: InventoryItem[] = rows.map(row => ({
-            itemId: row.id,
-            quantity: row.quantity,
-            equipped: Boolean(row.equipped),
-            slot: row.slot || undefined
-        }));
+        const items: InventoryItem[] = rows.map(row => {
+            const props = parseItemProperties(row.properties);
+            return {
+                itemId: row.id,
+                quantity: row.quantity,
+                equipped: Boolean(row.equipped),
+                slot: row.slot || undefined,
+                storageZone: normalizeLyrianStorageZone(row.storage_zone),
+                burden: numProp(props, 'burden'),
+                isKit: props.isKit === true || undefined,
+                isMaterial: props.isMaterial === true || undefined,
+                materialType: strProp(props, 'materialType')
+            };
+        });
 
         // Get currency from characters table
         const currency = this.getCurrency(characterId);
+        const burden = this.getBurdenContext(characterId);
 
         return InventorySchema.parse({
             characterId,
             items,
             capacity: this.getCapacity(characterId),
-            currency
+            currency,
+            burdenLimit: burden.burdenLimit,
+            starvationLevel: burden.starvationLevel
         });
     }
 
     addItem(characterId: string, itemId: string, quantity: number = 1): void {
+        // P8.3 (RB L1094): "A player cannot carry more than 1000 units of the
+        // same material" — distinct materials (e.g. chorpa steak vs carrots,
+        // both Food) each get their own cap; the cap is per material item.
+        this.assertMaterialStackCap(characterId, itemId, quantity);
+
         const stmt = this.db.prepare(`
             INSERT INTO inventory_items (character_id, item_id, quantity)
             VALUES (?, ?, ?)
@@ -41,6 +83,30 @@ export class InventoryRepository {
             quantity = quantity + excluded.quantity
         `);
         stmt.run(characterId, itemId, quantity);
+    }
+
+    /**
+     * P8.3: material stack cap guard (RB L1094). Shared by addItem and the
+     * transfer destination so every path that grows a material stack obeys
+     * the 1000-unit-per-distinct-material limit.
+     */
+    private assertMaterialStackCap(characterId: string, itemId: string, addedQuantity: number): void {
+        const itemRow = this.db.prepare('SELECT name, properties FROM items WHERE id = ?')
+            .get(itemId) as { name: string; properties: string | null } | undefined;
+        if (!itemRow) return;
+        const props = parseItemProperties(itemRow.properties);
+        if (!isLyrianMaterial({ name: itemRow.name, properties: props })) return;
+
+        const existing = this.db.prepare(
+            'SELECT quantity FROM inventory_items WHERE character_id = ? AND item_id = ?'
+        ).get(characterId, itemId) as { quantity: number } | undefined;
+        const total = (existing?.quantity ?? 0) + addedQuantity;
+        if (total > LYRIAN_MATERIAL_STACK_CAP) {
+            throw new Error(
+                `Material stack cap: "${itemRow.name}" would reach ${total} units ` +
+                `(cap ${LYRIAN_MATERIAL_STACK_CAP} per distinct material, RB L1094).`
+            );
+        }
     }
 
     removeItem(characterId: string, itemId: string, quantity: number = 1): boolean {
@@ -93,6 +159,9 @@ export class InventoryRepository {
         // Can't transfer equipped items
         if (row.equipped) return false;
 
+        // P8.3: the destination stack obeys the material cap too (RB L1094).
+        this.assertMaterialStackCap(toCharacterId, itemId, quantity);
+
         // Use transaction for atomicity
         const transfer = this.db.transaction(() => {
             // Remove from source
@@ -120,7 +189,7 @@ export class InventoryRepository {
 
     getInventoryWithDetails(characterId: string): InventoryWithItems {
         const stmt = this.db.prepare(`
-            SELECT i.*, ii.quantity, ii.equipped, ii.slot
+            SELECT i.*, ii.quantity, ii.equipped, ii.slot, ii.storage_zone
             FROM inventory_items ii
             JOIN items i ON ii.item_id = i.id
             WHERE ii.character_id = ?
@@ -129,20 +198,29 @@ export class InventoryRepository {
 
         const rows = stmt.all(characterId) as InventoryRowFull[];
 
-        const items = rows.map(row => ({
-            item: {
-                id: row.id,
-                name: row.name,
-                description: row.description || undefined,
-                type: row.type as 'weapon' | 'armor' | 'consumable' | 'quest' | 'misc',
-                weight: row.weight,
-                value: row.value,
-                properties: row.properties ? JSON.parse(row.properties) : undefined
-            },
-            quantity: row.quantity,
-            equipped: Boolean(row.equipped),
-            slot: row.slot || undefined
-        }));
+        const items = rows.map(row => {
+            const props = parseItemProperties(row.properties);
+            return {
+                item: {
+                    id: row.id,
+                    name: row.name,
+                    description: row.description || undefined,
+                    type: row.type as 'weapon' | 'armor' | 'consumable' | 'quest' | 'misc',
+                    weight: row.weight,
+                    value: row.value,
+                    properties: row.properties ? JSON.parse(row.properties) : undefined,
+                    // P8.3 denormalized Lyrian flags for the burden summary.
+                    burden: numProp(props, 'burden'),
+                    isKit: props.isKit === true || undefined,
+                    isMaterial: props.isMaterial === true || undefined,
+                    materialType: strProp(props, 'materialType')
+                },
+                quantity: row.quantity,
+                equipped: Boolean(row.equipped),
+                slot: row.slot || undefined,
+                storageZone: normalizeLyrianStorageZone(row.storage_zone)
+            };
+        });
 
         const totalWeight = items.reduce((sum, i) => sum + (i.item.weight * i.quantity), 0);
 
@@ -157,7 +235,7 @@ export class InventoryRepository {
         };
     }
 
-    /** D&D 5e carrying capacity: Strength score multiplied by 15 pounds. */
+    /** D&D 5e carrying capacity: Strength score multiplied by 15 pounds. @deprecated Remove in Phase 12.4 — Lyrian burden replaces 5e weight capacity. */
     private getCapacity(characterId: string): number {
         const row = this.db.prepare('SELECT stats FROM characters WHERE id = ?').get(characterId) as { stats: string } | undefined;
         if (!row?.stats) return 0;
@@ -168,6 +246,32 @@ export class InventoryRepository {
         } catch {
             return 0;
         }
+    }
+
+    /**
+     * P8.3 (RB L1522): starvation-aware Burden context for a character.
+     * The sheet's own `burden_limit` is the base/override; any starvation
+     * level > 0 reduces the effective limit by 5 (floored at 0).
+     */
+    private getBurdenContext(characterId: string): { starvationLevel: number; burdenLimit: number } {
+        const row = this.db.prepare(
+            'SELECT starvation_level, burden_limit FROM characters WHERE id = ?'
+        ).get(characterId) as { starvation_level: number | null; burden_limit: number | null } | undefined;
+        const starvationLevel = row?.starvation_level ?? 0;
+        const baseLimit = row?.burden_limit ?? LYRIAN_BASE_BURDEN_LIMIT;
+        return { starvationLevel, burdenLimit: getLyrianBurdenLimit(starvationLevel, baseLimit) };
+    }
+
+    /**
+     * P8.3: move a carried/stored entry between Lyrian storage zones
+     * (RB L1362-1390). Returns false when the character owns no such item.
+     */
+    setStorageZone(characterId: string, itemId: string, zone: LyrianStorageZone): boolean {
+        const stmt = this.db.prepare(
+            'UPDATE inventory_items SET storage_zone = ? WHERE character_id = ? AND item_id = ?'
+        );
+        const result = stmt.run(zone, characterId, itemId);
+        return result.changes > 0;
     }
 
     // ============================================================
@@ -268,6 +372,7 @@ interface InventoryRowFull {
     quantity: number;
     equipped: number;
     slot: string | null;
+    storage_zone: string | null;
 }
 
 interface InventoryWithItems {
@@ -281,10 +386,16 @@ interface InventoryWithItems {
             weight: number;
             value: number;
             properties?: Record<string, any>;
+            // P8.3 Lyrian burden flags (denormalized from items.properties).
+            burden?: number;
+            isKit?: boolean;
+            isMaterial?: boolean;
+            materialType?: string;
         };
         quantity: number;
         equipped: boolean;
         slot?: string;
+        storageZone: LyrianStorageZone;
     }>;
     totalWeight: number;
     capacity: number;
@@ -297,7 +408,31 @@ interface InventoryRow {
     type: string;
     weight: number;
     value: number;
+    properties: string | null;
     quantity: number;
     equipped: number;
     slot: string | null;
+    storage_zone: string | null;
+}
+
+// ── P8.3 helpers: Lyrian item flags live in items.properties JSON ─────────
+
+function parseItemProperties(properties: string | null): Record<string, unknown> {
+    if (!properties) return {};
+    try {
+        const parsed = JSON.parse(properties);
+        return parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : {};
+    } catch {
+        return {};
+    }
+}
+
+function numProp(props: Record<string, unknown>, key: string): number | undefined {
+    const value = props[key];
+    return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+function strProp(props: Record<string, unknown>, key: string): string | undefined {
+    const value = props[key];
+    return typeof value === 'string' && value.length > 0 ? value : undefined;
 }

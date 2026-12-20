@@ -7,7 +7,14 @@ import { z } from 'zod';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import type { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { CustomEffectsRepository } from '../../storage/repos/custom-effects.repo.js';
-import { INVENTORY_LIMITS } from '../../schema/inventory.js';
+import { INVENTORY_LIMITS, LyrianStorageZoneSchema } from '../../schema/inventory.js';
+import {
+    computeLyrianBurdenSummary,
+    isLyrianKit,
+    LYRIAN_BASE_BURDEN_LIMIT,
+    LYRIAN_PACK_RETRIEVE_AP_COST,
+    type LyrianBurdenSummary,
+} from '../../engine/lyrian/burden.js';
 import { getDomainServices } from '../domain-services.js';
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
@@ -17,7 +24,7 @@ import { getLightSourceProfile } from '../../services/light-source.service.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['give', 'remove', 'transfer', 'use', 'extinguish', 'equip', 'unequip', 'get', 'get_detailed'] as const;
+const ACTIONS = ['give', 'remove', 'transfer', 'use', 'extinguish', 'equip', 'unequip', 'get', 'get_detailed', 'move_zone'] as const;
 type InventoryAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -90,6 +97,32 @@ function allowedEquipSlots(item: {
         return typeof properties.acBonus === 'number' ? ['offhand'] : ['armor'];
     }
     return [];
+}
+
+/**
+ * P8.3 — Lyrian Burden summary for a character (RB §Burden L1362-1390).
+ * Combat-zone items only; the limit is the character's own `burden_limit`
+ * reduced by 5 at any starvation level (RB L1522, via the repo's
+ * burden-aware getInventory). Over the limit reports the Rooted status.
+ */
+function buildBurdenSummary(characterId: string): LyrianBurdenSummary {
+    const { inventoryRepo } = ensureDb();
+    const inventory = inventoryRepo.getInventory(characterId);
+    const details = inventoryRepo.getInventoryWithDetails(characterId);
+    const items = details.items.map(entry => ({
+        itemId: entry.item.id,
+        name: entry.item.name,
+        type: entry.item.type,
+        quantity: entry.quantity,
+        weight: entry.item.weight,
+        storageZone: entry.storageZone,
+        burden: entry.item.burden,
+        isKit: entry.item.isKit,
+        isMaterial: entry.item.isMaterial,
+        materialType: entry.item.materialType,
+        properties: entry.item.properties
+    }));
+    return computeLyrianBurdenSummary(items, inventory.burdenLimit ?? LYRIAN_BASE_BURDEN_LIMIT);
 }
 
 function rollHealing(value: unknown): { amount: number; notation?: string; rolls?: number[] } | null {
@@ -179,6 +212,13 @@ const GetDetailedSchema = z.object({
     characterId: z.string().describe('Character whose inventory to retrieve')
 });
 
+const MoveZoneSchema = z.object({
+    action: z.literal('move_zone'),
+    characterId: z.string().describe('Character moving the item'),
+    itemId: z.string().describe('Item to move between storage zones'),
+    zone: LyrianStorageZoneSchema.describe('Target storage zone: combat | pack | mount | airship')
+});
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION DEFINITIONS
 // ═══════════════════════════════════════════════════════════════════════════
@@ -257,6 +297,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 itemName: item.name,
                 quantity: params.quantity,
                 characterId: params.characterId,
+                burdenSummary: buildBurdenSummary(params.characterId),
                 message: `Added ${params.quantity}x ${item.name} to inventory`
             };
         },
@@ -281,6 +322,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 itemName: item?.name || params.itemId,
                 quantity: params.quantity,
                 characterId: params.characterId,
+                burdenSummary: buildBurdenSummary(params.characterId),
                 message: `Removed ${params.quantity}x ${item?.name || params.itemId} from inventory`
             };
         },
@@ -315,6 +357,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 quantity: params.quantity,
                 fromCharacterId: params.fromCharacterId,
                 toCharacterId: params.toCharacterId,
+                burdenSummary: buildBurdenSummary(params.toCharacterId),
                 message: `Transferred ${params.quantity}x ${item.name}`
             };
         },
@@ -560,6 +603,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 slot: params.slot,
                 characterId: params.characterId,
                 acChange,
+                burdenSummary: buildBurdenSummary(params.characterId),
                 message: `Equipped ${item.name} in ${params.slot} slot`
             };
         },
@@ -592,6 +636,7 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 itemName: item?.name || params.itemId,
                 characterId: params.characterId,
                 acChange,
+                burdenSummary: buildBurdenSummary(params.characterId),
                 message: `Unequipped ${item?.name || params.itemId}`
             };
         },
@@ -613,7 +658,8 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 itemIds: inventory.items.map(entry => entry.item.id),
                 currency: inventory.currency,
                 clim: inventory.currency.clim,
-                itemCount: inventory.items.length
+                itemCount: inventory.items.length,
+                burdenSummary: buildBurdenSummary(params.characterId)
             };
         },
         aliases: ['list', 'show', 'view']
@@ -635,10 +681,67 @@ const definitions: Record<InventoryAction, ActionDefinition> = {
                 capacity: inventory.capacity,
                 currency: inventory.currency,
                 clim: inventory.currency.clim,
-                itemCount: inventory.items.length
+                itemCount: inventory.items.length,
+                burdenSummary: buildBurdenSummary(params.characterId)
             };
         },
         aliases: ['detailed', 'full', 'complete']
+    },
+
+    move_zone: {
+        schema: MoveZoneSchema,
+        handler: async (params: z.infer<typeof MoveZoneSchema>) => {
+            const { inventoryRepo, itemRepo } = ensureDb();
+
+            const item = itemRepo.findById(params.itemId);
+            if (!item) {
+                throw new Error(`Item not found: ${params.itemId}`);
+            }
+
+            const inventory = inventoryRepo.getInventory(params.characterId);
+            const entry = inventory.items.find(i => i.itemId === params.itemId);
+            if (!entry) {
+                throw new Error(`Character does not own item ${params.itemId}`);
+            }
+
+            const fromZone = entry.storageZone;
+            if (!inventoryRepo.setStorageZone(params.characterId, params.itemId, params.zone)) {
+                throw new Error(`Failed to move ${item.name} to zone ${params.zone}`);
+            }
+
+            // "…retrieving an item stored here takes 4 AP" (RB L1382).
+            const retrieving = fromZone !== 'combat' && params.zone === 'combat';
+            const apCost = retrieving ? LYRIAN_PACK_RETRIEVE_AP_COST : 0;
+
+            // Kit rule (RB L1386-1388, AUDIT #20): a stored kit counts 0
+            // Burden and cannot be used in combat until retrieved.
+            const kit = isLyrianKit({
+                name: item.name,
+                type: item.type,
+                isKit: item.isKit,
+                properties: item.properties ?? undefined
+            });
+            const kitUnusableInCombat = kit === true && params.zone !== 'combat';
+
+            return {
+                success: true,
+                actionType: 'move_zone',
+                itemName: item.name,
+                characterId: params.characterId,
+                itemId: params.itemId,
+                fromZone,
+                toZone: params.zone,
+                apCost,
+                kitUnusableInCombat,
+                burdenSummary: buildBurdenSummary(params.characterId),
+                message: retrieving
+                    ? `Retrieved ${item.name} from ${fromZone} into combat carry (${apCost} AP)`
+                    : kitUnusableInCombat
+                        ? `Stored ${item.name} in ${params.zone} — kits cannot be used in combat while stored (0 Burden until retrieved)`
+                        : `Moved ${item.name} from ${fromZone} to ${params.zone}`
+            };
+        },
+        aliases: ['store', 'retrieve']
     }
 };
 
@@ -666,14 +769,22 @@ export const InventoryManageTool = {
 - use: Consume potions/scrolls or light a torch/lantern (persists duration and provenance)
 - extinguish: Put out an active torch/lantern without consuming or removing the source item
 - get_detailed: Show weight, capacity, and item details
+- move_zone: Store or retrieve items between Lyrian storage zones (combat | pack | mount | airship)
 
 IMPORTANT: give is a world/DM grant to one character and does not remove an item from another character. For a handoff, always use transfer with fromCharacterId and toCharacterId.
+
+🎒 LYRIAN BURDEN (P8.3, RB §Burden):
+- Only combat-zone items count toward Combat Burden; pack/mount/airship entries are stored (retrieving costs 4 AP)
+- Burden Limit is 10 base, reduced by 5 at any starvation level; going over applies the Rooted status
+- Stored kits count 0 Burden and cannot be used in combat until retrieved
+- Materials stack up to 1000 units each (distinct materials cap separately)
+- get/give/remove/equip/unequip/transfer/move_zone responses carry burdenSummary
 
 ⚔️ EQUIPMENT SLOTS:
 mainhand, offhand, armor, head, feet, accessory
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: add→give, take→remove, trade→transfer, consume→use, wield→equip`,
+Aliases: add→give, take→remove, trade→transfer, consume→use, wield→equip, store→move_zone, retrieve→move_zone`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action to perform: ${ACTIONS.join(', ')}`),
@@ -683,7 +794,8 @@ Aliases: add→give, take→remove, trade→transfer, consume→use, wield→equ
         fromCharacterId: z.string().optional().describe('Source character (for transfer)'),
         toCharacterId: z.string().optional().describe('Target character (for transfer)'),
         targetId: z.string().optional().describe('Effect target (for use)'),
-        slot: z.enum(['mainhand', 'offhand', 'armor', 'head', 'feet', 'accessory']).optional().describe('Equipment slot (for equip)')
+        slot: z.enum(['mainhand', 'offhand', 'armor', 'head', 'feet', 'accessory']).optional().describe('Equipment slot (for equip)'),
+        zone: LyrianStorageZoneSchema.optional().describe('Target storage zone (for move_zone)')
     })
 };
 
@@ -773,7 +885,11 @@ export async function handleInventoryManage(args: unknown, _ctx: SessionContext)
                     'Weight': `${parsed.totalWeight}/${parsed.capacity} lbs`
                 }),
                 ...(parsed.clim !== undefined && { 'Clim': parsed.clim }),
-                'Items': parsed.itemCount || 0
+                'Items': parsed.itemCount || 0,
+                // P8.3 Lyrian burden readout (RB §Burden).
+                ...(parsed.burdenSummary && {
+                    'Combat Burden': `${parsed.burdenSummary.combatBurden}/${parsed.burdenSummary.burdenLimit}${parsed.burdenSummary.appliesRooted ? ' — ROOTED' : ''}`
+                })
             });
             if (parsed.inventory?.length) {
                 output += RichFormatter.inventory(parsed.inventory.map((i: { item?: { name: string }; itemId: string; quantity: number; equipped: boolean; slot?: string }) => ({
@@ -785,6 +901,22 @@ export async function handleInventoryManage(args: unknown, _ctx: SessionContext)
             } else {
                 output += '*Inventory is empty*\n';
             }
+        } else if (parsed.actionType === 'move_zone') {
+            output = RichFormatter.header('Storage Zone Move', '🎒');
+            output += RichFormatter.keyValue({
+                'Item': parsed.itemName,
+                'Character': parsed.characterId,
+                'From': parsed.fromZone,
+                'To': parsed.toZone,
+                ...(parsed.apCost > 0 && { 'Retrieve Cost': `${parsed.apCost} AP` }),
+                ...(parsed.burdenSummary && {
+                    'Combat Burden': `${parsed.burdenSummary.combatBurden}/${parsed.burdenSummary.burdenLimit}${parsed.burdenSummary.appliesRooted ? ' — ROOTED' : ''}`
+                })
+            });
+            if (parsed.kitUnusableInCombat) {
+                output += RichFormatter.alert('Stored kits cannot be used in combat until retrieved (4 AP).', 'warning');
+            }
+            output += RichFormatter.success(parsed.message);
         } else {
             // Fallback
             output = RichFormatter.header('Inventory Operation', '🎒');
