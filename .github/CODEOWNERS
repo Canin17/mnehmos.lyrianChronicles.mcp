@@ -1,0 +1,8 @@
+# Locked canonical contract tests — changes require explicit owner permission.
+#
+# Enforcement note: CODEOWNERS review requests only fire when branch
+# protection enables "Require review from Code Owners" (repo Settings >
+# Branches). This fork's Actions never fire on push/PR events today, so
+# until branch protection is configured this entry is advisory — the file
+# banner and tests/contracts/README.md carry the lock policy of record.
+/tests/contracts/  @«redacted:secret-source»

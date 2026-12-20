@@ -16,6 +16,7 @@
   "scripts": {
     "test": "vitest run",
     "test:ci": "vitest run --reporter=basic",
+    "test:contract": "vitest run tests/contracts/lyrian-system.contract.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
