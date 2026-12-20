@@ -45,17 +45,44 @@ describe('AuditRepository', () => {
 });
 
 describe('AuditRepository retention', () => {
-    it('keeps only the newest rows', () => {
+    let savedMaxRowsEnv: string | undefined;
+
+    beforeEach(() => {
+        savedMaxRowsEnv = process.env.RPG_AUDIT_LOG_MAX_ROWS;
+    });
+
+    afterEach(() => {
+        if (savedMaxRowsEnv === undefined) delete process.env.RPG_AUDIT_LOG_MAX_ROWS;
+        else process.env.RPG_AUDIT_LOG_MAX_ROWS = savedMaxRowsEnv;
+    });
+
+    function insertCalls(repo: AuditRepository, count: number): void {
+        for (let i = 1; i <= count; i++) {
+            repo.create({ action: `call-${i}`, actorId: null, targetId: null, timestamp: new Date().toISOString() });
+        }
+    }
+
+    function rowCount(db: Database.Database): number {
+        return (db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }).n;
+    }
+
+    it('defaults to a 5,000-row rolling buffer', () => {
+        delete process.env.RPG_AUDIT_LOG_MAX_ROWS;
+        const db = new Database(':memory:');
+        migrate(db);
+        const repo = new AuditRepository(db);
+        insertCalls(repo, 5100);
+        expect(rowCount(db)).toBe(5000);
+    });
+
+    it('custom positive maxRows keeps only the newest rows', () => {
         const db = new Database(':memory:');
         migrate(db);
         const repo = new AuditRepository(db, { maxRows: 150 });
 
-        for (let i = 1; i <= 400; i++) {
-            repo.create({ action: `call-${i}`, actorId: null, targetId: null, timestamp: new Date().toISOString() });
-        }
+        insertCalls(repo, 400);
 
-        const count = (db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }).n;
-        expect(count).toBe(150);
+        expect(rowCount(db)).toBe(150);
         const oldest = db.prepare('SELECT action FROM audit_logs ORDER BY id ASC LIMIT 1').get() as { action: string };
         expect(oldest.action).toBe('call-251');
     });
@@ -67,5 +94,33 @@ describe('AuditRepository retention', () => {
         repo.create({ action: 'only', actorId: null, targetId: null, timestamp: new Date().toISOString() });
         expect(repo.prune()).toBe(0);
         expect(repo.list()).toHaveLength(1);
+    });
+
+    it('maxRows: 0 disables pruning entirely', () => {
+        const db = new Database(':memory:');
+        migrate(db);
+        const repo = new AuditRepository(db, { maxRows: 0 });
+        insertCalls(repo, 250);
+        expect(rowCount(db)).toBe(250);
+        expect(repo.prune()).toBe(0);
+    });
+
+    it('RPG_AUDIT_LOG_MAX_ROWS=0 disables pruning', () => {
+        process.env.RPG_AUDIT_LOG_MAX_ROWS = '0';
+        const db = new Database(':memory:');
+        migrate(db);
+        const repo = new AuditRepository(db);
+        insertCalls(repo, 250);
+        expect(rowCount(db)).toBe(250);
+    });
+
+    it('RPG_AUDIT_LOG_MAX_ROWS caps retention at the configured value', () => {
+        process.env.RPG_AUDIT_LOG_MAX_ROWS = '10';
+        const db = new Database(':memory:');
+        migrate(db);
+        const repo = new AuditRepository(db);
+        // 100 inserts so the every-100-inserts prune fires once (see PRUNE_EVERY).
+        insertCalls(repo, 100);
+        expect(rowCount(db)).toBe(10);
     });
 });

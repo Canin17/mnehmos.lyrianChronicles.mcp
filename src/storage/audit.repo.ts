@@ -5,20 +5,30 @@ const DEFAULT_MAX_AUDIT_ROWS = 5000;
 /** Prune once per this many inserts, so the cost is not paid on every call. */
 const PRUNE_EVERY = 100;
 
+/**
+ * Newest audit rows to keep. RPG_AUDIT_LOG_MAX_ROWS accepts a positive number
+ * or 0 (disable pruning); unset/garbage/negative falls back to the 5,000-row
+ * recent-history buffer.
+ */
 function configuredMaxRows(): number {
     const configured = Number.parseInt(process.env.RPG_AUDIT_LOG_MAX_ROWS ?? '', 10);
-    return Number.isInteger(configured) && configured > 0 ? configured : DEFAULT_MAX_AUDIT_ROWS;
+    return Number.isInteger(configured) && configured >= 0 ? configured : DEFAULT_MAX_AUDIT_ROWS;
 }
 
 export interface AuditRepositoryOptions {
-    /** Newest rows to keep. Defaults to RPG_AUDIT_LOG_MAX_ROWS, or 5000. */
+    /**
+     * Newest rows to keep; 0 disables pruning (unlimited growth). Defaults to
+     * RPG_AUDIT_LOG_MAX_ROWS, or 5000.
+     */
     maxRows?: number;
 }
 
 /**
  * The audit log records every tool call with its arguments and result, so it
- * is the fastest-growing table in a campaign. It is a recent-history aid, not
- * an archive: only the newest rows are kept.
+ * is the fastest-growing table in a campaign. By default only the newest
+ * 5,000 rows are kept — a recent-history aid, not an archive. Set
+ * RPG_AUDIT_LOG_MAX_ROWS (or `maxRows`) higher for a longer buffer, or 0 to
+ * disable pruning and keep every row.
  */
 export class AuditRepository {
     private readonly maxRows: number;
@@ -29,6 +39,8 @@ export class AuditRepository {
 
     /** Delete everything older than the newest `maxRows` rows. Returns rows removed. */
     prune(): number {
+        // maxRows === 0 means "unlimited": pruning disabled, keep every row.
+        if (this.maxRows === 0) return 0;
         const info = this.db.prepare(`
             DELETE FROM audit_logs
             WHERE id <= (SELECT MAX(id) FROM audit_logs) - ?

@@ -295,6 +295,10 @@ Security note: pin an explicit package version in `args` to avoid unintentionall
 }
 ```
 
+### Environment Variables
+
+- `RPG_AUDIT_LOG_MAX_ROWS` — newest audit-log rows to keep. Default is a 5,000-row rolling recent-history buffer (pruned as calls are logged); set higher for a longer buffer, or `0` to disable pruning and keep every row. See `.env.example`.
+
 ---
 
 ## Core Systems
