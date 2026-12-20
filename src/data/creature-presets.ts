@@ -1,18 +1,37 @@
 /**
- * D&D 5e SRD Creature Presets
+ * Creature Presets — D&D 5e SRD (legacy, deprecated) + Lyrian Chronicles
+ * v0.13.3 enemy templates & Danger Level scaling (P11.1).
  *
- * Provides pre-configured creature stat blocks for common monsters.
- * These reduce token overhead by ~90% compared to manual specification.
+ * Legacy 5e section: pre-configured creature stat blocks for common
+ * monsters; reduce token overhead by ~90% vs manual specification.
+ * @deprecated Remove in Phase 12.4 — encounter-presets.ts, spawn-manage.ts
+ * and combat-handlers.ts keep compiling until P11.2 / P12.4.
  *
- * Usage:
+ * Lyrian section: LYRIAN_ENEMY_PRESETS (Fort Caen module verbatim + staples),
+ * lookup helpers, and generateLyrianEnemy (Party Spirit Core scaling).
+ * See the Lyrian section banner for rulebook canon refs.
+ *
+ * Legacy usage:
  *   getCreaturePreset('goblin') -> full stat block
  *   expandCreatureTemplate('goblin:archer') -> goblin with shortbow
- *
  * Template syntax: "creature" or "creature:variant"
+ *
+ * Lyrian usage:
+ *   generateLyrianEnemy('hobgoblin_fighter', { partySpiritCore: 2600 })
+ *   getLyrianEnemyPreset('hooge-farker-boss') -> Fort Caen boss template
  */
+
+import {
+    computeLyrianDerivedStats,
+    type LyrianDerivedStats,
+    type LyrianMainStat,
+    type LyrianSubStat,
+} from '../engine/lyrian/derived-stats.js';
+import { normalizeInput, similarity } from '../utils/fuzzy-enum.js';
 
 /**
  * Partial character data for presets - id, createdAt, updatedAt generated on use
+ * @deprecated Remove in Phase 12.4 — superseded by the Lyrian enemy template API (P11.1).
  */
 export interface CreaturePreset {
     name: string;
@@ -71,6 +90,10 @@ interface CreatureVariant {
 // BASE CREATURE PRESETS - D&D 5e SRD
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * D&D 5e SRD creature presets.
+ * @deprecated Remove in Phase 12.4 — superseded by LYRIAN_ENEMY_PRESETS / generateLyrianEnemy (P11.1).
+ */
 export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
     // ─────────────────────────────────────────────────────────────────────────
     // HUMANOIDS - Low CR
@@ -823,6 +846,10 @@ export const CREATURE_PRESETS: Record<string, CreaturePreset> = {
 // CREATURE VARIANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
+/**
+ * D&D 5e SRD creature variants.
+ * @deprecated Remove in Phase 12.4 — Lyrian templates carry no variant layer (P11.1).
+ */
 export const CREATURE_VARIANTS: Record<string, Record<string, CreatureVariant>> = {
     goblin: {
         warrior: {
@@ -992,6 +1019,7 @@ export const CREATURE_VARIANTS: Record<string, Record<string, CreatureVariant>> 
 
 /**
  * Get a raw creature preset by name
+ * @deprecated Remove in Phase 12.4 — superseded by getLyrianEnemyPreset (P11.1).
  */
 export function getCreaturePreset(name: string): CreaturePreset | null {
     const normalized = name.toLowerCase().replace(/[\s-]/g, '_');
@@ -1000,6 +1028,7 @@ export function getCreaturePreset(name: string): CreaturePreset | null {
 
 /**
  * Parse a creature template string like "goblin:archer" or just "goblin"
+ * @deprecated Remove in Phase 12.4 — superseded by the Lyrian template API (P11.1).
  */
 export function parseCreatureTemplate(template: string): { base: string; variant?: string } {
     const [base, variant] = template.toLowerCase().split(':');
@@ -1008,6 +1037,7 @@ export function parseCreatureTemplate(template: string): { base: string; variant
 
 /**
  * Expand a creature template into a full preset with variant applied
+ * @deprecated Remove in Phase 12.4 — superseded by generateLyrianEnemy (P11.1).
  */
 export function expandCreatureTemplate(template: string, nameOverride?: string): CreaturePreset | null {
     const { base, variant } = parseCreatureTemplate(template);
@@ -1067,6 +1097,7 @@ export function expandCreatureTemplate(template: string, nameOverride?: string):
 
 /**
  * List all available creature presets
+ * @deprecated Remove in Phase 12.4 — superseded by listLyrianEnemyPresets (P11.1).
  */
 export function listCreaturePresets(): string[] {
     return Object.keys(CREATURE_PRESETS);
@@ -1074,6 +1105,7 @@ export function listCreaturePresets(): string[] {
 
 /**
  * List all variants for a creature
+ * @deprecated Remove in Phase 12.4 — Lyrian templates carry no variant layer (P11.1).
  */
 export function listCreatureVariants(creatureName: string): string[] {
     const normalized = creatureName.toLowerCase().replace(/[\s-]/g, '_');
@@ -1083,6 +1115,7 @@ export function listCreatureVariants(creatureName: string): string[] {
 
 /**
  * Get all available templates (base and variants) as strings
+ * @deprecated Remove in Phase 12.4 — superseded by searchLyrianEnemyPresets (P11.1).
  */
 export function listAllTemplates(): string[] {
     const templates: string[] = [];
@@ -1098,4 +1131,1024 @@ export function listAllTemplates(): string[] {
     }
 
     return templates;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// LYRIAN CHRONICLES v0.13.3 — ENEMY TEMPLATES & DANGER LEVELS (P11.1)
+// ═══════════════════════════════════════════════════════════════════════════
+//
+// Canon (rulebook-0.13.3.md):
+//   - §Enemies L1616-1618: "Enemies are listed with a danger level... F:
+//     800-2000 E: 2000-3000 D: 3000-4000 C: 4000-5000" (party Spirit Core).
+//   - §Making Enemies L1620-1660: 1 player ≈ 1 heroic ≈ 4 grunts; boss ≈ 4
+//     players. Grunt main-stat total ~13-14, "only 2 AP and 1 RP" (L1636),
+//     dies instantly at 0 HP (L712). Heroic ~18-19, "same AP and RP as PC's"
+//     (L1650) → 4 AP / 2 + Agility RP, Downed rules apply. Boss ~22-24,
+//     fights at an AP/RP disadvantage → bonus AP/RP via abilities (L1658).
+//   - SC scaling (L1634/L1646/L1656): "+1 stat total for roughly every 800
+//     exp on the players" above the baseline party. Baseline = SC 1000 (the
+//     Fort Caen newbie party; module conversion notes L521).
+//   - Fort Caen module blocks: docs/fort-caen/fort-caen-bootstrap.json
+//     `bestiary`, kept VERBATIM (module conversion notes L520-523: printed
+//     two-value Dodge/Guard notation, "Fooker's" ability names, and the
+//     Tactician's printed Guard 7/14 are all preserved as printed).
+//
+// The legacy 5e section above stays intact (@deprecated, Remove in Phase
+// 12.4) so encounter-presets.ts / spawn-manage.ts / combat-handlers.ts and
+// their tests keep compiling and passing until P11.2 / P12.4.
+// ═══════════════════════════════════════════════════════════════════════════
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Danger levels (RB L1616-1618)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Lyrian enemy danger level — an approximate difficulty indicator for how
+ * strong the party should be Spirit Core wise (RB L1616-1618).
+ */
+export type LyrianDangerLevel = 'F' | 'E' | 'D' | 'C';
+
+/**
+ * Canonical party Spirit Core ranges per danger level (RB L1618:
+ * "F: 800-2000 E: 2000-3000 D: 3000-4000 C: 4000-5000"). Band minimums are
+ * inclusive; the next band starts where the previous ends.
+ */
+export const LYRIAN_DANGER_LEVEL_SC_RANGES: Record<LyrianDangerLevel, { min: number; max: number }> = {
+    F: { min: 800, max: 2000 },
+    E: { min: 2000, max: 3000 },
+    D: { min: 3000, max: 4000 },
+    C: { min: 4000, max: 5000 },
+};
+
+/**
+ * Baseline party Spirit Core. The Fort Caen newbie module starts parties at
+ * 1000 class EXP (module conversion notes, 00-module L521: "newbie parties
+ * start at 1000 class EXP"), and the SC-scaling rule is relative to that
+ * baseline (RB L1634: "+1 for roughly every 800 exp on the players").
+ */
+export const LYRIAN_BASELINE_PARTY_SPIRIT_CORE = 1000;
+
+/** Rulebook SC-scaling step: +1 main-stat total per ~800 party SC. */
+export const LYRIAN_SPIRIT_CORE_PER_STAT_POINT = 800;
+
+/**
+ * Resolve the danger level a party Spirit Core falls into (band minimum
+ * inclusive; everything ≥ 4000 is C, everything < 2000 is F).
+ */
+export function lyrianDangerLevelForSpiritCore(partySpiritCore: number): LyrianDangerLevel {
+    if (partySpiritCore < LYRIAN_DANGER_LEVEL_SC_RANGES.E.min) return 'F';
+    if (partySpiritCore < LYRIAN_DANGER_LEVEL_SC_RANGES.D.min) return 'E';
+    if (partySpiritCore < LYRIAN_DANGER_LEVEL_SC_RANGES.C.min) return 'D';
+    return 'C';
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Unit tiers (RB L1624-1660, L704-712)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Lyrian enemy unit tier. Enemy-side subset of the engine's LyrianUnitTier
+ * (derived-stats.ts adds 'pc'); 'grunt' | 'heroic' | 'boss' per RB L498.
+ * Consumers importing both types alias one of them.
+ */
+export type LyrianUnitTier = 'grunt' | 'heroic' | 'boss';
+
+/**
+ * Canonical stat budget & action economy per unit tier.
+ *
+ * - grunt:  main-stat total ~13-14 (RB L1634); "only 2 AP and 1 RP"
+ *   (L1636); "grunts always instantly die if they are reduced to 0" (L712).
+ * - heroic: ~18-19 (RB L1646); "same AP and RP as PC's" (L1650) → 4 AP /
+ *   2 + Agility RP (derived-stats.ts); Downed rules apply (RB L712).
+ * - boss:   ~22-24 (RB L1656); base economy matches heroic, and bosses
+ *   "should have abilities that let them do more for less AP or give them
+ *   additional AP and RP to work with" (RB L1658) → supportsBonusApRp.
+ *
+ * `baseMainStatTotal` is the band floor — the deterministic baseline the
+ * SC-scaling generator starts from.
+ */
+export interface LyrianUnitTierBudget {
+    mainStatTotalMin: number;
+    mainStatTotalMax: number;
+    baseMainStatTotal: number;
+    maxAp: number;
+    maxRpBase: number;
+    /** Heroic/boss RP = maxRpBase + Agility; grunts are flat 1. */
+    rpScalesWithAgility: boolean;
+    diesInstantlyAtZeroHp: boolean;
+    downedRulesApply: boolean;
+    /** Bosses gain extra AP/RP through abilities (RB L1658). */
+    supportsBonusApRp?: boolean;
+}
+
+export const LYRIAN_UNIT_TIER_BUDGETS: Record<LyrianUnitTier, LyrianUnitTierBudget> = {
+    grunt: {
+        mainStatTotalMin: 13,
+        mainStatTotalMax: 14,
+        baseMainStatTotal: 13,
+        maxAp: 2,
+        maxRpBase: 1,
+        rpScalesWithAgility: false,
+        diesInstantlyAtZeroHp: true,
+        downedRulesApply: false,
+    },
+    heroic: {
+        mainStatTotalMin: 18,
+        mainStatTotalMax: 19,
+        baseMainStatTotal: 18,
+        maxAp: 4,
+        maxRpBase: 2,
+        rpScalesWithAgility: true,
+        diesInstantlyAtZeroHp: false,
+        downedRulesApply: true,
+    },
+    boss: {
+        mainStatTotalMin: 22,
+        mainStatTotalMax: 24,
+        baseMainStatTotal: 22,
+        maxAp: 4,
+        maxRpBase: 2,
+        rpScalesWithAgility: true,
+        diesInstantlyAtZeroHp: false,
+        downedRulesApply: true,
+        supportsBonusApRp: true,
+    },
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Enemy templates
+// ─────────────────────────────────────────────────────────────────────────────
+
+export type LyrianEnemyCategory = 'hobgoblin' | 'bandit' | 'beast' | 'mount' | 'fiend' | 'armatae';
+
+/** One printed enemy ability (bootstrap-JSON shape, verbatim). */
+export interface LyrianEnemyAbility {
+    name: string;
+    cost: string | null;
+    keywords: string[];
+    description: string;
+}
+
+/**
+ * Verbatim printed stat block from a module (Fort Caen bestiary): HP/AP/RP/
+ * Mana, the two-value Dodge/Guard notation (base / reaction value, module
+ * conversion notes L522), and printed attack lines.
+ */
+export interface LyrianPrintedStatBlock {
+    hp: number;
+    ap: number;
+    rp: number;
+    mana: number;
+    initiative: string;
+    /** "8 / 21" — base Evasion (7 + Agility) / Dodge-reaction Evasion. */
+    dodge: string;
+    /** "2 / 4" — base Guard / Block-reaction Guard. */
+    guard: string;
+    lightAttack: string;
+    heavyAttack: string;
+    heavyCrossbow?: string;
+}
+
+/**
+ * A Lyrian enemy template. Fort Caen entries mirror the bootstrap bestiary
+ * verbatim (stats, sub stats, equipment, abilities, tactics, keyword refs);
+ * staples anchor to catalog Mount/weapon stats or the tier bands and are
+ * scaled by `generateLyrianEnemy`.
+ */
+export interface LyrianEnemyPreset {
+    id: string;
+    name: string;
+    /** Bootstrap JSON id when the template mirrors a module entry. */
+    sourceId?: string;
+    category: LyrianEnemyCategory;
+    unitTier: LyrianUnitTier;
+    dangerLevel: LyrianDangerLevel;
+    summary: string;
+    /** Archetype main-stat weights — also the generator's distribution basis. */
+    mainStats: Record<LyrianMainStat, number>;
+    subStats: Record<LyrianSubStat, number>;
+    speed?: number;
+    size?: 'tiny' | 'small' | 'medium' | 'large' | 'huge' | 'gargantuan';
+    equipment: string[];
+    abilities: LyrianEnemyAbility[];
+    tactics: string;
+    skills?: Record<string, string>;
+    /** Catalog keyword cross-refs (bootstrap `lyrian_keyword_refs`). */
+    lyrianKeywordRefs?: string[];
+    /** Verbatim printed module block (Fort Caen bestiary entries). */
+    printed?: LyrianPrintedStatBlock;
+    /** Climax encounter shape (Hooge Farker's reinforcement waves). */
+    encounter?: {
+        roster: string[];
+        reinforcementsPerRound: string;
+        reinforcementMax: number;
+    };
+}
+
+/**
+ * Canonical Lyrian enemy roster (P11.1).
+ *
+ * Fort Caen module (verbatim from fort-caen-bootstrap.json `bestiary`; the
+ * whole module runs at party SC 1000 → danger level F):
+ *   - hobgoblin_fighter (Grunt), hobgoblin_tactician (Elite → heroic),
+ *     hooge_farker (Boss, with printed reinforcement roster).
+ *
+ * Staples span tiers and danger ranks; catalog-anchored stats note their
+ * Mount item source. Insertion order matters: archetypes resolve to the
+ * first roster member of their category, and `listLyrianEnemyPresets`
+ * returns roster order.
+ */
+export const LYRIAN_ENEMY_PRESETS: Record<string, LyrianEnemyPreset> = {
+    // ─────────────────────────────────────────────────────────────────────────
+    // FORT CAEN MODULE — docs/fort-caen/fort-caen-bootstrap.json `bestiary`
+    // ─────────────────────────────────────────────────────────────────────────
+    hobgoblin_fighter: {
+        id: 'hobgoblin_fighter',
+        name: 'Hobgoblin Fighter',
+        sourceId: 'hobgoblin-fighter',
+        category: 'hobgoblin',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Feral hobgoblin raider; attacks the closest target and uses Dodge at the first possible opportunity. Rust-colored skin, bloodshot red eyes; crude speech; consumes the flesh of its victims.',
+        mainStats: { power: 5, focus: 2, agility: 1, toughness: 2 },
+        subStats: { fitness: 4, cunning: 1, reason: 0, awareness: 2, presence: 1 },
+        equipment: ['Heavy bludgeoning weapon'],
+        abilities: [
+            {
+                name: 'Regeneration',
+                cost: '1 AP, 1 Mana',
+                keywords: ['Range: Self'],
+                description: 'You may heal yourself for 15+Toughness (17) HP.',
+            },
+            {
+                name: 'Gobbo Throw Rock',
+                cost: '1 AP',
+                keywords: ['Sure Hit', 'Range: 30ft'],
+                description: 'Deals 2 true damage to the target.',
+            },
+        ],
+        tactics: 'Attack the closest target. Use only Dodge, at the first possible opportunity.',
+        lyrianKeywordRefs: ['sure-hit'],
+        printed: {
+            hp: 25,
+            ap: 2,
+            rp: 1,
+            mana: 1,
+            initiative: '+1',
+            dodge: '8 / 21',
+            guard: '2 / 4',
+            lightAttack: '+2 to hit, 2d4+5 damage',
+            heavyAttack: '+2 to hit, 4d6+10 damage',
+        },
+    },
+
+    hobgoblin_tactician: {
+        id: 'hobgoblin_tactician',
+        name: 'Hobgoblin Tactician',
+        sourceId: 'hobgoblin-tactician',
+        category: 'hobgoblin',
+        // Module prints "Elite"; the engine tier is heroic (RB L498).
+        unitTier: 'heroic',
+        dangerLevel: 'F',
+        summary: 'Elite hobgoblin, cunning and coordinated — a stark contrast to the other attackers. Somehow trained in a unique way; something or someone has sharpened the hobgoblins\' instincts.',
+        mainStats: { power: 7, focus: 5, agility: 3, toughness: 5 },
+        subStats: { fitness: 6, cunning: 1, reason: 1, awareness: 3, presence: 1 },
+        equipment: ['Heavy sword'],
+        skills: { intimidation: '+6' },
+        abilities: [
+            {
+                name: 'Hardened Skin Mutation',
+                cost: null,
+                keywords: [],
+                description: '+2 Guard.',
+            },
+            {
+                name: 'Regeneration',
+                cost: '1 AP, 1 Mana',
+                keywords: ['Range: Self'],
+                description: 'You may heal yourself for 15+Toughness (20) HP.',
+            },
+            {
+                name: 'Stratagem: Lightning',
+                cost: '-',
+                keywords: ['Stratagem', 'Encounter Start Ability', 'Range: All allies in sight, including yourself'],
+                description: 'All allied units (including yourself) gain +1 to initiative and may immediately move up to their speed.',
+            },
+        ],
+        tactics: 'Immediately use Stratagem: Lightning. Attack the target of most opportunity (usually a healer or ranged character) and vary attacks. Best defense: Dodge for heavy attack damage, Guard for light attack damage.',
+        lyrianKeywordRefs: ['stratagem-lightning'],
+        // Printed Guard 7 / 14 kept as printed (conversion notes L523: the
+        // rulebook Block formula gives 10; 14 only reconciles with the
+        // Hardened Skin Mutation's +2 Guard doubling — do not "fix").
+        printed: {
+            hp: 70,
+            ap: 4,
+            rp: 5,
+            mana: 3,
+            initiative: '3',
+            dodge: '10 / 23',
+            guard: '7 / 14',
+            lightAttack: '+5 to hit, 2d4+7 damage',
+            heavyAttack: '+5 to hit, 4d6+14 damage',
+        },
+    },
+
+    hooge_farker: {
+        id: 'hooge_farker',
+        name: 'Hooge Farker',
+        sourceId: 'hooge-farker-boss',
+        category: 'hobgoblin',
+        unitTier: 'boss',
+        dangerLevel: 'F',
+        summary: 'The Elusive Bandit. Human bandit commanding a hobgoblin crew completely; lounges on a makeshift throne of caravan parts draped in stolen textiles. Climax boss of Scene 5.',
+        mainStats: { power: 5, focus: 4, agility: 6, toughness: 4 },
+        subStats: { fitness: 2, cunning: 6, reason: 3, awareness: 3, presence: 6 },
+        equipment: ['Light armor', '2x Shortsword', '4x Throwing Dagger', 'Heavy Crossbow'],
+        abilities: [
+            {
+                // Module prints "Fooker's" (conversion notes L520 — kept).
+                name: "Fooker's Alacrity",
+                cost: null,
+                keywords: [],
+                description: 'Hooge moves first if he ties in initiative.',
+            },
+            {
+                name: "Fooker's Confidence",
+                cost: null,
+                keywords: [],
+                description: 'Hooge cannot flee from combat.',
+            },
+            {
+                name: 'Stratagem: Lightning',
+                cost: '-',
+                keywords: ['Stratagem', 'Encounter Start Ability', 'Range: All allies in sight, including yourself'],
+                description: 'All allied units (including yourself) gain +1 to initiative and may immediately move up to their speed.',
+            },
+            {
+                name: 'Die for me',
+                cost: '0 RP',
+                keywords: ['Range: Self'],
+                description: "Whenever you are targeted by an attack, you may switch the target of the attack to an ally within 5ft of you, as long as the chosen ally isn't already targeted by the attack.",
+            },
+            {
+                name: 'Stab & Run',
+                cost: '2 AP, 1 Mana',
+                keywords: ['Range: Melee Weapon Range'],
+                description: 'You may make a Light attack against the target. Afterwards, you may Sidestep up to twice your movement (Move without provoking attacks of opportunity).',
+            },
+            {
+                name: 'Isolated Strike',
+                cost: '1 AP',
+                keywords: ['Full-Pierce', 'Sure Hit', 'Range: Melee Weapon Range'],
+                description: 'You may make a Light attack against the target. If the target has 0 RP or if they have 2 or more hobgoblins within 5ft of them, this attack gains Full-Pierce and Sure Hit.',
+            },
+        ],
+        tactics: 'Start with atmosphere and a taunt. Act early (initiative +6). Attack swiftly via Stratagem: Lightning and rock-throwing chip damage; engage with caution (throw daggers, size up the party); use Die for me to redirect strong attacks onto goblins; Stab & Run to reposition with goblins between him and the party; Isolated Strike on low-RP or surrounded targets. Goblins swarm and aid Hooge. Reinforcements: 1-2 goblin fighters per round up to a maximum of 6 if the party is winning or Hooge takes high damage.',
+        lyrianKeywordRefs: ['full-pierce', 'sure-hit', 'sidestep', 'isolated'],
+        encounter: {
+            roster: ['hooge-farker x1', 'hobgoblin-fighter x5', '(Reserve) 2-6 hobgoblin-fighter'],
+            reinforcementsPerRound: '1-2',
+            reinforcementMax: 6,
+        },
+        printed: {
+            hp: 100,
+            ap: 4,
+            rp: 8,
+            mana: 3,
+            initiative: '+6',
+            dodge: '13 / 26',
+            guard: '5 / 12',
+            lightAttack: '+4 to hit, 2d4+5 damage',
+            heavyAttack: '+4 to hit, 4d6+10 damage',
+            heavyCrossbow: '120 ft range, ignores 2 points of armor if within 30 ft.',
+        },
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // BANDITS
+    // ─────────────────────────────────────────────────────────────────────────
+    bandit_grunt: {
+        id: 'bandit_grunt',
+        name: 'Bandit',
+        category: 'bandit',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Road bandit preying on the northern trade routes; individually weak, dangerous in a swarm.',
+        // Total 13 = grunt band floor (RB L1634).
+        mainStats: { power: 4, focus: 2, agility: 4, toughness: 3 },
+        subStats: { fitness: 2, cunning: 2, reason: 1, awareness: 2, presence: 2 },
+        equipment: ['Shortsword', 'Sling'],
+        abilities: [
+            {
+                name: 'Sling Rock',
+                cost: '1 AP',
+                keywords: ['Range: 40ft'],
+                description: 'Deals 2 true damage to the target.',
+            },
+        ],
+        tactics: 'Swarm the closest target. Four grunts are equal to one heroic enemy (RB L1640).',
+    },
+
+    bandit_captain: {
+        id: 'bandit_captain',
+        name: 'Bandit Captain',
+        category: 'bandit',
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'Veteran bandit leader in studded leather; fights behind an elite guard and multiattacks.',
+        // Total 19 = heroic band ceiling (RB L1646).
+        mainStats: { power: 5, focus: 4, agility: 5, toughness: 5 },
+        subStats: { fitness: 4, cunning: 4, reason: 3, awareness: 3, presence: 5 },
+        equipment: ['Scimitar', 'Light armor', 'Throwing daggers'],
+        abilities: [
+            {
+                name: 'Multiattack',
+                cost: '2 AP',
+                keywords: [],
+                description: 'You may make two Light attacks against targets within your reach.',
+            },
+            {
+                name: 'Press the Attack',
+                cost: '1 AP',
+                keywords: [],
+                description: 'An ally within 10ft may immediately make a Light attack against the target you hit.',
+            },
+        ],
+        tactics: 'Fight behind the crew; focus the weakest hero; retreat when the swarm breaks.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // BEASTS (catalog Mount-item anchors where noted)
+    // ─────────────────────────────────────────────────────────────────────────
+    dire_wolf: {
+        id: 'dire_wolf',
+        name: 'Dire Wolf',
+        category: 'beast',
+        unitTier: 'grunt',
+        dangerLevel: 'F',
+        summary: 'Large pack hunter with keen smell; topples prey much larger than itself. Anchored to the catalog Wolf mount (HP 25, Speed 25ft, Large).',
+        // Catalog Wolf mount main stats (total 14, inside the grunt band).
+        mainStats: { power: 4, focus: 4, agility: 3, toughness: 3 },
+        subStats: { fitness: 3, cunning: 1, reason: 0, awareness: 4, presence: 2 },
+        speed: 25,
+        size: 'large',
+        equipment: ['Fangs and claws'],
+        abilities: [
+            {
+                name: 'Topple Prey',
+                cost: '2 AP',
+                keywords: [],
+                description: 'On a Light attack hit, the target is knocked prone.',
+            },
+            {
+                name: 'Keen Scent',
+                cost: null,
+                keywords: [],
+                description: 'Cannot be flanked by creatures it can smell.',
+            },
+        ],
+        tactics: 'Circle and surround; topple the largest target, then feed on the downed.',
+    },
+
+    forest_boar: {
+        id: 'forest_boar',
+        name: 'Forest Boar',
+        category: 'beast',
+        unitTier: 'heroic',
+        dangerLevel: 'E',
+        summary: 'Tusked brute that charges in a straight line and tramples anything in its path. Anchored to the catalog Boar mount (HP 45, Speed 30ft, Medium).',
+        // Catalog Boar mount main stats.
+        mainStats: { power: 4, focus: 2, agility: 2, toughness: 4 },
+        subStats: { fitness: 5, cunning: 1, reason: 0, awareness: 2, presence: 2 },
+        speed: 30,
+        size: 'medium',
+        equipment: ['Tusks'],
+        abilities: [
+            {
+                name: 'Boar Charge',
+                cost: '2 AP',
+                keywords: ['Trample'],
+                description: 'Move up to your speed in a straight line and make a Light attack; on hit, the target is knocked prone and you deal an additional Power damage.',
+            },
+        ],
+        tactics: 'Charge the closest target in a straight line; trample healers and ranged characters.',
+    },
+
+    giant_spider: {
+        id: 'giant_spider',
+        name: 'Giant Spider',
+        category: 'beast',
+        unitTier: 'heroic',
+        dangerLevel: 'D',
+        summary: 'Canopy ambusher with a poisonous bite and web; drops onto prey from above. 5e SRD anchor re-skinned to Lyrian budgets.',
+        // Total 15: agility-heavy ambusher inside the heroic band guidance.
+        mainStats: { power: 3, focus: 3, agility: 5, toughness: 4 },
+        subStats: { fitness: 3, cunning: 2, reason: 1, awareness: 4, presence: 1 },
+        size: 'large',
+        equipment: ['Fangs and claws', 'Web spinnerets'],
+        abilities: [
+            {
+                name: 'Web',
+                cost: '1 AP',
+                keywords: ['Range: 30ft'],
+                description: 'The target is rooted until it succeeds a Strength check or the web is dealt 5 damage.',
+            },
+            {
+                name: 'Poisonous Bite',
+                cost: '1 AP',
+                keywords: [],
+                description: 'On a Light attack hit, the target is Poisoned for 1 round.',
+            },
+        ],
+        tactics: 'Ambush from the canopy; web the healers, poison the wounded.',
+    },
+
+    wyvern: {
+        id: 'wyvern',
+        name: 'Wyvern',
+        category: 'beast',
+        unitTier: 'boss',
+        dangerLevel: 'C',
+        summary: 'Apex aerial predator with a venomous sting; dives onto the softest target and climbs away before retaliation. Anchored to the catalog Wyvern mount (HP 75, Speed 40ft, Large).',
+        // Catalog Wyvern mount main stats.
+        mainStats: { power: 6, focus: 4, agility: 3, toughness: 6 },
+        subStats: { fitness: 5, cunning: 2, reason: 1, awareness: 4, presence: 3 },
+        speed: 40,
+        size: 'large',
+        equipment: ['Sting', 'Fangs and claws'],
+        abilities: [
+            {
+                name: 'Poison Sting',
+                cost: '1 AP',
+                keywords: ['Range: Melee'],
+                description: 'On a Light attack hit, the target is Poisoned and takes 1d4 true damage at the start of each of its turns.',
+            },
+            {
+                name: 'Victory Dive',
+                cost: '2 AP',
+                keywords: [],
+                description: 'Fly up to your speed and make a Light attack; on hit, the target is knocked prone.',
+            },
+            {
+                name: 'Flying Mount',
+                cost: null,
+                keywords: [],
+                description: 'Can fly; while flying it may only move in a straight line when making a movement action.',
+            },
+        ],
+        tactics: 'Dive onto the softest target from altitude; never stay within reach of two heroes.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // MOUNTS (catalog Mount items — stat anchors noted per entry)
+    // ─────────────────────────────────────────────────────────────────────────
+    warhorse: {
+        id: 'warhorse',
+        name: 'Warhorse',
+        category: 'mount',
+        unitTier: 'grunt',
+        dangerLevel: 'E',
+        summary: 'Barded war mount; unseated or stolen, it kicks and tramples. Anchored to the catalog Horse mount (HP 30, Speed 50ft, Large).',
+        // Catalog Horse mount main stats.
+        mainStats: { power: 3, focus: 3, agility: 3, toughness: 3 },
+        subStats: { fitness: 4, cunning: 1, reason: 0, awareness: 2, presence: 2 },
+        speed: 50,
+        size: 'large',
+        equipment: ['Hooves', 'Barding'],
+        abilities: [
+            {
+                name: 'Hooves',
+                cost: '1 AP',
+                keywords: [],
+                description: 'You may make a Light attack with your hooves against an adjacent target.',
+            },
+            {
+                // Catalog Horse mount special quality, verbatim.
+                name: 'Line Movement',
+                cost: null,
+                keywords: [],
+                description: 'You may only move in a straight line when making a movement action.',
+            },
+        ],
+        tactics: 'Trample anything adjacent; only changes direction when cornered.',
+    },
+
+    giant_dragonfly: {
+        id: 'giant_dragonfly',
+        name: 'Giant Dragonfly',
+        category: 'mount',
+        unitTier: 'grunt',
+        dangerLevel: 'E',
+        summary: 'Tiny flying mount gone feral; hovers and darts at riders\' eyes. Anchored to the catalog Giant Dragonfly mount (HP 18, Speed 30ft, Small).',
+        // Catalog Giant Dragonfly mount main stats.
+        mainStats: { power: 2, focus: 3, agility: 6, toughness: 1 },
+        subStats: { fitness: 1, cunning: 2, reason: 1, awareness: 4, presence: 1 },
+        speed: 30,
+        size: 'small',
+        equipment: ['Mandibles'],
+        abilities: [
+            {
+                name: 'Hovering Dive',
+                cost: '1 AP',
+                keywords: [],
+                description: 'Fly up to your speed and make a Light attack, then retreat into the air.',
+            },
+            {
+                // Catalog Giant Dragonfly mount special quality, adapted.
+                name: 'Tiny Flying Mount',
+                cost: null,
+                keywords: [],
+                description: 'A tiny flying mount; while moving only on the ground, speed is reduced to 5ft.',
+            },
+        ],
+        tactics: 'Never land; harass mounted riders and soft targets from the air.',
+    },
+
+    pegasus: {
+        id: 'pegasus',
+        name: 'Pegasus',
+        category: 'mount',
+        unitTier: 'heroic',
+        dangerLevel: 'D',
+        summary: 'Pride of the skies; strikes from altitude and herds threats into the open. Anchored to the catalog Pegasus mount (HP 45, Speed 60ft, Large).',
+        // Catalog Pegasus mount main stats.
+        mainStats: { power: 4, focus: 4, agility: 5, toughness: 4 },
+        subStats: { fitness: 4, cunning: 2, reason: 2, awareness: 4, presence: 4 },
+        speed: 60,
+        size: 'large',
+        equipment: ['Hooves'],
+        abilities: [
+            {
+                name: 'Aerial Strike',
+                cost: '1 AP',
+                keywords: [],
+                description: 'Fly up to your speed and make a Light attack; on hit, the target is pushed back 5ft.',
+            },
+            {
+                // Catalog Pegasus mount special quality, adapted.
+                name: 'Flying Mount',
+                cost: null,
+                keywords: [],
+                description: 'Can fly; while flying it may only move in a straight line when making a movement action.',
+            },
+        ],
+        tactics: 'Dive, strike, climb; keep enemies separated from their formation.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // FIENDS (RB L1665: Astra Corruption stage 7 — "replaced by a Fiend")
+    // ─────────────────────────────────────────────────────────────────────────
+    lesser_fiend: {
+        id: 'lesser_fiend',
+        name: 'Lesser Fiend',
+        category: 'fiend',
+        unitTier: 'heroic',
+        dangerLevel: 'D',
+        summary: 'Minor astra-born demon; the form a corrupted soul takes short of full Fiendhood (RB L1665).',
+        // Total 18 = heroic band floor (RB L1646).
+        mainStats: { power: 5, focus: 4, agility: 4, toughness: 5 },
+        subStats: { fitness: 4, cunning: 3, reason: 3, awareness: 3, presence: 4 },
+        equipment: ['Claws', 'Infernal horns'],
+        abilities: [
+            {
+                name: 'Hellfire Touch',
+                cost: '1 AP',
+                keywords: [],
+                description: 'On a Light attack hit, the target catches fire (Burning 1).',
+            },
+            {
+                name: 'Astra Bloom',
+                cost: '2 AP',
+                keywords: [],
+                description: 'All enemies within 10ft gain 1 Astra Corruption exposure.',
+            },
+        ],
+        tactics: 'Burn the formation; expose the healer; retreat through the astra when hurt.',
+    },
+
+    astra_fiend: {
+        id: 'astra_fiend',
+        name: 'Astra Fiend',
+        category: 'fiend',
+        unitTier: 'boss',
+        dangerLevel: 'C',
+        summary: 'The catastrophic end state of Astra Corruption: a soul fully consumed by astra, lost and replaced by a Fiend (RB L1665).',
+        // Total 22 = boss band floor (RB L1656).
+        mainStats: { power: 6, focus: 5, agility: 5, toughness: 6 },
+        subStats: { fitness: 6, cunning: 4, reason: 4, awareness: 4, presence: 6 },
+        equipment: ['Claws', 'Corrupted plating'],
+        abilities: [
+            {
+                name: 'Corruption Aura',
+                cost: null,
+                keywords: ['Range: 30ft'],
+                description: 'Enemies within 30ft gain 1 Astra Corruption exposure at the end of each combat.',
+            },
+            {
+                name: 'Astra Nova',
+                cost: '2 AP, 2 Mana',
+                keywords: [],
+                description: 'All enemies within 15ft take 2 + Focus true damage.',
+            },
+        ],
+        tactics: 'Stand at the center; let the aura and novas grind the party down before closing.',
+    },
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // ARMATAE (RB L814: "mindless or unliving... not mounts"; RB L954 pilot)
+    // ─────────────────────────────────────────────────────────────────────────
+    armata_sentinel: {
+        id: 'armata_sentinel',
+        name: 'Armata Sentinel',
+        category: 'armatae',
+        unitTier: 'heroic',
+        dangerLevel: 'D',
+        summary: 'Piloted iron war machine; mindless and unliving, it holds the line until the hatch is forced open (RB L814, L954).',
+        // Total 18 = heroic band floor (RB L1646).
+        mainStats: { power: 5, focus: 3, agility: 3, toughness: 7 },
+        subStats: { fitness: 6, cunning: 1, reason: 2, awareness: 3, presence: 1 },
+        speed: 20,
+        size: 'large',
+        equipment: ['Iron plating', 'Integrated heavy blade'],
+        abilities: [
+            {
+                name: 'Iron Frame',
+                cost: null,
+                keywords: [],
+                description: 'This unit is mindless and unliving: it cannot be commanded, charmed, or used as a mount.',
+            },
+            {
+                name: 'Lock the Hatch',
+                cost: '1 RP',
+                keywords: [],
+                description: 'While the hatch is sealed, incoming critical hits are downgraded to normal hits.',
+            },
+        ],
+        tactics: 'Hold the chokepoint; never break formation; retreat only when the hatch fails.',
+    },
+
+    armata_colossus: {
+        id: 'armata_colossus',
+        name: 'Armata Colossus',
+        category: 'armatae',
+        unitTier: 'boss',
+        dangerLevel: 'C',
+        summary: 'Giant metal colossus with a sealed hatch and a pilot inside; siege weight incarnate (RB L954 GM example).',
+        // Total 22 = boss band floor (RB L1656).
+        mainStats: { power: 7, focus: 3, agility: 2, toughness: 10 },
+        subStats: { fitness: 8, cunning: 1, reason: 2, awareness: 2, presence: 1 },
+        speed: 20,
+        size: 'huge',
+        equipment: ['Iron plating', 'Siege claws'],
+        abilities: [
+            {
+                name: 'Iron Colossus',
+                cost: null,
+                keywords: [],
+                description: 'Mindless and unliving; immune to forced movement against its will.',
+            },
+            {
+                name: 'Siege Slam',
+                cost: '2 AP',
+                keywords: [],
+                description: 'Make a Heavy attack against a target; on hit, everything within 5ft is pushed 5ft.',
+            },
+        ],
+        tactics: 'Advance in a straight line toward the largest formation; slam, stomp, repeat.',
+    },
+};
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Lookup helpers
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Get a Lyrian enemy preset by id, bootstrap sourceId, or name
+ * (normalized: case/space/dash insensitive — same normalization the legacy
+ * 5e helpers use, via fuzzy-enum `normalizeInput`), with a typo-tolerant
+ * similarity fallback (>= 0.85) for LLM-driven callers.
+ */
+const LYRIAN_PRESET_FUZZY_THRESHOLD = 0.85;
+
+export function getLyrianEnemyPreset(id: string): LyrianEnemyPreset | null {
+    const normalized = normalizeInput(id);
+    for (const preset of Object.values(LYRIAN_ENEMY_PRESETS)) {
+        if (normalizeInput(preset.id) === normalized
+            || (preset.sourceId !== undefined && normalizeInput(preset.sourceId) === normalized)
+            || normalizeInput(preset.name) === normalized) {
+            return preset;
+        }
+    }
+    let best: LyrianEnemyPreset | null = null;
+    let bestScore = LYRIAN_PRESET_FUZZY_THRESHOLD;
+    for (const preset of Object.values(LYRIAN_ENEMY_PRESETS)) {
+        for (const candidate of [preset.id, preset.name, preset.sourceId ?? '']) {
+            const score = similarity(normalized, normalizeInput(candidate));
+            if (score > bestScore) {
+                bestScore = score;
+                best = preset;
+            }
+        }
+    }
+    return best;
+}
+
+export interface LyrianEnemyPresetFilter {
+    category?: LyrianEnemyCategory;
+    unitTier?: LyrianUnitTier;
+    dangerLevel?: LyrianDangerLevel;
+}
+
+/**
+ * List Lyrian enemy presets (roster order), optionally filtered by
+ * category / unit tier / danger level.
+ */
+export function listLyrianEnemyPresets(filter: LyrianEnemyPresetFilter = {}): LyrianEnemyPreset[] {
+    return Object.values(LYRIAN_ENEMY_PRESETS).filter(preset =>
+        (filter.category === undefined || preset.category === filter.category)
+        && (filter.unitTier === undefined || preset.unitTier === filter.unitTier)
+        && (filter.dangerLevel === undefined || preset.dangerLevel === filter.dangerLevel),
+    );
+}
+
+/**
+ * Search Lyrian enemy presets by free text (id, name, summary, tactics,
+ * category, equipment, ability names/descriptions). Score ladder mirrors
+ * the catalog search: exact > prefix > substring > text; ties break by name.
+ * Empty query returns the full roster.
+ */
+export function searchLyrianEnemyPresets(query: string): LyrianEnemyPreset[] {
+    const normalizedQuery = normalizeInput(query);
+    if (!normalizedQuery) return Object.values(LYRIAN_ENEMY_PRESETS);
+
+    const scored: { preset: LyrianEnemyPreset; score: number }[] = [];
+    for (const preset of Object.values(LYRIAN_ENEMY_PRESETS)) {
+        const id = normalizeInput(preset.id);
+        const name = normalizeInput(preset.name);
+        const text = [
+            preset.summary,
+            preset.tactics,
+            preset.category,
+            ...preset.equipment,
+            ...preset.abilities.map(ability => `${ability.name} ${ability.description}`),
+        ].join(' ').toLowerCase();
+
+        let score = 0;
+        if (id === normalizedQuery || name === normalizedQuery) score = 100;
+        else if (id.startsWith(normalizedQuery) || name.startsWith(normalizedQuery)) score = 80;
+        else if (id.includes(normalizedQuery) || name.includes(normalizedQuery)) score = 65;
+        else if (text.includes(normalizedQuery)) score = 30;
+
+        if (score > 0) scored.push({ preset, score });
+    }
+    scored.sort((a, b) => b.score - a.score || a.preset.name.localeCompare(b.preset.name));
+    return scored.map(entry => entry.preset);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Party Spirit Core scaling generator (RB L1620-1660)
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface LyrianGenerateOptions {
+    /** Override the preset's danger level (reported as given). */
+    dangerLevel?: LyrianDangerLevel;
+    /** Override the preset's unit tier (stat band + AP/RP economy follow). */
+    unitTier?: LyrianUnitTier;
+    /**
+     * Party Spirit Core the enemy is balanced against. Defaults to the
+     * given danger level's band floor, else the SC 1000 baseline.
+     */
+    partySpiritCore?: number;
+}
+
+export interface LyrianGeneratedEnemy {
+    id: string;
+    name: string;
+    category: LyrianEnemyCategory;
+    unitTier: LyrianUnitTier;
+    dangerLevel: LyrianDangerLevel;
+    partySpiritCore: number;
+    /** +1 per ~800 party SC above the SC 1000 baseline (RB L1634). */
+    spiritCoreStatBonus: number;
+    /** Tier band floor + spiritCoreStatBonus. */
+    mainStatTotal: number;
+    mainStats: Record<LyrianMainStat, number>;
+    subStats: Record<LyrianSubStat, number>;
+    /** Exact derived stats via computeLyrianDerivedStats (P3.2). */
+    derived: LyrianDerivedStats;
+    equipment: string[];
+    abilities: LyrianEnemyAbility[];
+    tactics: string;
+    summary: string;
+}
+
+const LYRIAN_MAIN_STAT_ORDER: LyrianMainStat[] = ['power', 'focus', 'agility', 'toughness'];
+
+/**
+ * Distribute `total` main-stat points across the four main stats in
+ * proportion to `weights` (the archetype's printed stat profile), using the
+ * largest-remainder method with a deterministic tie-break (fraction desc,
+ * then fixed stat order). The result sums to exactly `total`.
+ */
+function distributeLyrianMainStats(
+    total: number,
+    weights: Record<LyrianMainStat, number>,
+): Record<LyrianMainStat, number> {
+    const weightSum = LYRIAN_MAIN_STAT_ORDER.reduce(
+        (sum, stat) => sum + Math.max(0, weights[stat]), 0,
+    );
+
+    const result = { power: 0, focus: 0, agility: 0, toughness: 0 } as Record<LyrianMainStat, number>;
+    const fractions: { stat: LyrianMainStat; fraction: number; order: number }[] = [];
+    let assigned = 0;
+
+    for (let order = 0; order < LYRIAN_MAIN_STAT_ORDER.length; order += 1) {
+        const stat = LYRIAN_MAIN_STAT_ORDER[order];
+        const weight = Math.max(0, weights[stat]);
+        const exact = weightSum > 0 ? (total * weight) / weightSum : total / LYRIAN_MAIN_STAT_ORDER.length;
+        const whole = Math.floor(exact);
+        result[stat] = whole;
+        assigned += whole;
+        fractions.push({ stat, fraction: exact - whole, order });
+    }
+
+    let remainder = total - assigned;
+    fractions.sort((a, b) => b.fraction - a.fraction || a.order - b.order);
+    for (let index = 0; remainder > 0; index = (index + 1) % fractions.length) {
+        result[fractions[index].stat] += 1;
+        remainder -= 1;
+    }
+    return result;
+}
+
+/**
+ * Generate a Lyrian enemy from a template id / name / archetype (category),
+ * scaled to the party's Spirit Core.
+ *
+ * - Stat total = tier band floor (13/18/22) + 1 per ~800 party SC above the
+ *   SC 1000 baseline (RB L1634/L1646/L1656), distributed across the four
+ *   main stats by the template's archetype weights (largest remainder).
+ * - AP/RP economy and derived stats (maxHp, maxMana, evasion, guard,
+ *   blockGuard, potency, speed, maxAp, maxRp) come from
+ *   computeLyrianDerivedStats with the effective unit tier (grunts: 2 AP /
+ *   1 RP; heroic/boss: 4 AP / 2 + Agility RP).
+ *
+ * Returns null for unknown templates.
+ */
+export function generateLyrianEnemy(
+    templateOrArchetype: string,
+    options: LyrianGenerateOptions = {},
+): LyrianGeneratedEnemy | null {
+    const normalized = normalizeInput(templateOrArchetype);
+    const preset = getLyrianEnemyPreset(templateOrArchetype)
+        // Archetype fallback: first roster member of the matching category.
+        ?? Object.values(LYRIAN_ENEMY_PRESETS).find(candidate => candidate.category === normalized)
+        ?? null;
+    if (!preset) return null;
+
+    const unitTier = options.unitTier ?? preset.unitTier;
+    const budget = LYRIAN_UNIT_TIER_BUDGETS[unitTier];
+
+    const partySpiritCore = options.partySpiritCore
+        ?? (options.dangerLevel !== undefined
+            ? LYRIAN_DANGER_LEVEL_SC_RANGES[options.dangerLevel].min
+            : LYRIAN_BASELINE_PARTY_SPIRIT_CORE);
+
+    const spiritCoreStatBonus = Math.max(0, Math.floor(
+        (partySpiritCore - LYRIAN_BASELINE_PARTY_SPIRIT_CORE) / LYRIAN_SPIRIT_CORE_PER_STAT_POINT,
+    ));
+    const mainStatTotal = budget.baseMainStatTotal + spiritCoreStatBonus;
+    const mainStats = distributeLyrianMainStats(mainStatTotal, preset.mainStats);
+
+    const derived = computeLyrianDerivedStats({
+        power: mainStats.power,
+        focus: mainStats.focus,
+        agility: mainStats.agility,
+        toughness: mainStats.toughness,
+        fitness: preset.subStats.fitness,
+        cunning: preset.subStats.cunning,
+        reason: preset.subStats.reason,
+        awareness: preset.subStats.awareness,
+        presence: preset.subStats.presence,
+        unitTier,
+        baseSpeed: preset.speed,
+    });
+
+    return {
+        id: preset.id,
+        name: preset.name,
+        category: preset.category,
+        unitTier,
+        dangerLevel: options.dangerLevel ?? lyrianDangerLevelForSpiritCore(partySpiritCore),
+        partySpiritCore,
+        spiritCoreStatBonus,
+        mainStatTotal,
+        mainStats,
+        subStats: { ...preset.subStats },
+        derived,
+        equipment: [...preset.equipment],
+        abilities: preset.abilities.map(ability => ({ ...ability, keywords: [...ability.keywords] })),
+        tactics: preset.tactics,
+        summary: preset.summary,
+    };
 }
