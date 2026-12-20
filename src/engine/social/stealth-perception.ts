@@ -104,6 +104,8 @@ export interface SocialRollOptions {
     seed?: string;
     /** Injectable d20 roller (1-20) for reproducible tests; overrides seed. */
     rollD20?: () => number;
+    /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+    random?: () => number;
 }
 
 export interface SocialSkillCheckOptions extends SocialRollOptions {
@@ -140,6 +142,7 @@ export function resolveSocialSkillCheck(
             situationalModifiers: options.situationalModifiers,
             seed: options.seed,
             rollD20: options.rollD20,
+            random: options.random,
         });
     }
 
@@ -156,6 +159,7 @@ export function resolveSocialSkillCheck(
         situationalModifiers: (options.situationalModifiers ?? 0) + legacyModifier,
         seed: options.seed,
         rollD20: options.rollD20,
+        random: options.random,
     });
 }
 
@@ -183,6 +187,7 @@ export function rollStealthVsPerception(
         dc: 0,
         seed: options.seed ? `${options.seed}:speaker` : undefined,
         rollD20: options.rollD20,
+        random: options.random,
     });
 
     // Listener's Perception check against the speaker's total.
@@ -191,6 +196,7 @@ export function rollStealthVsPerception(
         situationalModifiers: environmentModifier,
         seed: options.seed ? `${options.seed}:listener` : undefined,
         rollD20: options.rollD20,
+        random: options.random,
     });
 
     return {
@@ -298,6 +304,7 @@ export function resolvePartyStealthCheck(
             dc: 0,
             seed: options.seed ? `${options.seed}:stealth:${index}` : undefined,
             rollD20: options.rollD20,
+            random: options.random,
         }),
     }));
 
@@ -322,6 +329,7 @@ export function resolvePartyStealthCheck(
             dc: partyStealth,
             seed: options.seed ? `${options.seed}:perception:${index}` : undefined,
             rollD20: options.rollD20,
+            random: options.random,
         });
         return {
             characterId: observer.id,

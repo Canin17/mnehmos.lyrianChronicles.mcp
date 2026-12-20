@@ -907,3 +907,38 @@ describe('aggregateConditionModifiers', () => {
         expect(exposed.critical).toBe(true);
     });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — condition ticks + saves ride the injected
+// raw [0,1) roller (the tick rng seam accepts a CombatRNG-shape roller).
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('start-of-turn condition damage replays deterministically from the same raw roller seed', () => {
+    const state: ActiveLyrianCondition[] = [{ id: 'bleeding', value: 0 }];
+    const run = () => tickStartOfTurnConditions(state, {}, seedrandom('cond-rng'));
+    expect(run().events).toEqual(run().events);
+  });
+
+  it('condition dice ride the injected roller and never Math.random', () => {
+    const spy = vi.spyOn(Math, 'random');
+    const state: ActiveLyrianCondition[] = [{ id: 'bleeding', value: 0 }];
+    // floor(0.5 * 6) + 1 = 4.
+    const tick = tickStartOfTurnConditions(state, {}, () => 0.5);
+    expect(tick.events[0]).toMatchObject({ kind: 'damage', conditionId: 'bleeding', amount: 4 });
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('end-of-turn saves ride the injected roller', () => {
+    const spy = vi.spyOn(Math, 'random');
+    const state: ActiveLyrianCondition[] = [{ id: 'sunder', value: 2, saveEnds: true, applierFocus: 2 }];
+    // floor(0.5 * 10) + 1 = 6 -> 2d10 = 12 + Toughness 4 = 16 vs potency 11+2 = 13.
+    const tick = tickEndOfTurnConditions(state, { toughness: 4 }, () => 0.5);
+    expect(tick.saves[0].save.dice).toEqual([6, 6]);
+    expect(tick.saves[0].save.saveTotal).toBe(16);
+    expect(tick.saves[0].save.succeeded).toBe(true);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

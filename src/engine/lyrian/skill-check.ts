@@ -98,6 +98,9 @@ export interface LyrianSkillCheckInput {
   seed?: string;
   /** Injectable d20 roller (1-20) for reproducible tests; overrides seed. */
   rollD20?: () => number;
+  /** Injectable raw [0,1) roller (CombatRNG shape; engine.random()); used when
+   *  rollD20 is absent. Beats seed so rolls ride the encounter stream. */
+  random?: () => number;
 }
 
 /** One expertise as it applies to (or loses against) a roll. */
@@ -142,6 +145,7 @@ export interface LyrianSkillCheckResult {
 
 function rollD20(input: LyrianSkillCheckInput): number {
   if (input.rollD20) return input.rollD20();
+  if (input.random) return Math.floor(input.random() * 20) + 1;
   if (input.seed) return Math.floor(seedrandom(input.seed)() * 20) + 1;
   return Math.floor(Math.random() * 20) + 1;
 }

@@ -441,6 +441,9 @@ export interface GenerateOutcropInput {
   rollInt?: (min: number, max: number) => number;
   /** Deterministic seed (seedrandom) when the roller is not injected. */
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed so the generated
+   *  outcrop rides the encounter stream. */
+  random?: () => number;
 }
 
 /**
@@ -472,8 +475,11 @@ export interface OutcropState {
   gatheredTodayByActorIds: string[];
 }
 
-function seededRollInt(seed?: string): (min: number, max: number) => number {
-  const rng = seed ? seedrandom(seed) : Math.random;
+function seededRollInt(
+  random?: () => number,
+  seed?: string,
+): (min: number, max: number) => number {
+  const rng = random ?? (seed ? seedrandom(seed) : Math.random);
   return (min: number, max: number) => min + Math.floor(rng() * (max - min + 1));
 }
 
@@ -496,7 +502,7 @@ export function generateOutcrop(input: GenerateOutcropInput): OutcropState {
       `Unknown outcrop tier/difficulty: ${input.tier}/${input.difficulty}.`,
     );
   }
-  const rollInt = input.rollInt ?? seededRollInt(input.seed);
+  const rollInt = input.rollInt ?? seededRollInt(input.random, input.seed);
   const rollRange = (range: { min: number; max: number }): number =>
     rollInt(range.min, range.max);
   const variationRoll =
@@ -666,13 +672,20 @@ export interface ExecuteGatheringStrikeInput {
   rollDie?: (sides: number) => number;
   /** Deterministic seed (seedrandom) when the roller is not injected. */
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+  random?: () => number;
 }
 
 function createRollDie(input: {
   rollDie?: (sides: number) => number;
+  random?: () => number;
   seed?: string;
 }): (sides: number) => number {
   if (input.rollDie) return input.rollDie;
+  if (input.random) {
+    const random = input.random;
+    return (sides: number) => Math.floor(random() * sides) + 1;
+  }
   const seeded = input.seed ? seedrandom(input.seed) : null;
   return seeded
     ? (sides: number) => Math.floor(seeded() * sides) + 1
@@ -947,6 +960,8 @@ export interface EndGatheringSessionInput {
   rollDie?: (sides: number) => number;
   /** Deterministic seed (seedrandom) when the roller is not injected. */
   seed?: string;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+  random?: () => number;
 }
 
 export interface GatheringSessionResult {

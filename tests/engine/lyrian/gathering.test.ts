@@ -1518,3 +1518,41 @@ wikiDescribe('verbatim canon — rulebook-0.13.3.md (Gathering, L1096-1168)', ()
     expect(johnFinal).toContain('obtains both the iron and silver rewards');
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — outcrop generation + Strike/Explosive dice
+// ride the injected [0,1) roller. Precedence: rollDie/rollInt > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('outcrop generation replays deterministically from the same raw roller seed', () => {
+    const run = () => generateOutcrop({ tier: 1, difficulty: 'easy', random: seedrandom('outcrop-rng') });
+    expect(run()).toEqual(run());
+  });
+
+  it('strike dice ride the injected roller and never Math.random', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 10) + 1 = 6; 6 + gathering skill 5 = 11 NP.
+    const state = executeGatheringStrike(session(), { action: 'basic_strike', random: () => 0.5 });
+    expect(state.nodePoints).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('the Explosive injury roll rides the injected roller', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // NP 10 required, 0 earned -> explosion; floor(0.5 * 10) + 1 = 6 -> LYRIAN_INJURY_TABLE[5].
+    const result = endGatheringSession(
+      createGatheringSession({
+        outcrop: outcrop({ variationId: 'explosive', nodePoints: 10, luckyPoints: 5 }),
+        actorId: 'john-mining',
+        gatheringSkill: 5,
+      }),
+      { random: () => 0.5 },
+    );
+    expect(result.npCleared).toBe(false);
+    expect(result.explosionInjury).toEqual(LYRIAN_INJURY_TABLE[5]);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

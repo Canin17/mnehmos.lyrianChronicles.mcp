@@ -759,6 +759,7 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
                         }
                         : input.rollDie,
                     seed: replay ? undefined : input.seed,
+                    random: replay ? undefined : input.random,
                 });
                 if (mode === 'blanketing') {
                     captured = { roll: resolution.accuracy.roll, dice: resolution.diceRolls };

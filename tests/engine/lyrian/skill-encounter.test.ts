@@ -1102,3 +1102,46 @@ wikiDescribe('Skill Encounters verbatim canon (rulebook-0.13.3.md)', () => {
     );
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — initiative + Skill Check/Engage rolls ride
+// the injected [0,1) roller so the encounter rewinds with snapshot()/restore().
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('initiative replays deterministically from the same raw roller seed', () => {
+    const run = () => createSkillEncounter(skillEncounterInput({ random: seedrandom('se-init-rng') }));
+    expect(run().initiativeOrder).toEqual(run().initiativeOrder);
+  });
+
+  it('the Skill Check roll rides the injected roller and never Math.random', () => {
+    const state = twoPcEncounter();
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 20) + 1 = 11.
+    const res = executeSkillEncounterCheck(state, {
+      actorId: 'pc1',
+      eventId: 'cave-collapse',
+      skill: 'magic',
+      skillPoints: 5,
+      subStats: { reason: 3 },
+      random: () => 0.5,
+    });
+    expect(res.check.roll).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('the Skill Engage roll rides the injected roller (spread forwarding)', () => {
+    const state = twoPcEncounter();
+    const spy = vi.spyOn(Math, 'random');
+    const res = executeSkillEncounterEngage(state, {
+      actorId: 'pc1',
+      eventId: 'cave-collapse',
+      ability: { name: 'Fireball', manaCost: 3, apCost: 1 },
+      skillRoll: { skill: 'magic', skillPoints: 5, subStats: { reason: 3 }, random: () => 0.5 },
+    });
+    expect(res.check!.roll).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

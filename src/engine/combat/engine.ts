@@ -402,6 +402,8 @@ export interface LyrianFallActionOptions {
     intentionalJump?: boolean;
     rollDie?: () => number;
     seed?: string;
+    /** Injectable raw [0,1) roller; defaults to the encounter's seeded stream. */
+    random?: () => number;
 }
 
 export interface LyrianFallActionResult {
@@ -423,6 +425,8 @@ export interface LyrianWallSlamActionOptions {
     toPosition?: { x: number; y: number };
     rollDie?: () => number;
     seed?: string;
+    /** Injectable raw [0,1) roller; defaults to the encounter's seeded stream. */
+    random?: () => number;
 }
 
 export interface LyrianWallSlamActionResult {
@@ -2799,7 +2803,15 @@ export class CombatEngine {
             fallFt: options.fallFt,
             intentionalJump: options.intentionalJump,
             rollDie: options.rollDie,
-            seed: options.seed
+            seed: options.seed,
+            // Engine-backed fallback: ride the encounter's seeded stream when the
+            // GM injected no roller or seed, so replay rewinds with
+            // snapshot()/restore() instead of diverging on Math.random().
+            random:
+                options.random ??
+                (options.rollDie === undefined && options.seed === undefined
+                    ? () => this.random()
+                    : undefined),
         });
         const hpBefore = actor.hp;
         // Fall damage is true damage (L544) — applied raw.
@@ -2859,7 +2871,14 @@ export class CombatEngine {
             knockbackFt: options.knockbackFt,
             spaceAvailableFt: options.spaceAvailableFt,
             rollDie: options.rollDie,
-            seed: options.seed
+            seed: options.seed,
+            // Engine-backed fallback: ride the encounter's seeded stream (see
+            // applyLyrianFallDamage) so replay rewinds with snapshot()/restore().
+            random:
+                options.random ??
+                (options.rollDie === undefined && options.seed === undefined
+                    ? () => this.random()
+                    : undefined),
         });
         const hpBefore = actor.hp;
         if (result.fall && result.fall.total > 0) {

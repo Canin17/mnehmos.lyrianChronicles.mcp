@@ -972,3 +972,37 @@ describe('P6.9 condition modifiers forwarded into attack resolution (H3-09)', ()
         expect(result.attacks![0]!.attack.accuracy.targetEvasion).toBe(7); // 12 - 5
     });
 });
+
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — attack-based abilities forward the injected
+// [0,1) roller into resolveLyrianAttack (the save path already rode it, af37b41).
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — attack rolls ride the injected roller (fix(rng))', () => {
+  const arcaneBlast = (random: () => number) =>
+    resolveLyrianAbility({
+      ability: 'Arcane Blast',
+      caster: CASTER,
+      ap: 1,
+      mana: 5,
+      targets: [{ id: 't1', defender: defender() }],
+      random,
+    });
+
+  it('attack-based abilities replay deterministically from the same raw roller seed', () => {
+    const a = arcaneBlast(seedrandom('ability-atk-rng'));
+    const b = arcaneBlast(seedrandom('ability-atk-rng'));
+    expect(a.attacks![0]!.attack.accuracy.roll).toBe(b.attacks![0]!.attack.accuracy.roll);
+    expect(a.attacks![0]!.attack.diceRolls).toEqual(b.attacks![0]!.attack.diceRolls);
+  });
+
+  it('the attack loop rides the injected roller and never Math.random', () => {
+    const spy = vi.spyOn(Math, 'random');
+    const result = arcaneBlast(() => 0.5);
+    // floor(0.5 * 20) + 1 = 11; Arcane Blast 4d6 -> floor(0.5 * 6) + 1 = 4 per die.
+    expect(result.attacks![0]!.attack.accuracy.roll).toBe(11);
+    expect(result.attacks![0]!.attack.diceRolls).toEqual([4, 4, 4, 4]);
+    expect(result.attacks![0]!.attack.rolledDamage).toBe(24); // 4x4 dice + 2 x Power 4
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

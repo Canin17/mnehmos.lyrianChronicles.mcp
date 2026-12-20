@@ -839,3 +839,48 @@ describe('computeLyrianFallDamage', () => {
     expect(result.total).toBe(6);
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — fall damage rides the injected [0,1)
+// roller through the pure resolver, turn-end throw-off, and mount-defeat paths.
+// Precedence: rollDie > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('fall damage replays deterministically from the same raw roller seed', () => {
+    const run = () => computeLyrianFallDamage({ fallFt: 30, random: seedrandom('fall-rng') });
+    expect(run().rolls).toEqual(run().rolls);
+    expect(run().total).toBe(run().total);
+  });
+
+  it('rides the injected roller, never Math.random, and outranks seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 6) + 1 = 4 -> 3d6 = 12.
+    expect(computeLyrianFallDamage({ fallFt: 30, random: () => 0.5 }).rolls).toEqual([4, 4, 4]);
+    expect(computeLyrianFallDamage({ fallFt: 10, random: () => 0.5, seed: 'ignored' }).rolls).toEqual([4]);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('rollDie outranks the injected roller', () => {
+    expect(computeLyrianFallDamage({ fallFt: 10, rollDie: () => 6, random: () => 0.5 }).rolls).toEqual([6]);
+  });
+
+  it('a thrown flying rider and a slain mount both fall on the injected roller', () => {
+    const spy = vi.spyOn(Math, 'random');
+    const turnEnd = resolveMountedTurnEnd({
+      mountId: 'wyvern',
+      requiredRidingSkillPoints: 5,
+      ridingCheck: riding(3, 5, 16),
+      flying: true,
+      altitudeFt: 30,
+      random: () => 0.5,
+    });
+    expect(turnEnd.thrownOff).toBe(true);
+    expect(turnEnd.fall!.rolls).toEqual([4, 4, 4]);
+    const defeat = onMountDefeated({ mountId: 'wyvern', mountHp: 0, riderMounted: true, altitudeFt: 30, random: () => 0.5 });
+    expect(defeat.fall!.rolls).toEqual([4, 4, 4]);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

@@ -877,3 +877,46 @@ describe('AUDIT P0-1 — Lyrian movementRemaining seeds from speed (20 ft)', () 
         expect(participant(engine, 'knight').movementRemaining).toBe(30);
     });
 });
+
+// ---------------------------------------------------------------------------
+// Seeded RNG rewind (fix(rng)) — the engine seeds fall / wall-slam dice from
+// the encounter CombatRNG, so snapshot()/restore() replays identical rolls.
+// ---------------------------------------------------------------------------
+describe('seeded RNG rewind — snapshot/restore replays seeded fall rolls (fix(rng))', () => {
+  it('applyLyrianFallDamage rolls ride the encounter seed and rewind with snapshot()/restore()', () => {
+    const engine = makeEngine();
+    engine.startEncounter([heroParticipant(), gruntParticipant()]);
+    const snapshot = engine.snapshot();
+    const first = engine.applyLyrianFallDamage('hero', { fallFt: 35 });
+    const firstRolls = first.fall!.damage.rolls;
+    expect(firstRolls).toHaveLength(3);
+    // Burn the stream so a non-rewinding replay would diverge.
+    engine.random();
+    engine.restore(snapshot);
+    const second = engine.applyLyrianFallDamage('hero', { fallFt: 35 });
+    expect(second.fall!.damage.rolls).toEqual(firstRolls);
+  });
+
+  it('applyLyrianWallSlam rolls ride the encounter seed and rewind with snapshot()/restore()', () => {
+    const engine = makeEngine();
+    engine.startEncounter([heroParticipant(), gruntParticipant()]);
+    const snapshot = engine.snapshot();
+    const first = engine.applyLyrianWallSlam('hero', { knockbackFt: 40, spaceAvailableFt: 10 });
+    const firstRolls = first.slam!.fall!.rolls;
+    expect(firstRolls).toHaveLength(3);
+    engine.random();
+    engine.restore(snapshot);
+    const second = engine.applyLyrianWallSlam('hero', { knockbackFt: 40, spaceAvailableFt: 10 });
+    expect(second.slam!.fall!.rolls).toEqual(firstRolls);
+  });
+
+  it('the engine fall never touches Math.random when the encounter seeds it', () => {
+    const engine = makeEngine();
+    engine.startEncounter([heroParticipant(), gruntParticipant()]);
+    const spy = vi.spyOn(Math, 'random');
+    const result = engine.applyLyrianFallDamage('hero', { fallFt: 35 });
+    expect(result.fall!.damage.rolls).toHaveLength(3);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

@@ -781,6 +781,19 @@ function defaultRng(): LyrianConditionRng {
     return { rollDie: (sides: number) => Math.floor(Math.random() * sides) + 1 };
 }
 
+/**
+ * The tick roller seam accepts either a LyrianConditionRng or a raw [0,1)
+ * roller (CombatRNG shape; engine.random()), wrapped to the die's faces. This
+ * lets pure callers ride the seeded stream instead of defaultRng()'s Math.random.
+ */
+function normalizeConditionRng(rng?: LyrianConditionRng | (() => number)): LyrianConditionRng {
+    if (typeof rng === 'function') {
+        const random = rng;
+        return { rollDie: (sides: number) => Math.floor(random() * sides) + 1 };
+    }
+    return rng ?? defaultRng();
+}
+
 function findCondition(
     conditions: readonly ActiveLyrianCondition[],
     id: LyrianConditionId,
@@ -1101,9 +1114,9 @@ export function consumeSanctifyStack(
 export function tickStartOfTurnConditions(
     activeConditions: readonly ActiveLyrianCondition[],
     actor: LyrianConditionTickActor,
-    rng?: LyrianConditionRng,
+    rng?: LyrianConditionRng | (() => number),
 ): LyrianConditionTickResult {
-    const roll = rng ?? defaultRng();
+    const roll = normalizeConditionRng(rng);
     const events: LyrianConditionEvent[] = [];
     const expired: LyrianConditionExpiration[] = [];
     const resources: LyrianConditionTickResourceModifiers = {
@@ -1221,9 +1234,9 @@ export function tickStartOfTurnConditions(
 export function tickEndOfTurnConditions(
     activeConditions: readonly ActiveLyrianCondition[],
     actor: LyrianConditionTickActor,
-    rng?: LyrianConditionRng,
+    rng?: LyrianConditionRng | (() => number),
 ): LyrianConditionTickResult {
-    const roll = rng ?? defaultRng();
+    const roll = normalizeConditionRng(rng);
     const events: LyrianConditionEvent[] = [];
     const expired: LyrianConditionExpiration[] = [];
     const saves: LyrianConditionSaveOutcome[] = [];

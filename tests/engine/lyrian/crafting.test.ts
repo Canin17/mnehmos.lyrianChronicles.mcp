@@ -1009,3 +1009,34 @@ wikiDescribe('crafting verbatim canon (rulebook-0.13.3.md L1044-1094)', () => {
     );
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — Crafting Dice ride the injected [0,1)
+// roller. Precedence: rollD10 > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('crafting dice replay deterministically from the same raw roller seed', () => {
+    const run = () => executeCraftingAction(freshBow(), { action: 'basic_craft', random: seedrandom('craft-rng') });
+    const a = run();
+    const b = run();
+    expect(a.breakdown.rolls).toEqual(b.breakdown.rolls);
+    expect(a.state.currentCp).toBe(b.state.currentCp);
+  });
+
+  it('rides the injected roller, never Math.random, and outranks seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 10) + 1 = 6; 6 + Crafting Skill 5 = 11 CP.
+    const fixed = executeCraftingAction(freshBow(), { action: 'basic_craft', random: () => 0.5 });
+    expect(fixed.breakdown.rolls).toEqual([6]);
+    expect(fixed.state.currentCp).toBe(11);
+    expect(executeCraftingAction(freshBow(), { action: 'basic_craft', random: () => 0.5, seed: 'ignored' }).breakdown.rolls).toEqual([6]);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('rollD10 outranks the injected roller', () => {
+    const forced = executeCraftingAction(freshBow(), { action: 'basic_craft', rollD10: scriptedRolls(9), random: () => 0.5 });
+    expect(forced.breakdown.rolls).toEqual([9]);
+  });
+});

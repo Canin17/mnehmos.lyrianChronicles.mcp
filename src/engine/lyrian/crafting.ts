@@ -280,6 +280,9 @@ export interface LyrianCraftingActionInput {
   seed?: string;
   /** Injectable d10 roller (1-10) for reproducible tests; overrides seed. */
   rollD10?: () => number;
+  /** Injectable raw [0,1) roller (CombatRNG shape); beats seed so dice ride
+   *  the encounter stream. */
+  random?: () => number;
 }
 
 /** The outcome of ending a craft (shared by Standard Finish and finalize). */
@@ -483,9 +486,10 @@ export function executeCraftingAction(
 
   // One rng stream per action call so multi-roll actions (Beginners Luck)
   // get distinct deterministic rolls from the same seed.
-  const seededRng = !input.rollD10 && input.seed ? seedrandom(input.seed) : null;
+  const seededRng = !input.rollD10 && !input.random && input.seed ? seedrandom(input.seed) : null;
   const rollD10 = (): number => {
     if (input.rollD10) return input.rollD10();
+    if (input.random) return Math.floor(input.random() * 10) + 1;
     if (seededRng) return Math.floor(seededRng() * 10) + 1;
     return Math.floor(Math.random() * 10) + 1;
   };

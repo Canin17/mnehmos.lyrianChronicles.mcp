@@ -234,3 +234,33 @@ describe('resolveEavesdroppingCheck — Lyrian Awareness + Perception', () => {
     expect(a.check.roll).toBeLessThanOrEqual(20);
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — the eavesdropping check forwards the
+// injected [0,1) roller to the social resolver.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  const listener = char('listener', { subStats: LYRIAN_SUBS, skills: { perception: 4 } });
+  const eavesdrop = (random: () => number) =>
+    resolveEavesdroppingCheck({
+      listener,
+      volume: 'TALK',
+      biomeContext: 'forest',
+      atmospherics: [],
+      distance: 10,
+      random,
+    });
+
+  it('the eavesdropping check replays deterministically from the same raw roller seed', () => {
+    expect(eavesdrop(seedrandom('hear-rng')).check.roll).toBe(eavesdrop(seedrandom('hear-rng')).check.roll);
+  });
+
+  it('rides the injected roller, never Math.random, and outranks seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 20) + 1 = 11.
+    expect(eavesdrop(() => 0.5).check.roll).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

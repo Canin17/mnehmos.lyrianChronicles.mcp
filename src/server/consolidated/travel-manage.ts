@@ -5,6 +5,7 @@
  */
 
 import { z } from 'zod';
+import seedrandom from 'seedrandom';
 import { matchAction, isGuidingError } from '../../utils/fuzzy-enum.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
@@ -400,7 +401,8 @@ async function handleTravel(input: TravelManageInput, _ctx: SessionContext, acti
 
         if (discoverer) {
             const wisBonus = Math.floor(((discoverer.stats?.wis || 10) - 10) / 2);
-            discoveryRoll = Math.floor(Math.random() * 20) + 1 + wisBonus;
+            const discoveryRng = input.seed ? seedrandom(input.seed) : Math.random;
+            discoveryRoll = Math.floor(discoveryRng() * 20) + 1 + wisBonus;
             const dc = poi.discoveryDc || 15;
             discovered = discoveryRoll >= dc;
         }

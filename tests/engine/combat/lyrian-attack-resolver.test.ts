@@ -1062,3 +1062,36 @@ describe('Wound Injury incoming damage (RB L941)', () => {
         expect(miss.hpAfter).toBe(40);
     });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — accuracy d20 + damage dice ride the
+// injected [0,1) roller (one shared stream). rollD20/rollDie > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('accuracy + damage dice replay deterministically from the same raw roller seed', () => {
+    const run = () => resolveLyrianAttack(resolveInput({}, {}, { random: seedrandom('atk-rng') }));
+    const a = run();
+    const b = run();
+    expect(a.accuracy.roll).toBe(b.accuracy.roll);
+    expect(a.diceRolls).toEqual(b.diceRolls);
+    expect(a.rolledDamage).toBe(b.rolledDamage);
+  });
+
+  it('rides the injected roller, never Math.random, and outranks seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 20) + 1 = 11; light attack 2d4 -> floor(0.5 * 4) + 1 = 3.
+    const fixed = resolveLyrianAttack(resolveInput({}, {}, { random: () => 0.5 }));
+    expect(fixed.accuracy.roll).toBe(11);
+    expect(fixed.diceRolls).toEqual([3, 3]);
+    expect(resolveLyrianAttack(resolveInput({}, {}, { random: () => 0.5, seed: 'ignored' })).accuracy.roll).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('rollD20/rollDie outrank the injected roller', () => {
+    const forced = resolveLyrianAttack(resolveInput({}, {}, { ...BASE, random: () => 0.5 }));
+    expect(forced.accuracy.roll).toBe(12);
+    expect(forced.diceRolls).toEqual([3, 2]);
+  });
+});

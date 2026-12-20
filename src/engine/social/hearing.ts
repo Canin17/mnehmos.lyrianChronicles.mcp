@@ -200,6 +200,8 @@ export interface EavesdroppingCheckConfig extends HearingRangeConfig {
     seed?: string;
     /** Injectable d20 roller (1-20) for reproducible tests; overrides seed. */
     rollD20?: () => number;
+    /** Injectable raw [0,1) roller (CombatRNG shape); beats seed. */
+    random?: () => number;
 }
 
 export interface EavesdroppingCheckResult {
@@ -231,6 +233,7 @@ export function resolveEavesdroppingCheck(config: EavesdroppingCheckConfig): Eav
         situationalModifiers: (config.situationalModifiers ?? 0) + getEnvironmentModifier(config.atmospherics),
         seed: config.seed,
         rollD20: config.rollD20,
+        random: config.random,
     });
 
     return {

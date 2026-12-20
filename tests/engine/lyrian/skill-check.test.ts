@@ -367,3 +367,30 @@ describe('affiliated sub stat lookup (getAffiliatedSubStat wiring)', () => {
     expect(result.subStatBonus).toBe(expected);
   });
 });
+
+import seedrandom from 'seedrandom';
+// ---------------------------------------------------------------------------
+// Seeded RNG threading (fix(rng)) — the P5.1 resolver accepts a raw [0,1)
+// roller (CombatRNG shape) so encounter rolls ride the seeded stream and
+// rewind with snapshot()/restore(). Precedence: rollD20 > random > seed.
+// ---------------------------------------------------------------------------
+describe('seeded RNG threading — random roller (fix(rng))', () => {
+  it('replays deterministically from the same raw roller seed', () => {
+    const run = () => resolveSkillCheck({ ...BASE, random: seedrandom('skill-check-rng') });
+    expect(run()).toEqual(run());
+  });
+
+  it('rides the injected roller, never Math.random, and outranks seed', () => {
+    const spy = vi.spyOn(Math, 'random');
+    // floor(0.5 * 20) + 1 = 11.
+    expect(resolveSkillCheck({ ...BASE, random: () => 0.5 }).roll).toBe(11);
+    // random beats seed.
+    expect(resolveSkillCheck({ ...BASE, random: () => 0.5, seed: 'ignored' }).roll).toBe(11);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+
+  it('rollD20 outranks the injected roller', () => {
+    expect(resolveSkillCheck({ ...BASE, rollD20: fixedRoll(4), random: () => 0.5 }).roll).toBe(4);
+  });
+});
