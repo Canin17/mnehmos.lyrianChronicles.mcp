@@ -325,6 +325,79 @@ describe('session_manage consolidated tool', () => {
         });
     });
 
+    describe('get_context — assigned quests fallback (V2-12)', () => {
+        it('surfaces assigned quests (quest_logs) when no quest carries an active status', async () => {
+            // Fresh DB: the shared fixture's 'active' quest would mask the
+            // fallback, so rebuild without it.
+            closeDb();
+            const db = getDb(':memory:');
+            const now = new Date().toISOString();
+
+            const worldRepo = new WorldRepository(db);
+            const worldId = randomUUID();
+            worldRepo.create({
+                id: worldId,
+                name: 'Quest World',
+                seed: 'q-1',
+                width: 10,
+                height: 10,
+                tileData: '{}',
+                createdAt: now,
+                updatedAt: now
+            });
+
+            const charRepo = new CharacterRepository(db);
+            const heroId = randomUUID();
+            const sidekickId = randomUUID();
+            for (const [id, name] of [[heroId, 'Hero'], [sidekickId, 'Sidekick']] as const) {
+                charRepo.create({
+                    id,
+                    name,
+                    race: 'Human',
+                    characterClass: 'Fighter',
+                    characterType: 'pc',
+                    hp: 10,
+                    maxHp: 10,
+                    createdAt: now,
+                    updatedAt: now
+                } as any);
+            }
+
+            const questRepo = new QuestRepository(db);
+            const questId = randomUUID();
+            questRepo.create({
+                id: questId,
+                worldId,
+                name: 'Escort the Cart',
+                description: 'Guard the supply cart to Fort Caen',
+                // quest_manage:assign does NOT flip quests.status (V2-12).
+                status: 'available',
+                objectives: [
+                    { id: '1', description: 'Reach the Fort Caen gate', type: 'explore', target: 'gate', required: 1, current: 0, completed: false }
+                ],
+                rewards: { experience: 100, clim: 50, items: [], interludePoints: 0 },
+                prerequisites: [],
+                createdAt: now,
+                updatedAt: now
+            });
+            // Both characters accept the same quest — the fallback dedupes.
+            questRepo.updateLog({ characterId: heroId, activeQuests: [questId], completedQuests: [], failedQuests: [] });
+            questRepo.updateLog({ characterId: sidekickId, activeQuests: [questId], completedQuests: [], failedQuests: [] });
+
+            const result = await handleSessionManage({
+                action: 'get_context',
+                includeQuests: true
+            }, ctx);
+
+            const data = parseResult(result);
+            expect(data.success).toBe(true);
+            expect(data.quests).toHaveLength(1);
+            expect(data.quests[0].title).toBe('Escort the Cart');
+            expect(data.quests[0].status).toBe('available');
+            expect(data.quests[0].currentObjective).toBe('Reach the Fort Caen gate');
+        });
+    });
+
     describe('fuzzy matching', () => {
         it('should auto-correct close typos', async () => {
             const result = await handleSessionManage({

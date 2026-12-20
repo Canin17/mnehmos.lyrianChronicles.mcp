@@ -1217,6 +1217,11 @@ async function handleUnlockClassAbility(args: z.infer<typeof UnlockClassAbilityS
             stepKind: result.stepKind,
             ability: result.ability,
             stepChoice: result.stepChoice,
+            // V2-05(c): step 2 records the pick but does not auto-apply the
+            // skill points — the GM allocates them via allocate_skills.
+            ...(result.unallocatedSkillPoints !== undefined
+                ? { unallocatedSkillPoints: result.unallocatedSkillPoints }
+                : {}),
             costs: result.costs,
             classProgress: result.classProgress,
             mastered: result.mastered,

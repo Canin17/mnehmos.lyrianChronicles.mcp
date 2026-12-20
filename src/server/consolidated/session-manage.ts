@@ -264,6 +264,37 @@ async function handleGetContext(input: SessionManageInput, _ctx: SessionContext)
             status: q.status,
             currentObjective: q.objectives?.find((o: { completed: boolean; description?: string }) => !o.completed)?.description
         }));
+
+        // V2-12: quest_manage:assign records the quest in the character's
+        // quest_logs WITHOUT flipping quests.status — when the status filter
+        // comes up empty, surface the assigned quests (deduped across
+        // characters) so the GM immediately sees the party's active quests.
+        if (context.quests.length === 0) {
+            const logRows = db.prepare(
+                'SELECT character_id, active_quests FROM quest_logs',
+            ).all() as Array<{ character_id: string; active_quests: string }>;
+            const seenQuestIds = new Set<string>();
+            for (const row of logRows) {
+                let activeQuestIds: string[] = [];
+                try {
+                    activeQuestIds = JSON.parse(row.active_quests);
+                } catch {
+                    continue; // malformed row: skip
+                }
+                for (const questId of activeQuestIds) {
+                    if (seenQuestIds.has(questId)) continue;
+                    seenQuestIds.add(questId);
+                    const quest = questRepo.findById(questId);
+                    if (!quest) continue;
+                    context.quests.push({
+                        id: quest.id,
+                        title: quest.name,
+                        status: quest.status,
+                        currentObjective: quest.objectives.find((o: { completed: boolean; description?: string }) => !o.completed)?.description
+                    });
+                }
+            }
+        }
     }
 
     // Get world context

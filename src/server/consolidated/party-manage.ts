@@ -94,6 +94,10 @@ const CreateSchema = z.object({
     name: z.string().min(1).describe('Party name (required)'),
     description: z.string().optional(),
     worldId: z.string().optional(),
+    // V2-18: the top-level inputSchema already accepts currentLocation —
+    // declare it here too or the action schema strips it before create.
+    currentLocation: z.string().optional()
+        .describe('Starting location name (persisted on the party row immediately)'),
     initialMembers: z.array(InitialMemberSchema).optional()
 });
 
@@ -244,6 +248,9 @@ async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<object>
         name: args.name,
         description: args.description,
         worldId: args.worldId,
+        // V2-18: persist the starting location when provided (the schema
+        // always accepted it; PartyRepository.create writes the column).
+        currentLocation: args.currentLocation,
         status: 'active',
         formation: 'standard',
         createdAt: now,

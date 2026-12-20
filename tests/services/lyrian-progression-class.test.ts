@@ -512,3 +512,42 @@ describe('LyrianProgressionService.unlockClass — AUDIT-FIX-2', () => {
         expect(shield.costs.refundKind).toBe('full');
     });
 });
+
+// ── V2-05(c): key-ability skill grants ─────────────────────────────────────
+
+describe('LyrianProgressionService.unlockClass — key-ability skill grants (V2-05)', () => {
+    it('Cavalier Mounted Basics auto-applies its unambiguous +5 Riding grant', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000, interludePoints: 3 });
+        const service = new LyrianProgressionService(db);
+
+        // Cavalier: T1, requirements "None", key ability = Mounted Basics
+        // ("You gain 5 skill points in Riding.").
+        const result = service.unlockClass(charId, 'cavalier');
+
+        expect(result.keyAbilities).toHaveLength(1);
+        expect(result.keyAbilities[0].name).toBe('Mounted Basics');
+        expect(result.keyAbilities[0].status).toBe('learned');
+        // V2-05(c): the unambiguous single-skill grant is auto-applied.
+        expect(result.character.skills?.riding).toBe(5);
+        expect(result.message).toContain('+5 riding');
+        // Persisted, not just returned.
+        const reloaded = new CharacterRepository(db).findById(charId);
+        expect(reloaded!.skills?.riding).toBe(5);
+    });
+
+    it('a duplicate key ability does not re-grant its skill points', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000, interludePoints: 3 });
+        const service = new LyrianProgressionService(db);
+        service.unlockClass(charId, 'cavalier'); // +5 riding (learned)
+
+        // A second class whose Mounted Basics twin is now known: the refund
+        // path must not double-grant. (Exalted Blade/Shield share a key
+        // ability with no skill grant; the duplicate check rides the same
+        // classifyKeyAbilities status.)
+        const result = service.unlockClass(charId, 'exalted-blade', { overrideRequirements: true });
+        expect(result.keyAbilities[0].status).toBe('learned');
+        expect(result.character.skills?.riding).toBe(5); // unchanged, not 10
+    });
+});

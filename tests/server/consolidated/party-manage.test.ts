@@ -153,6 +153,24 @@ describe('party_manage consolidated tool', () => {
             const parsed = extractJson(result.content[0].text);
             expect(parsed.success).toBe(true);
         });
+
+        it('should persist currentLocation at creation (V2-18)', async () => {
+            const result = await handlePartyManage({
+                action: 'create',
+                name: 'The Fellowship',
+                currentLocation: 'Fort Caen'
+            }, ctx);
+
+            const parsed = extractJson(result.content[0].text) as any;
+            expect(parsed.success).toBe(true);
+            expect(parsed.party.currentLocation).toBe('Fort Caen');
+
+            // Persisted immediately: a fresh get reads it back.
+            const fetched = extractJson(
+                (await handlePartyManage({ action: 'get', partyId: parsed.party.id }, ctx)).content[0].text
+            ) as any;
+            expect(fetched.currentLocation).toBe('Fort Caen');
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════════

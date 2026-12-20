@@ -461,6 +461,30 @@ describe('skill_manage consolidated tool', () => {
       expect(responseFailure(second)).toContain('already exhausted');
     });
 
+    it('encounter_check honors a per-check dc override (V2-11)', async () => {
+      const p = await createCaveCollapse(); // Cave Collapse event: DC 15
+      // A seed whose d20 lands in [11..14]: the roll FAILS the event's DC 15
+      // but SUCCEEDS the dc: 10 override — the override flips the outcome.
+      let seed = '';
+      for (let i = 0; i < 50; i += 1) {
+        const candidate = `dc-override-${i}`;
+        const roll = d20(candidate);
+        if (roll >= 11 && roll <= 14) { seed = candidate; break; }
+      }
+      expect(seed).toBeTruthy();
+      const result = await run({
+        action: 'encounter_check', encounterId: p.encounterId, actorId: 'pc1',
+        eventId: 'cave-collapse', skill: 'magic', skillPoints: 0, dc: 10, seed,
+      });
+      const q = payload(result);
+      expect(q.check.dc).toBe(10);
+      expect(q.check.total).toBe(d20(seed));
+      expect(q.check.success).toBe(true);
+      expect(q.damageDealt).toBe(1);
+      // The Event keeps its base DC — the override is per-check, not persisted.
+      expect(repo.getSkillEncounter(p.encounterId)!.state.events[0].dc).toBe(15);
+    });
+
     it('encounter_engage charges ability costs and records the once-per-encounter ledger', async () => {
       const p = await createCaveCollapse();
       const ability = { name: 'Fireball', manaCost: 3, apCost: 1, oncePerEncounter: true };

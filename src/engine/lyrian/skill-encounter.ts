@@ -263,6 +263,8 @@ export interface LyrianSkillEncounterSkillRollInput {
 export interface LyrianSkillEncounterCheckInput extends LyrianSkillEncounterSkillRollInput {
   actorId: string;
   eventId: string;
+  /** V2-11: per-check DC override; omitted = the Event's base DC. */
+  dc?: number;
 }
 
 export interface LyrianSkillEncounterCheckResult {
@@ -655,7 +657,9 @@ export function executeSkillEncounterCheck(
     skillPoints: input.skillPoints,
     subStats: input.subStats,
     expertises: input.expertises,
-    dc: event.dc,
+    // V2-11: a caller-supplied DC overrides the Event's base DC for this
+    // check only; the Event keeps its base DC in the persisted state.
+    dc: input.dc ?? event.dc,
     starvationLevel: input.starvationLevel,
     astraCorruptionLevel: input.astraCorruptionLevel,
     situationalModifiers: input.situationalModifiers,
@@ -690,7 +694,7 @@ export function executeSkillEncounterCheck(
     eventFailed: resolution.eventFailed,
     onFailText: resolution.onFailText,
     breakdown: [
-      `Skill Check: ${actor.name} rolls ${input.skill} against Event ${event.id} (DC ${event.dc}) — total ${check.total} — ${check.success ? 'success' : 'failure'}`,
+      `Skill Check: ${actor.name} rolls ${input.skill} against Event ${event.id} (DC ${check.dc}) — total ${check.total} — ${check.success ? 'success' : 'failure'}`,
       `${input.skill} exhausted against Event ${event.id} for ${actor.name}`,
       ...resolution.breakdown,
     ],

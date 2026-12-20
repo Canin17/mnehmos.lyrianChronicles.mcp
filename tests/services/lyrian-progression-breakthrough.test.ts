@@ -54,6 +54,7 @@ interface SeedOptions {
     errandPoints?: number;
     skyboundCompleted?: boolean;
     creationBreakthroughExp?: number;
+    clim?: number;
 }
 
 let charSeq = 0;
@@ -80,6 +81,7 @@ function seedCharacter(db: Database.Database, options: SeedOptions = {}): string
         errandPoints: options.errandPoints ?? 3,
         skyboundCompleted: options.skyboundCompleted ?? false,
         creationBreakthroughExp: options.creationBreakthroughExp ?? 0,
+        clim: options.clim ?? 0,
         createdAt: FIXED_TIMESTAMP,
         updatedAt: FIXED_TIMESTAMP,
     } as any);
@@ -439,5 +441,44 @@ describe('character_manage:buy_breakthrough / finalize_creation (handler wiring)
         expect(data.discardedExp).toBe(300);
         expect(data.character.creationBreakthroughExp).toBe(0);
         expect(response.content[0].text).toContain('CREATION FINALIZED');
+    });
+});
+
+// ── V2-05(a): Rich Parents Clim credit ─────────────────────────────────────
+
+describe('LyrianProgressionService.buyBreakthrough — Rich Parents credit (V2-05)', () => {
+    it('credits +3000 Clim when Rich Parents is bought', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { creationBreakthroughExp: 300 });
+        const service = new LyrianProgressionService(db);
+
+        const result = service.buyBreakthrough(charId, 'rich-parents', { useCreationPool: true });
+
+        expect(result.success).toBe(true);
+        // "You start the game with an additional 3000 Clim of funds."
+        expect(result.character.clim).toBe(3000);
+        expect(result.character.currency).toEqual({ clim: 3000 });
+        expect(result.message).toContain('3000');
+        // Persisted, not just returned.
+        const reloaded = new CharacterRepository(db).findById(charId);
+        expect(reloaded!.clim).toBe(3000);
+        expect(reloaded!.currency).toEqual({ clim: 3000 });
+    });
+
+    it('stacks the credit onto existing Clim', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { creationBreakthroughExp: 300, clim: 500 });
+        const service = new LyrianProgressionService(db);
+        const result = service.buyBreakthrough(charId, 'rich-parents', { useCreationPool: true });
+        expect(result.character.clim).toBe(3500);
+    });
+
+    it('leaves Clim untouched for other breakthroughs', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000 });
+        const service = new LyrianProgressionService(db);
+        const result = service.buyBreakthrough(charId, 'organized-inventory');
+        expect(result.character.clim).toBe(0);
+        expect(result.message).not.toContain('Clim');
     });
 });

@@ -49,6 +49,7 @@ import {
     type LyrianClassProgress,
 } from '../storage/repos/class-progression.repo.js';
 import { halve } from '../engine/lyrian/rules-math.js';
+import { computeLyrianDerivedStats } from '../engine/lyrian/derived-stats.js';
 import {
     getSkillCap,
     normalizeExpertiseTopic,
@@ -56,7 +57,12 @@ import {
     type SkillCaps,
 } from '../engine/lyrian/skill-caps.js';
 import type { Character, NPC, LyrianMainStats, LyrianSubStats } from '../schema/character.js';
-import { validateArtisanExpertise, type LyrianExpertise } from '../schema/skills.js';
+import {
+    validateArtisanExpertise,
+    getSkillCategory,
+    type LyrianExpertise,
+    type LyrianSkillId,
+} from '../schema/skills.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS & TYPES
@@ -83,6 +89,12 @@ export const LYRIAN_CLASS_STEP_EXP_COST = 100;
 const PRIMARY_STAT_TRAINING_SLUG = 'primary-stat-training';
 const PRIMARY_STAT_TRAINING_COST_STEP = 100;
 const PRIMARY_STAT_TRAINING_MAX_COST = 700;
+
+/** Catalog (Rich Parents): "You start the game with an additional 3000 Clim
+ *  of funds." — V2-05: the credit lands on the character at purchase time. */
+const RICH_PARENTS_SLUG = 'rich-parents';
+const RICH_PARENTS_NAME = 'Rich Parents';
+const RICH_PARENTS_CLIM = 3000;
 
 /** The stat names the step 4/6 passive texts pick from (rulebook: "passive
  *  increases to your stats or skills" — Heart steps raise SUB stats, Soul
@@ -462,6 +474,57 @@ function formatChoiceLabel(choice: unknown): string {
 }
 
 // ----------------------------------------------------------------------------
+// KEY-ABILITY SKILL GRANTS (V2-05 — the Cavalier "Mounted Basics" pattern)
+// ----------------------------------------------------------------------------
+
+/** A single-skill grant: "You gain 5 skill points in Riding." / "You gain
+ *  +5 skill points in the Religion skill." / "You gain +5 skill points to
+ *  spend in Medicine." — terminated by a period, an "and" clause (the next
+ *  grant), or the "skill" qualifier ("the Religion skill."). A comma means a
+ *  multi-skill choice list ("...to spend in Athletics, Stealth, ...") and
+ *  does NOT match. */
+const KEY_ABILITY_SKILL_GRANT_RE =
+    /\bgain\s+\+?(\d+)\s+skill\s+points?\s+(?:to\s+spend\s+)?in\s+(?:the\s+)?([a-z]+)(?:\s+skill)?\s*(?=\.|\s+and\b|$)/gi;
+/** Any "gain N skill points" offer — totals the points a benefit text offers
+ *  so a multi-skill choice leaves a visible remainder for the GM. */
+const KEY_ABILITY_SKILL_POINTS_RE = /\bgain\s+\+?(\d+)\s+skill\s+points?\b/gi;
+
+/**
+ * V2-05(c): skill-point grants hidden in the LEARNED key abilities' benefit
+ * texts (Cavalier "Mounted Basics": "You gain 5 skill points in Riding.").
+ * A duplicate/unusable/partial key ability refunds its EXP — the grant was
+ * already given when the ability was first learned — so only `learned`
+ * abilities contribute. `auto` aggregates the unambiguous single-skill
+ * grants (skill id -> points); `offeredPoints` totals every "gain N skill
+ * points" the texts offer — a remainder means a multi-skill choice the GM
+ * must still allocate via character_manage:allocate_skills.
+ */
+function parseKeyAbilitySkillGrants(keyAbilities: UnlockClassKeyAbility[]): {
+    auto: Record<string, number>;
+    offeredPoints: number;
+} {
+    const auto: Record<string, number> = {};
+    let offeredPoints = 0;
+    for (const ka of keyAbilities) {
+        if (ka.status !== 'learned') continue;
+        const record = findLyrianKeyAbility(ka.id);
+        for (const benefit of record?.benefits ?? []) {
+            for (const match of benefit.matchAll(KEY_ABILITY_SKILL_POINTS_RE)) {
+                offeredPoints += Number(match[1]);
+            }
+            for (const match of benefit.matchAll(KEY_ABILITY_SKILL_GRANT_RE)) {
+                const skill = match[2].toLowerCase().replace(/\s+/g, '_');
+                // "Riding" -> riding; names that are not skill ids
+                // ("Expert Knowledge", ...) stay GM-side.
+                if (!getSkillCategory(skill as LyrianSkillId)) continue;
+                auto[skill] = (auto[skill] ?? 0) + Number(match[1]);
+            }
+        }
+    }
+    return { auto, offeredPoints };
+}
+
+// ----------------------------------------------------------------------------
 // UNLOCK CLASS
 // ----------------------------------------------------------------------------
 
@@ -590,6 +653,10 @@ export interface UnlockClassAbilityResult {
     ability?: UnlockClassAbilityStepAbility;
     /** The passive pick recorded for this step (2/4/6). */
     stepChoice?: LyrianClassStepChoiceRecord;
+    /** V2-05(c): step 2 records the skill pick but does NOT auto-apply the
+     *  "+5 skill points" — the GM allocates them via
+     *  character_manage:allocate_skills. */
+    unallocatedSkillPoints?: number;
     costs: UnlockClassAbilityCosts;
     /** The class track row after advancing (isMastered at step 7). */
     classProgress: LyrianClassProgress;
@@ -946,13 +1013,40 @@ export class LyrianProgressionService {
             throw new Error(`Failed to persist class unlock for character ${characterId}`);
         }
 
+        // ── V2-05(c): key-ability skill grants ─────────────────────────────
+        // Unambiguous single-skill grants ("Mounted Basics" +5 Riding) are
+        // auto-applied through allocateSkills — caps validate at the
+        // post-unlock Spirit Core, and a cap failure rolls the whole unlock
+        // back with the Unit-of-Work. Multi-skill choices stay GM-side and
+        // are surfaced in the message so they are never silently missed.
+        const skillGrants = parseKeyAbilitySkillGrants(keyAbilities);
+        let characterAfterUnlock = updated;
+        if (Object.keys(skillGrants.auto).length > 0) {
+            characterAfterUnlock = this.allocateSkills(
+                characterId, { skills: skillGrants.auto },
+            ).character;
+        }
+        const autoPoints = Object.values(skillGrants.auto)
+            .reduce((sum, points) => sum + points, 0);
+        const remainingPoints = skillGrants.offeredPoints - autoPoints;
+        const skillGrantNote = autoPoints > 0
+            ? '; key-ability skill grants auto-applied: '
+                + Object.entries(skillGrants.auto)
+                    .map(([skill, points]) => `+${points} ${skill}`)
+                    .join(', ')
+            : '';
+        const skillAllocNote = remainingPoints > 0
+            ? `; ${remainingPoints} key-ability skill point${remainingPoints === 1 ? '' : 's'} `
+                + 'remain to allocate via character_manage:allocate_skills'
+            : '';
+
         const refundNote = expRefunded > 0
             ? ` (${refundKind} refund of ${expRefunded} EXP for duplicate/unusable key abilities)`
             : '';
         return {
             success: true,
             characterId,
-            character: updated,
+            character: characterAfterUnlock,
             classId: klass.slug,
             className: klass.name,
             tier: klass.tier,
@@ -970,7 +1064,8 @@ export class LyrianProgressionService {
             classProgress,
             message: `Unlocked ${klass.name} (Tier ${klass.tier})`
                 + `${mentored ? ' via Mentor Class (1 EP)' : ' (1 IP)'}: `
-                + `spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`,
+                + `spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`
+                + skillGrantNote + skillAllocNote,
         };
     }
 
@@ -1037,6 +1132,11 @@ export class LyrianProgressionService {
         let ability: UnlockClassAbilityStepAbility | undefined;
         let stepChoice: LyrianClassStepChoiceRecord | undefined;
         let statUpdates: Partial<Character | NPC> = {};
+        // V2-05(c): step 2 records the skill pick but does NOT auto-apply the
+        // points — surfaced so the GM allocates them via allocate_skills.
+        let unallocatedSkillPoints: number | undefined;
+        // V2-05(b): set when a Heart/Soul pick moves the stored HP/Mana pools.
+        let poolNote = '';
 
         if (nextStep === 2) {
             if (options.skillChoice === undefined) {
@@ -1052,6 +1152,9 @@ export class LyrianProgressionService {
                 text: klass.progression.step2SkillsText ?? '',
                 choice: options.skillChoice,
             };
+            const step2Points = /\+?(\d+)\s+skill\s+points?\b/i
+                .exec(klass.progression.step2SkillsText ?? '');
+            unallocatedSkillPoints = step2Points ? Number(step2Points[1]) : undefined;
         } else if (nextStep === 4) {
             const text = klass.progression.step4HeartText ?? '';
             const pick = resolveStatPick(
@@ -1103,6 +1206,48 @@ export class LyrianProgressionService {
             else if (partial.has(record.indexId)) status = 'partial';
             else if (known.has(record.indexId)) status = 'duplicate';
             ability = { id: record.indexId, slug: record.slug, name: record.name, status };
+        }
+
+        // ── V2-05(b): Heart/Soul stat picks keep the stored pools in sync ──
+        // A passive that raises Toughness/Power moves maxHp (20 + Tou×10) /
+        // maxMana (6 + Pow) through the derived-stats formula; the positive
+        // delta is credited to the current hp/mana so the stored HP never
+        // stays stale at the creation value. Starvation is the only non-stat
+        // input that moves these two pools (injuries/tier/astra move the
+        // other derived stats, which are computed on read, never stored).
+        if (stepKind === 'heart' || stepKind === 'soul') {
+            const pools = (mainStats: LyrianMainStats, subStats: LyrianSubStats) =>
+                computeLyrianDerivedStats({
+                    ...mainStats,
+                    ...subStats,
+                    starvationLevel: character.starvationLevel ?? 0,
+                });
+            const before = pools(
+                character.mainStats ?? defaultMainStats(),
+                character.subStats ?? defaultSubStats(),
+            );
+            const afterMain = statUpdates.mainStats
+                ?? character.mainStats ?? defaultMainStats();
+            const afterSub = statUpdates.subStats
+                ?? character.subStats ?? defaultSubStats();
+            const after = pools(afterMain, afterSub);
+            const hpGain = Math.max(0, after.maxHp - before.maxHp);
+            const manaGain = Math.max(0, after.maxMana - before.maxMana);
+            statUpdates = {
+                ...statUpdates,
+                maxHp: after.maxHp,
+                maxMana: after.maxMana,
+                hp: hpGain > 0 ? Math.min(character.hp + hpGain, after.maxHp) : character.hp,
+                mana: manaGain > 0
+                    ? Math.min((character.mana ?? 0) + manaGain, after.maxMana)
+                    : character.mana,
+            };
+            const poolChanges: string[] = [];
+            if (hpGain > 0) poolChanges.push(`maxHp/hp +${hpGain}`);
+            if (manaGain > 0) poolChanges.push(`maxMana/mana +${manaGain}`);
+            if (poolChanges.length > 0) {
+                poolNote = `; derived pools resynced (${poolChanges.join(', ')})`;
+            }
         }
 
         // ── Costs: 100 EXP, refunds netted off; 0 Interlude Points ─────────
@@ -1167,12 +1312,18 @@ export class LyrianProgressionService {
             stepKind,
             ability,
             stepChoice,
+            ...(unallocatedSkillPoints !== undefined ? { unallocatedSkillPoints } : {}),
             costs: { expGross, expRefunded, expNet, refundKind },
             classProgress,
             mastered,
             message: `Learned step ${nextStep}/${CLASS_STEPS} of ${klass.name}: ${stepLabel}`
                 + ` — spent ${expNet} EXP${refundNote}; Spirit Core ${spiritCore + expNet}`
-                + (mastered ? ` — ${klass.name} MASTERED` : ''),
+                + (mastered ? ` — ${klass.name} MASTERED` : '')
+                + (unallocatedSkillPoints !== undefined
+                    ? ` — ${unallocatedSkillPoints} skill points recorded, not auto-applied: `
+                        + 'allocate them via character_manage:allocate_skills'
+                    : '')
+                + poolNote,
         };
     }
 
@@ -1285,6 +1436,18 @@ export class LyrianProgressionService {
         const updates: Partial<Character | NPC> = useCreationPool
             ? { creationBreakthroughExp: poolBalance - expGross }
             : { exp: poolBalance - expGross, spiritCore: spiritCore + spiritCoreGained };
+        // V2-05(a): Rich Parents credits its funds at purchase time —
+        // "You start the game with an additional 3000 Clim of funds."
+        // (catalog description). Keep currency.clim and the scalar clim
+        // mirror in sync (P3.6); the credit lands in the same write as the
+        // EXP spend, inside the call's Unit-of-Work.
+        const richParents = record.slug === RICH_PARENTS_SLUG
+            || normalizedLookup(record.name) === normalizedLookup(RICH_PARENTS_NAME);
+        if (richParents) {
+            const clim = (character.clim ?? 0) + RICH_PARENTS_CLIM;
+            updates.clim = clim;
+            updates.currency = { clim };
+        }
         const updated = this.characterRepo.update(characterId, updates);
         if (!updated) {
             throw new Error(`Failed to persist breakthrough purchase for character ${characterId}`);
@@ -1313,7 +1476,8 @@ export class LyrianProgressionService {
                 + (useCreationPool
                     ? ` from the creation breakthrough pool: spent ${expGross} pool EXP (Spirit Core unchanged)`
                     : ` — spent ${expGross} EXP; Spirit Core ${spiritCore + spiritCoreGained}`)
-                + abilityNote,
+                + abilityNote
+                + (richParents ? `; credited +${RICH_PARENTS_CLIM} Clim (Rich Parents funds)` : ''),
         };
     }
 

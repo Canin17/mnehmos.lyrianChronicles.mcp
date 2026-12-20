@@ -557,3 +557,64 @@ describe('character_manage:unlock_class_ability (handler wiring)', () => {
         expect(response.content[0].text).toContain('MASTERED');
     });
 });
+
+// ── V2-05: Heart/Soul pool resync + step-2 skill-point guidance ────────────
+
+describe('LyrianProgressionService.unlockClassAbility — V2-05 pool resync & step-2 guidance', () => {
+    it('Soul +1 Toughness recomputes maxHp and credits the +10 delta to hp', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000 });
+        const service = new LyrianProgressionService(db);
+        service.unlockClass(charId, 'fighter');
+        for (let step = 1; step <= 5; step++) {
+            service.unlockClassAbility(charId, 'fighter', step === 2 ? { skillChoice: ['Riding'] } : {});
+        }
+        // Creation-consistent fixture: Toughness 3 -> maxHp/hp 50 (20 + 3×10).
+        const beforeStep = new CharacterRepository(db).findById(charId)!;
+        expect(beforeStep.maxHp).toBe(50);
+        expect(beforeStep.hp).toBe(50);
+        const result = service.unlockClassAbility(charId, 'fighter', { soulChoice: 'toughness' });
+        expect((result.character as any).mainStats.toughness).toBe(MAIN_STATS.toughness + 1);
+        // V2-05(b): the derived pools follow the stat — 20 + 4×10 = 60.
+        expect(result.character.maxHp).toBe(60);
+        expect(result.character.hp).toBe(60); // 50 + the +10 delta
+        expect(result.message).toContain('maxHp/hp +10');
+        // Persisted, not just returned.
+        const reloaded = new CharacterRepository(db).findById(charId);
+        expect(reloaded!.maxHp).toBe(60);
+        expect(reloaded!.hp).toBe(60);
+    });
+
+    it('Heart +1 Fitness leaves the HP pool untouched (sub stats never move HP)', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000 });
+        const service = new LyrianProgressionService(db);
+        service.unlockClass(charId, 'fighter');
+        for (let step = 1; step <= 3; step++) {
+            service.unlockClassAbility(charId, 'fighter', step === 2 ? { skillChoice: ['Riding'] } : {});
+        }
+        // Fighter step 4: "You gain +1 Fitness." — forced single option.
+        const result = service.unlockClassAbility(charId, 'fighter');
+        expect(result.stepKind).toBe('heart');
+        expect((result.character as any).subStats.fitness).toBe(SUB_STATS.fitness + 1);
+        expect(result.character.maxHp).toBe(50);
+        expect(result.character.hp).toBe(50);
+    });
+
+    it('step 2 surfaces the unallocated skill points instead of silently dropping them', () => {
+        const db = freshDb();
+        const charId = seedCharacter(db, { exp: 1000 });
+        const service = new LyrianProgressionService(db);
+        service.unlockClass(charId, 'fighter');
+        service.unlockClassAbility(charId, 'fighter'); // step 1
+        const result = service.unlockClassAbility(charId, 'fighter', { skillChoice: { athletics: 5 } });
+        expect(result.stepKind).toBe('skills');
+        // Fighter step 2: "You gain +5 skill points to spend in ..." — the
+        // points are recorded, NOT auto-applied; allocate_skills stays the
+        // allocation path.
+        expect(result.unallocatedSkillPoints).toBe(5);
+        expect(result.message).toContain('allocate_skills');
+        expect(result.stepChoice).toMatchObject({ step: 2, kind: 'skills', choice: { athletics: 5 } });
+        expect(((result.character.skills ?? {}) as Record<string, number>).athletics ?? 0).toBe(0);
+    });
+});

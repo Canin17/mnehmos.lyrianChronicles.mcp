@@ -308,6 +308,9 @@ const EncounterCheckSchema = z.object({
     actorId: z.string().describe('Participant id within the encounter'),
     eventId: z.string().describe('Event id to check against'),
     skill: LyrianSkillIdSchema.describe('Base skill used against the Event'),
+    // V2-11: per-check DC override — the Event's base DC stays the default.
+    dc: z.number().int().optional()
+        .describe('DC override for this check only (default: the Event base DC)'),
     ...RollFields,
 });
 
@@ -518,6 +521,8 @@ async function handleEncounterCheck(args: z.infer<typeof EncounterCheckSchema>):
         actorId: args.actorId,
         eventId: args.eventId,
         ...roll,
+        // V2-11: undefined falls back to the Event's base DC in the engine.
+        dc: args.dc,
         situationalModifiers: args.situationalModifiers,
         seed: args.seed,
     });
