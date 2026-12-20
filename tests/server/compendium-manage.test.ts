@@ -48,8 +48,9 @@ describe('compendium_lookup tool definition', () => {
     });
 
     it('registers as consolidated tool #32 with a meta descriptor', () => {
-        // compendium_lookup stays entry #32; skill_manage (#33, P5.4) appended after it.
-        expect(ConsolidatedTools).toHaveLength(33);
+        // compendium_lookup stays entry #32; skill_manage (#33, P5.4) and the
+        // Phase 10 downtime tools (#34-37, P10.5) were appended after it.
+        expect(ConsolidatedTools).toHaveLength(37);
         const registry = buildConsolidatedRegistry();
         const entry = registry['compendium_lookup'];
         expect(entry).toBeDefined();

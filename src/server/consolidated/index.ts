@@ -1,7 +1,7 @@
 /**
  * Consolidated Tools Index
  *
- * Exports all 33 consolidated tools for the v1.0 clean-break release.
+ * Exports all 37 consolidated tools for the v1.0 clean-break release.
  * Each tool uses action-based routing with fuzzy matching and guiding errors.
  */
 
@@ -64,6 +64,12 @@ export { CompendiumLookupTool, handleCompendiumLookup } from './compendium-manag
 // Batch 11 - Lyrian Skills (skill checks, Pressured Tasks, Skill Encounters)
 export { SkillManageTool, handleSkillManage } from './skill-manage.js';
 
+// Batch 12 - Lyrian Downtime (Interlude Phase, crafting, gathering, housing)
+export { InterludeManageTool, handleInterludeManage } from './interlude-manage.js';
+export { CraftingManageTool, handleCraftingManage } from './crafting-manage.js';
+export { GatheringManageTool, handleGatheringManage } from './gathering-manage.js';
+export { HousingManageTool, handleHousingManage } from './housing-manage.js';
+
 /**
  * Array of all consolidated tool definitions for easy iteration
  */
@@ -100,6 +106,10 @@ import { PerceptionManageTool, handlePerceptionManage } from './perception-manag
 import { SceneManageTool, handleSceneManage } from './scene-manage.js';
 import { CompendiumLookupTool, handleCompendiumLookup } from './compendium-manage.js';
 import { SkillManageTool, handleSkillManage } from './skill-manage.js';
+import { InterludeManageTool, handleInterludeManage } from './interlude-manage.js';
+import { CraftingManageTool, handleCraftingManage } from './crafting-manage.js';
+import { GatheringManageTool, handleGatheringManage } from './gathering-manage.js';
+import { HousingManageTool, handleHousingManage } from './housing-manage.js';
 import { defineToolContract } from './contracts.js';
 import type { ToolContract } from '../tool-metadata.js';
 
@@ -137,4 +147,8 @@ export const ConsolidatedTools: ToolContract[] = [
     defineToolContract(SceneManageTool, handleSceneManage),
     defineToolContract(CompendiumLookupTool, handleCompendiumLookup),
     defineToolContract(SkillManageTool, handleSkillManage),
+    defineToolContract(InterludeManageTool, handleInterludeManage),
+    defineToolContract(CraftingManageTool, handleCraftingManage),
+    defineToolContract(GatheringManageTool, handleGatheringManage),
+    defineToolContract(HousingManageTool, handleHousingManage),
 ];

@@ -1,5 +1,8 @@
 import Database from 'better-sqlite3';
 import { migrateClassProgression } from './migrations.class-progression.js';
+import { migrateCraftingTables } from './repos/crafting.repo.js';
+import { migrateOutcropTables } from './repos/outcrop.repo.js';
+import { migrateHousingTables } from './repos/housing.repo.js';
 
 /**
  * Bring a database up to the current schema.
@@ -1339,6 +1342,15 @@ function runMigrations(db: Database.Database) {
     );
     CREATE INDEX IF NOT EXISTS idx_skill_encounters_world ON skill_encounters(world_id);
   `);
+
+  // P10.2/P10.3/P10.4 (ADR-006 Phase 10): downtime tables — crafting material
+  // pools + sessions, gathering outcrops + sessions, housing + raised animals.
+  // The repos self-migrate in their constructors for standalone use; folding
+  // the same idempotent DDL into the shared migration path keeps every
+  // campaign database on one schema.
+  migrateCraftingTables(db);
+  migrateOutcropTables(db);
+  migrateHousingTables(db);
 }
 
 function createPostMigrationIndexes(db: Database.Database) {
