@@ -149,3 +149,86 @@ describe('buildSceneSlice — roster formatting (RL-08)', () => {
         expect(roster).toContain('AC 16');
     });
 });
+
+// Audit integration fix — the agent scene slice must run the same sealed
+// masking as the DM's scene_manage views: conventional sealed keys +
+// sealed[] entries render as teaser stubs; unsealed fields render raw.
+
+describe('buildSceneSlice — sealed-state masking (audit integration fix)', () => {
+    let db: ReturnType<typeof initDB>;
+    let characterRepo: CharacterRepository;
+    let sceneRepo: SceneRepository;
+
+    beforeEach(() => {
+        cleanup();
+        db = initDB(TEST_DB);
+        migrate(db);
+        characterRepo = new CharacterRepository(db);
+        sceneRepo = new SceneRepository(db);
+        // scenes.world_id is a FK — seed the world first.
+        new WorldRepository(db).create({
+            id: 'w1',
+            name: 'Test World',
+            seed: 'disclosure',
+            width: 10,
+            height: 10,
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP
+        });
+    });
+
+    afterEach(() => {
+        db.close();
+        cleanup();
+    });
+
+    const SEALED_ENGINE_STATE: Record<string, unknown> = {
+        vas: '6412/15468',
+        npcs: ['Captain Vane'],
+        combat: { rounds: ['goblin-scout x2', 'wolf-pack'] },
+        rewards: { climPerPc: 250, items: ['Silver key'] },
+        dmNotes: 'the broker is a ghul in disguise',
+        sealed: [
+            { id: 'chest-1', label: 'Sealed chest', teaser: 'Something metallic inside', contents: { items: ['Silver key'] } }
+        ],
+        disclosure: { revealed: false, revealedSecrets: [] }
+    };
+
+    function sliceWithSealedState(charId: string): string {
+        characterRepo.create(lyrianCharWithStray5eFields(charId));
+        sceneRepo.create({
+            id: 'scene-disclosure',
+            worldId: 'w1',
+            title: 'The Broker Office',
+            narration: 'The party meets the broker.',
+            participants: [charId],
+            engineState: SEALED_ENGINE_STATE,
+            createdAt: FIXED_TIMESTAMP
+        });
+        return buildSceneSlice(charId, sceneRepo, characterRepo)!;
+    }
+
+    it('masks sealed conventional keys to teaser stubs; unsealed fields render raw', () => {
+        const slice = sliceWithSealedState('c-disclose');
+        // Unsealed fields survive the mask.
+        expect(slice).toContain('vas: 6412/15468');
+        expect(slice).toContain('Captain Vane');
+        // Sealed conventional keys never render their contents...
+        expect(slice).not.toContain('wolf-pack');
+        expect(slice).not.toContain('Silver key');
+        expect(slice).not.toContain('ghul');
+        // ...but their teaser stubs do.
+        expect(slice).toContain('Sealed combat');
+        expect(slice).toContain('Sealed rewards');
+        expect(slice).toContain('Sealed dmNotes');
+        // Disclosure bookkeeping stays filtered (P1 pin).
+        expect(slice).not.toContain('disclosure');
+    });
+
+    it('masks sealed[] entries to their authored teasers (object entries render as JSON)', () => {
+        const slice = sliceWithSealedState('c-disclose-2');
+        expect(slice).toContain('Something metallic inside');
+        expect(slice).toContain('chest-1');
+        expect(slice).not.toContain('object Object');
+    });
+});

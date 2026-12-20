@@ -7,7 +7,7 @@
  * job is to declare INTENT; the DM/engine adjudicates the next frame.
  */
 
-import { SceneRepository, Scene } from '../../../storage/repos/scene.repo.js';
+import { SceneRepository, Scene, maskEngineState } from '../../../storage/repos/scene.repo.js';
 import { CharacterRepository } from '../../../storage/repos/character.repo.js';
 import { Character, NPC } from '../../../schema/character.js';
 
@@ -49,7 +49,11 @@ function formatEngineState(state: Record<string, unknown>): string {
         if (v === null || v === undefined) return null;
         if (Array.isArray(v)) {
             if (v.length === 0) return null;
-            return `  - ${k}: ${v.join(', ')}`;
+            // Object entries (sealed[] teasers, revealed contents) render as
+            // JSON — String(item) would collapse them to "[object Object]".
+            return `  - ${k}: ${v.map(item =>
+                item !== null && typeof item === 'object' ? JSON.stringify(item) : String(item)
+            ).join(', ')}`;
         }
         if (typeof v === 'object') {
             return `  - ${k}: ${JSON.stringify(v)}`;
@@ -68,7 +72,10 @@ function formatScene(scene: Scene, characterRepo: CharacterRepository, isCurrent
     if (scene.placeLabel) parts.push(`PLACE: ${scene.placeLabel}`);
     if (parts.length > 0) parts.push('');
     parts.push(scene.narration.trim());
-    const engineState = formatEngineState(scene.engineState);
+    // Same sealed masking the DM's scene_manage views apply: sealed
+    // conventional keys + sealed[] entries render as teaser stubs, not raw
+    // spoilers (maskEngineState also strips the disclosure bookkeeping).
+    const engineState = formatEngineState(maskEngineState(scene));
     if (engineState) {
         parts.push('');
         parts.push(engineState);

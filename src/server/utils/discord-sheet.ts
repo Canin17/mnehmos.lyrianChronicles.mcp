@@ -141,16 +141,23 @@ export function encodeSheetCustomId(
     return id;
 }
 
-/** Parse a sheet customId back to its parts; null on any malformed shape. */
+/**
+ * Parse a sheet customId back to its parts; null on any malformed shape.
+ * The characterId may itself contain ':' (encodeSheetCustomId accepts any
+ * id string), so view + showAll are read from the END of the split — the
+ * same tail-based parse as TomoriBot's parseLyrianSheetCustomId.
+ */
 export function parseSheetCustomId(customId: string): DiscordSheetCustomId | null {
     const parts = customId.split(':');
-    if (parts.length !== 4) return null;
-    const [prefix, characterId, view, flag] = parts;
-    if (prefix !== DISCORD_SHEET_CUSTOM_ID_PREFIX) return null;
+    if (parts.length < 4) return null;
+    if (parts[0] !== DISCORD_SHEET_CUSTOM_ID_PREFIX) return null;
+    const characterId = parts.slice(1, -2).join(':');
+    const view = parts.at(-2);
+    const flag = parts.at(-1);
     if (!characterId) return null;
-    if (!isDiscordSheetView(view)) return null;
+    if (view === undefined || !isDiscordSheetView(view)) return null;
     if (flag !== '0' && flag !== '1') return null;
-    return { characterId, view: view as DiscordSheetView, showAll: flag === '1' };
+    return { characterId, view, showAll: flag === '1' };
 }
 
 // ============================================================================

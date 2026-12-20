@@ -224,6 +224,24 @@ describe('encodeSheetCustomId / parseSheetCustomId', () => {
         }
     });
 
+    it('round-trips colon-bearing character ids (tail-based view/flag parse)', () => {
+        // encodeSheetCustomId accepts any id string (colons included);
+        // parseSheetCustomId reads view + showAll from the END of the
+        // split (mirrors TomoriBot's parseLyrianSheetCustomId), so
+        // colon-bearing ids round-trip cleanly.
+        const encoded = encodeSheetCustomId('char:kira:uuid-42', 'bio', true);
+        expect(parseSheetCustomId(encoded)).toEqual({
+            characterId: 'char:kira:uuid-42',
+            view: 'bio',
+            showAll: true,
+        });
+        expect(parseSheetCustomId('lyrian_sheet:x:y:overview:0')).toEqual({
+            characterId: 'x:y',
+            view: 'overview',
+            showAll: false,
+        });
+    });
+
     it('stays within the 100-char Discord customId limit', () => {
         // Worst view ('abilities', 9 chars) leaves 75 chars for the id.
         const maxId = 'a'.repeat(75);
@@ -248,7 +266,7 @@ describe('encodeSheetCustomId / parseSheetCustomId', () => {
         expect(parseSheetCustomId('lyrian_sheet:x:bogus:0')).toBeNull();
         expect(parseSheetCustomId('lyrian_sheet:x:overview:2')).toBeNull();
         expect(parseSheetCustomId('lyrian_sheet:x:overview')).toBeNull();
-        expect(parseSheetCustomId('lyrian_sheet:x:y:overview:0')).toBeNull();
+        expect(parseSheetCustomId('lyrian_sheet:x:y:overview')).toBeNull();
     });
 });
 

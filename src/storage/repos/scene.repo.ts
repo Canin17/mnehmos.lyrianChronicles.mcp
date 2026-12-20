@@ -165,6 +165,24 @@ export function maskEngineState(scene: Scene): Record<string, unknown> {
             });
             continue;
         }
+        if (key === 'assets' && Array.isArray(value)) {
+            // Raw `source` URLs/paths (gm_only media included) never ride a
+            // disclosed view — each entry becomes a spoiler-safe summary.
+            out[key] = value.map(entry => {
+                if (entry === null || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+                const e = entry as Record<string, unknown>;
+                const source = typeof e.source === 'string' ? e.source.trim() : '';
+                return {
+                    id: e.id,
+                    title: e.name,
+                    kind: e.kind,
+                    audience: e.audience,
+                    revealed: e.revealed === true,
+                    hasMedia: source.length > 0
+                };
+            });
+            continue;
+        }
         out[key] = value;
     }
     return out;
