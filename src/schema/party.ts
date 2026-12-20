@@ -54,7 +54,7 @@ export const LYRIAN_PARTY_ROLES: Readonly<Record<LyrianPartyRole, LyrianPartyRol
     quartermaster: {
         name: 'Quartermaster',
         tier: 'standard',
-        duties: 'Records all group loot and group resources and distributes loot fairly; subtracts rations from the group total; keeps track of expendables and gold; makes group purchases and ensures the party has enough supplies for the journey ahead.',
+        duties: 'Records all group loot and group resources and distributes loot fairly; subtracts rations from the group total; keeps track of expendables and Clim; makes group purchases and ensures the party has enough supplies for the journey ahead.',
         greatFor: 'Mercantile and Artisan characters who are good with money and have abilities that reduce the group\'s costs.'
     },
     information_officer: {

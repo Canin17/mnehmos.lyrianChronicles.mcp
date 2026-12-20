@@ -91,31 +91,18 @@ describe('rest_manage consolidated tool', () => {
     });
 
     describe('action: short', () => {
-        it('should restore HP using hit dice', async () => {
-            const result = await handleRestManage({
-                action: 'short',
-                characterId,
-                hitDiceToSpend: 2
-            }, ctx);
-
-            const parsed = JSON.parse(result.content[0].text);
-            expect(parsed.restType).toBe('short');
-            expect(parsed.hitDiceSpent).toBe(2);
-            // The fixture has no class set, which defaults to fighter: a d10.
-            expect(parsed.hitDieSize).toBe('d10');
-            expect(parsed.rolls).toHaveLength(2);
-            expect(parsed.newHp).toBeGreaterThanOrEqual(parsed.previousHp);
-        });
-
-        it('should default to 1 hit die', async () => {
+        it('should recover CON modifier HP on a short rest (P12.4: hit dice removed)', async () => {
             const result = await handleRestManage({
                 action: 'short',
                 characterId
             }, ctx);
 
             const parsed = JSON.parse(result.content[0].text);
-            expect(parsed.hitDiceSpent).toBe(1);
-            expect(parsed.rolls).toHaveLength(1);
+            expect(parsed.restType).toBe('short');
+            // The fixture has CON 14: +2 modifier healing, capped at maxHp.
+            expect(parsed.conModifier).toBe(2);
+            expect(parsed.hpRestored).toBe(2);
+            expect(parsed.newHp).toBe(parsed.previousHp + 2);
         });
 
         it('should accept alias "short_rest"', async () => {

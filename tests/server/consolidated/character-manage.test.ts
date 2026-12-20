@@ -90,6 +90,7 @@ describe('character_manage consolidated tool', () => {
                 maxHp: 45,
                 ac: 18,
                 stats: { str: 16, dex: 14, con: 14, int: 10, wis: 12, cha: 10 },
+                saveProficiencies: ['str', 'con'],
                 skillProficiencies: ['athletics', 'perception'],
                 expertise: ['athletics'],
                 languages: ['Common', 'Draconic'],
@@ -166,6 +167,7 @@ describe('character_manage consolidated tool', () => {
                 action: 'create',
                 name: 'Proficiency Test',
                 class: 'Barbarian',
+                saveProficiencies: ['str', 'con'],
                 skillProficiencies: ['athletics'],
                 expertise: [],
                 languages: ['Common', 'Draconic'],
@@ -201,156 +203,6 @@ describe('character_manage consolidated tool', () => {
             expect(fetched.skillProficiencies).toEqual(['perception']);
             expect(fetched.expertise).toEqual(['perception']);
             expect(fetched.languages).toEqual(['Common']);
-        });
-
-        it('should provision equipment by default for PCs', async () => {
-            const result = await handleCharacterManage({
-                action: 'create',
-                name: 'Test Wizard',
-                class: 'Wizard',
-                level: 1
-            }, ctx);
-
-            const parsed = extractJson(result.content[0].text);
-            // Should have _provisioning info
-            expect(parsed._provisioning).toBeDefined();
-        });
-
-        // Regression for issue #45: provisioning ran before character row was
-        // inserted, so every starting-item grant failed FOREIGN KEY check on
-        // inventory_items.character_id and characters spawned with empty bags.
-        it('actually grants starting equipment without FK errors', async () => {
-            const classes = ['Paladin', 'Rogue', 'Wizard', 'Cleric', 'Fighter'];
-            for (const klass of classes) {
-                const result = await handleCharacterManage({
-                    action: 'create',
-                    name: `${klass}-Equip`,
-                    class: klass,
-                    level: 4
-                }, ctx);
-                const parsed = extractJson(result.content[0].text);
-                expect(parsed._provisioning, `${klass}: missing _provisioning`).toBeDefined();
-                expect(parsed._provisioning.errors, `${klass}: equipment errors leaked`).toBeUndefined();
-                expect(parsed._provisioning.equipmentGranted.length, `${klass}: nothing granted`).toBeGreaterThan(0);
-            }
-        });
-
-        // Regression for issue #44: spell slot array was being read with the
-        // wrong index (slots[1] for level1, etc.), so half-casters got nothing
-        // and full casters reported one level too low. Reviewers asked for
-        // L1–L9 coverage on the create path plus a level_up assertion.
-
-        // Source-of-truth tables (PHB). Indexes 0..8 = level1..level9 slots.
-        const FULL_CASTER: Record<number, number[]> = {
-            1: [2, 0, 0, 0, 0, 0, 0, 0, 0],
-            2: [3, 0, 0, 0, 0, 0, 0, 0, 0],
-            3: [4, 2, 0, 0, 0, 0, 0, 0, 0],
-            4: [4, 3, 0, 0, 0, 0, 0, 0, 0],
-            5: [4, 3, 2, 0, 0, 0, 0, 0, 0],
-            6: [4, 3, 3, 0, 0, 0, 0, 0, 0],
-            7: [4, 3, 3, 1, 0, 0, 0, 0, 0],
-            8: [4, 3, 3, 2, 0, 0, 0, 0, 0],
-            9: [4, 3, 3, 3, 1, 0, 0, 0, 0]
-        };
-        const HALF_CASTER: Record<number, number[]> = {
-            1: [0, 0, 0, 0, 0, 0, 0, 0, 0],
-            2: [2, 0, 0, 0, 0, 0, 0, 0, 0],
-            3: [3, 0, 0, 0, 0, 0, 0, 0, 0],
-            4: [3, 0, 0, 0, 0, 0, 0, 0, 0],
-            5: [4, 2, 0, 0, 0, 0, 0, 0, 0],
-            6: [4, 2, 0, 0, 0, 0, 0, 0, 0],
-            7: [4, 3, 0, 0, 0, 0, 0, 0, 0],
-            8: [4, 3, 0, 0, 0, 0, 0, 0, 0],
-            9: [4, 3, 2, 0, 0, 0, 0, 0, 0]
-        };
-
-        function assertSlots(actual: any, expected: number[], label: string) {
-            for (let i = 0; i < 9; i++) {
-                const key = `level${i + 1}` as const;
-                expect(actual[key].max, `${label} ${key}.max`).toBe(expected[i]);
-                expect(actual[key].current, `${label} ${key}.current`).toBe(expected[i]);
-            }
-        }
-
-        it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
-            'seeds Wizard L%i with full-caster slots',
-            async (level) => {
-                const result = await handleCharacterManage({
-                    action: 'create', name: `Wizard-L${level}`, class: 'Wizard', level
-                }, ctx);
-                const parsed = extractJson(result.content[0].text);
-                assertSlots(parsed.spellSlots, FULL_CASTER[level], `Wizard L${level}`);
-            }
-        );
-
-        it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
-            'seeds Cleric L%i with full-caster slots',
-            async (level) => {
-                const result = await handleCharacterManage({
-                    action: 'create', name: `Cleric-L${level}`, class: 'Cleric', level
-                }, ctx);
-                const parsed = extractJson(result.content[0].text);
-                assertSlots(parsed.spellSlots, FULL_CASTER[level], `Cleric L${level}`);
-            }
-        );
-
-        it.each([1, 2, 3, 4, 5, 6, 7, 8, 9])(
-            'seeds Paladin L%i with half-caster slots',
-            async (level) => {
-                const result = await handleCharacterManage({
-                    action: 'create', name: `Paladin-L${level}`, class: 'Paladin', level
-                }, ctx);
-                const parsed = extractJson(result.content[0].text);
-                assertSlots(parsed.spellSlots, HALF_CASTER[level], `Paladin L${level}`);
-            }
-        );
-
-        it('level_up recomputes spell slots so a wizard going L4 → L5 gains 2nd-level slot', async () => {
-            const create = await handleCharacterManage({
-                action: 'create', name: 'Aspiring Wizard', class: 'Wizard', level: 4
-            }, ctx);
-            const created = extractJson(create.content[0].text);
-            assertSlots(created.spellSlots, FULL_CASTER[4], 'Wizard L4 (create)');
-
-            const lu = await handleCharacterManage({
-                action: 'level_up', characterId: created.id, targetLevel: 5
-            }, ctx);
-            const leveled = extractJson(lu.content[0].text);
-            expect(leveled.newLevel).toBe(5);
-            assertSlots(leveled.spellSlots, FULL_CASTER[5], 'Wizard L5 (level_up)');
-        });
-
-        it('level_up grants paladin their first spell slots when crossing L1 → L2', async () => {
-            const create = await handleCharacterManage({
-                action: 'create', name: 'Squire', class: 'Paladin', level: 1
-            }, ctx);
-            const created = extractJson(create.content[0].text);
-            assertSlots(created.spellSlots, HALF_CASTER[1], 'Paladin L1 (create)');
-
-            const lu = await handleCharacterManage({
-                action: 'level_up', characterId: created.id, targetLevel: 2
-            }, ctx);
-            const leveled = extractJson(lu.content[0].text);
-            assertSlots(leveled.spellSlots, HALF_CASTER[2], 'Paladin L2 (level_up)');
-        });
-
-        // Reviewer follow-up: with provisioning now running after the character
-        // is inserted, also confirm that the slot-array → slot-object conversion
-        // is zero-indexed. Without this fix bundled in, paladin L4 / wizard L4
-        // persisted 0 / 3 first-level slots respectively.
-        it('persists spell slots from the correct array index after the FK reorder', async () => {
-            const wizard = await handleCharacterManage({
-                action: 'create', name: 'IndexCheck-Wizard', class: 'Wizard', level: 4
-            }, ctx);
-            const w = extractJson(wizard.content[0].text);
-            expect(w.spellSlots.level1.max).toBe(4);
-            expect(w.spellSlots.level2.max).toBe(3);
-
-            const paladin = await handleCharacterManage({
-                action: 'create', name: 'IndexCheck-Paladin', class: 'Paladin', level: 4
-            }, ctx);
-            const p = extractJson(paladin.content[0].text);
-            expect(p.spellSlots.level1.max).toBe(3);
         });
 
         it('should skip provisioning when provisionEquipment is false', async () => {
@@ -733,7 +585,7 @@ describe('character_manage consolidated tool', () => {
             expect(parsed.hpProvenance.levelsGained).toBe(4);
         });
 
-        it('derives source-backed Paladin HP for a multi-level advancement', async () => {
+        it('derives average d8 HP for a multi-level advancement (P12.4: SRD class data removed)', async () => {
             const result = await handleCharacterManage({
                 action: 'create',
                 name: 'Mara',
@@ -753,15 +605,15 @@ describe('character_manage consolidated tool', () => {
             }, ctx);
             const parsed = extractJson(levelUp.content[0].text);
 
-            // Paladin d10, CON +2: 8 average HP per level for six levels.
-            expect(parsed.hpIncrease).toBe(48);
-            expect(parsed.newMaxHp).toBe(60);
+            // d8, CON +2: 7 average HP per level for six levels.
+            expect(parsed.hpIncrease).toBe(42);
+            expect(parsed.newMaxHp).toBe(54);
             expect(parsed.hpProvenance).toMatchObject({
                 mode: 'average',
                 levelsGained: 6,
-                hitDie: 10,
+                hitDie: 8,
                 constitutionModifier: 2,
-                hpPerLevel: 8
+                hpPerLevel: 7
             });
         });
 

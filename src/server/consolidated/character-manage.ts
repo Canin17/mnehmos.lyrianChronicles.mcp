@@ -61,16 +61,8 @@ import {
     LyrianClassNotFoundError,
     LYRIAN_SPIRIT_CORE_EXP_CAP,
 } from '../../services/lyrian-progression.service.js';
-import { provisionStartingEquipment } from '../../services/starting-equipment.service.js';
-import { CLASS_DATA, getSpellSlots, isSpellcaster } from '../../data/class-starting-data.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
-import {
-    findOpen5eBackground,
-    findOpen5eClass,
-    findOpen5eSpecies,
-    getOpen5eCatalogProvenance,
-} from '../../content/open5e-catalog.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -85,15 +77,6 @@ const XP_TABLE: Record<number, number> = {
     1: 0, 2: 300, 3: 900, 4: 2700, 5: 6500, 6: 14000, 7: 23000, 8: 34000,
     9: 48000, 10: 64000, 11: 85000, 12: 100000, 13: 120000, 14: 140000,
     15: 165000, 16: 195000, 17: 225000, 18: 265000, 19: 305000, 20: 355000
-};
-
-const CLASS_SAVE_KEYS: Record<string, z.infer<typeof SaveProficiencySchema>> = {
-    strength: 'str',
-    dexterity: 'dex',
-    constitution: 'con',
-    intelligence: 'int',
-    wisdom: 'wis',
-    charisma: 'cha',
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -133,7 +116,7 @@ const CreateSchema = z.object({
     maxHp: z.number().int().min(1).optional(),
     ac: z.number().int().min(0).optional(),
     level: z.number().int().min(1).max(20).optional().default(1)
-        .describe('Starting character level, from 1 through 20 (legacy 5e path: class progression, features, spell slots; Lyrian creation uses unitTier + class tracks instead)'),
+        .describe('Starting character level, from 1 through 20 (legacy path: class progression; Lyrian creation uses unitTier + class tracks instead)'),
     characterType: CharacterTypeSchema.optional().default('pc'),
     factionId: z.string().optional(),
     behavior: z.string().optional(),
@@ -150,16 +133,11 @@ const CreateSchema = z.object({
     weaponProficiencies: z.array(z.string()).optional(),
     toolProficiencies: z.array(z.string()).optional(),
     languages: z.array(z.string()).optional(),
-    applySpeciesAbilityBonuses: z.boolean().optional().default(true)
-        .describe('Apply source species ability bonuses exactly once; set false only when stats already include them'),
     origin: CharacterOriginSchema.optional(),
-    provisionEquipment: z.boolean().optional().default(true),
-    customEquipment: z.array(z.string()).optional(),
-    startingGold: z.number().int().min(0).optional(),
 
     // ── Lyrian Chronicles v0.13.3 creation (P3.7) ─────────────────────────
     // Present => the 6-step Lyrian flow (see handleLyrianCreate). All absent
-    // => the legacy 5e path (transitional fallback, remove in Phase 12.4).
+    // => the legacy path (self-contained since P12.4 — no SRD class data).
     primaryRace: z.string().optional()
         .describe('Lyrian primary race (human, demon, chimera, fae, youkai); catalog-validated, case-insensitive. Defaults to human'),
     ancestry: z.string().optional()
@@ -394,30 +372,6 @@ const EvaluateAstraExposureSchema = z.object({
 // HELPERS
 // ═══════════════════════════════════════════════════════════════════════════
 
-/**
- * Convert spell slots from the zero-indexed array returned by getSpellSlots
- * (slots[0] = level-1 slot count, slots[1] = level-2, …) into the object
- * shape persisted on the character row.
- *
- * NOTE: This fix is duplicated in PR #54 (issue #44). It must land here too,
- * or every wizard/cleric this PR persists will be off by one slot level.
- */
-function convertSpellSlotsToObject(slots: number[] | null) {
-    if (!slots || slots.length === 0) return undefined;
-
-    return {
-        level1: { current: slots[0] || 0, max: slots[0] || 0 },
-        level2: { current: slots[1] || 0, max: slots[1] || 0 },
-        level3: { current: slots[2] || 0, max: slots[2] || 0 },
-        level4: { current: slots[3] || 0, max: slots[3] || 0 },
-        level5: { current: slots[4] || 0, max: slots[4] || 0 },
-        level6: { current: slots[5] || 0, max: slots[5] || 0 },
-        level7: { current: slots[6] || 0, max: slots[6] || 0 },
-        level8: { current: slots[7] || 0, max: slots[7] || 0 },
-        level9: { current: slots[8] || 0, max: slots[8] || 0 }
-    };
-}
-
 function uniqueStrings(...groups: Array<readonly string[] | undefined>): string[] {
     const values = new Map<string, string>();
     for (const group of groups) {
@@ -444,13 +398,6 @@ function validateWizardPreparedSpells(
     }
 }
 
-function validSkillProficiencies(values: readonly string[] | undefined): Array<z.infer<typeof SkillProficiencySchema>> {
-    return (values ?? []).flatMap((value) => {
-        const parsed = SkillProficiencySchema.safeParse(value);
-        return parsed.success ? [parsed.data] : [];
-    });
-}
-
 function initialHitPoints(hitDie: number, constitutionModifier: number, level: number): number {
     const firstLevel = Math.max(1, hitDie + constitutionModifier);
     const laterLevel = Math.max(1, Math.floor(hitDie / 2) + 1 + constitutionModifier);
@@ -458,31 +405,22 @@ function initialHitPoints(hitDie: number, constitutionModifier: number, level: n
 }
 
 function levelUpHitPointRule(character: {
-    characterClass?: string | null;
-    race?: string | null;
     stats?: { con: number };
 }, levelsGained: number) {
-    const className = character.characterClass || 'Adventurer';
-    const classSource = findOpen5eClass(className);
-    const classData = CLASS_DATA[className.trim().toLowerCase().replace(/^srd[-_:]/, '')];
-    const hitDie = classSource?.hitDie
-        ?? Number.parseInt(classData?.hitDice.replace('d', '') ?? '8', 10);
+    // P12.4: the Open5e SRD class/species data is gone — the engine's
+    // deterministic level-up rule is the average d8 progression.
+    const hitDie = 8;
     const constitutionModifier = Math.floor(((character.stats?.con ?? 0) - 10) / 2);
     const hitDieIncrease = Math.max(1, Math.floor(hitDie / 2) + 1 + constitutionModifier);
-    const speciesSource = character.race ? findOpen5eSpecies(character.race) : undefined;
-    const speciesMaxHpPerLevel = speciesSource?.mechanics
-        .filter((mechanic) => mechanic.type === 'max_hp_per_level')
-        .reduce((total, mechanic) => total + mechanic.value, 0) ?? 0;
-    const hpPerLevel = hitDieIncrease + speciesMaxHpPerLevel;
 
     return {
         mode: 'average' as const,
         levelsGained,
         hitDie,
         constitutionModifier,
-        speciesMaxHpPerLevel,
-        hpPerLevel,
-        hpIncrease: hpPerLevel * levelsGained,
+        speciesMaxHpPerLevel: 0,
+        hpPerLevel: hitDieIncrease,
+        hpIncrease: hitDieIncrease * levelsGained,
     };
 }
 
@@ -764,69 +702,36 @@ export { CreateSchema as CharacterCreateSchema };
 export async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<object> {
     // P3.7 Lyrian creation trigger: mainStats present => the 6-step Lyrian
     // flow. mainStats omitted (legacy 5e `stats` payloads, incl. schema
-    // defaults) keeps the pre-Lyrian path below — transitional fallback for
-    // unmigrated Phase 5-11 callers (@deprecated; remove in Phase 12.4).
+    // defaults) keeps the pre-Lyrian path below — legacy fallback for
+    // unmigrated Phase 5-11 callers. P12.4: the Open5e SRD catalog and the
+    // class-starting data are gone, so this path is self-contained: d8 hit
+    // die, args-only proficiencies, no equipment provisioning.
     if (args.mainStats !== undefined) {
         return handleLyrianCreate(args);
     }
 
-    const { db, characterRepo } = ensureDb();
+    const { characterRepo } = ensureDb();
     const now = new Date().toISOString();
-    const classSource = findOpen5eClass(args.class || 'Adventurer');
-    const speciesSource = findOpen5eSpecies(args.race || 'Human');
-    const backgroundSource = args.background ? findOpen5eBackground(args.background) : undefined;
-    const className = classSource?.name ?? args.class ?? 'Adventurer';
-    const raceName = speciesSource?.name ?? args.race ?? 'Human';
-    const backgroundName = backgroundSource?.name ?? args.background;
-    const classData = CLASS_DATA[className.trim().toLowerCase().replace(/^srd[-_:]/, '')];
-    const legacyClassSaves = classData?.savingThrows
-        .map((ability) => CLASS_SAVE_KEYS[ability])
-        .filter((ability): ability is z.infer<typeof SaveProficiencySchema> => Boolean(ability)) ?? [];
-    const classSaveProficiencies = classSource?.savingThrows ?? legacyClassSaves;
-    const backgroundSkills = validSkillProficiencies(backgroundSource?.skillProficiencies);
+    const className = args.class ?? 'Adventurer';
+    const raceName = args.race ?? 'Human';
 
     const stats = { ...(args.stats ?? { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }) };
-    const speciesAbilityBonusesApplied = Boolean(args.applySpeciesAbilityBonuses && speciesSource);
-    if (speciesAbilityBonusesApplied && speciesSource) {
-        for (const ability of Object.keys(speciesSource.abilityBonuses) as Array<keyof typeof stats>) {
-            stats[ability] += speciesSource.abilityBonuses[ability];
-        }
-    }
 
-    // Source-backed classes own hit-die HP. Custom classes retain the d8 fallback.
+    // P12.4: class/species source data removed with the SRD catalog — every
+    // legacy character uses the d8 hit-die HP fallback.
     const conModifier = Math.floor((stats.con - 10) / 2);
-    const hitDie = classSource?.hitDie ?? Number.parseInt(classData?.hitDice.replace('d', '') ?? '8', 10);
+    const hitDie = 8;
     const level = args.level ?? 1;
-    const speciesMaxHpBonus = speciesSource?.mechanics
-        .filter((mechanic) => mechanic.type === 'max_hp_per_level')
-        .reduce((total, mechanic) => total + mechanic.value * level, 0) ?? 0;
-    const baseHp = initialHitPoints(hitDie, conModifier, level);
-    const derivedMaxHp = baseHp + speciesMaxHpBonus;
+    const derivedMaxHp = initialHitPoints(hitDie, conModifier, level);
     const hp = args.hp ?? derivedMaxHp;
     const maxHp = args.maxHp ?? Math.max(hp, derivedMaxHp);
     const characterId = randomUUID();
 
-    const supportedSpeciesMechanics = new Set(['max_hp_per_level']);
-    const appliedSpeciesMechanics = [
-        ...(speciesAbilityBonusesApplied ? ['ability_score_increases'] : []),
-        ...(speciesSource?.languages.length ? ['fixed_languages'] : []),
-        ...(speciesMaxHpBonus > 0 && args.maxHp === undefined ? ['max_hp_per_level'] : [])
-    ];
-    const deferredSpeciesMechanics = [
-        ...(!speciesAbilityBonusesApplied && speciesSource ? ['ability_score_increases'] : []),
-        ...(speciesMaxHpBonus > 0 && args.maxHp !== undefined ? ['max_hp_per_level:maxHp_override'] : [])
-    ];
-    const unsupportedSpeciesFeatures = (speciesSource?.featureNames ?? [])
-        .filter((featureName) => !supportedSpeciesMechanics.has(featureName === 'Dwarven Toughness' ? 'max_hp_per_level' : featureName));
-
-    // Build the base character record from args. The character row MUST be
-    // inserted before provisioning runs, otherwise inventory_items.character_id
-    // FK fails when the provisioner tries to grant starting equipment.
     const character: Record<string, unknown> = {
         id: characterId,
         name: args.name,
         race: raceName,
-        background: backgroundName,
+        background: args.background,
         alignment: args.alignment,
         origin: args.origin,
         characterClass: className,
@@ -845,13 +750,13 @@ export async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<
         preparedSpells: args.preparedSpells?.length
             ? [...args.preparedSpells]
             : [...(args.knownSpells || [])],
-        skillProficiencies: uniqueStrings(backgroundSkills, args.skillProficiencies),
-        saveProficiencies: args.saveProficiencies ?? classSaveProficiencies,
+        skillProficiencies: uniqueStrings(args.skillProficiencies),
+        saveProficiencies: args.saveProficiencies ?? [],
         expertise: args.expertise || [],
-        armorProficiencies: args.armorProficiencies ?? classSource?.armorProficiencies ?? classData?.armorProficiencies ?? [],
-        weaponProficiencies: args.weaponProficiencies ?? classSource?.weaponProficiencies ?? classData?.weaponProficiencies ?? [],
-        toolProficiencies: uniqueStrings(backgroundSource?.toolProficiencies, args.toolProficiencies),
-        languages: uniqueStrings(speciesSource?.languages, backgroundSource?.fixedLanguages, args.languages),
+        armorProficiencies: args.armorProficiencies ?? [],
+        weaponProficiencies: args.weaponProficiencies ?? [],
+        toolProficiencies: uniqueStrings(args.toolProficiencies),
+        languages: uniqueStrings(args.languages),
         resistances: args.resistances || [],
         vulnerabilities: args.vulnerabilities || [],
         immunities: args.immunities || [],
@@ -864,107 +769,10 @@ export async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<
 
     characterRepo.create(character as any);
 
-    // Now safe to provision: character row exists, so FK on inventory_items.character_id resolves.
-    let provisioningResult = null;
-    const shouldProvision = args.provisionEquipment !== false &&
-        (args.characterType === 'pc' || args.characterType === undefined);
-
-    if (shouldProvision) {
-        provisioningResult = provisionStartingEquipment(
-            db,
-            characterId,
-            className,
-            args.level ?? 1,
-            {
-                customEquipment: args.customEquipment,
-                customSpells: args.knownSpells?.length ? args.knownSpells : undefined,
-                startingGold: args.startingGold ?? (backgroundSource
-                    ? backgroundSource.startingCurrencyCopper / 100
-                    : undefined),
-                additionalEquipmentSourceKeys: backgroundSource?.startingItemSourceKeys
-            }
-        );
-
-        // Roll spell-related fields from provisioning into the in-memory record
-        // and persist via update so the character row stays consistent.
-        character.knownSpells = provisioningResult.spellsGranted.length
-            ? [...new Set([...(args.knownSpells || []), ...provisioningResult.spellsGranted])]
-            : args.knownSpells || [];
-        character.preparedSpells = args.preparedSpells?.length
-            ? [...new Set(args.preparedSpells)]
-            : [...new Set(character.knownSpells as string[])];
-        character.cantripsKnown = args.cantripsKnown?.length
-            ? [...new Set(args.cantripsKnown)]
-            : provisioningResult.cantripsGranted || [];
-        character.spellSlots = convertSpellSlotsToObject(provisioningResult.spellSlots ?? null);
-        character.pactMagicSlots = provisioningResult.pactMagicSlots || undefined;
-
-        characterRepo.update(characterId, {
-            knownSpells: character.knownSpells as string[],
-            preparedSpells: character.preparedSpells as string[],
-            cantripsKnown: character.cantripsKnown as string[],
-            spellSlots: character.spellSlots,
-            pactMagicSlots: character.pactMagicSlots
-        } as any);
-    }
-
-    const provenance = getOpen5eCatalogProvenance();
-    const response: Record<string, unknown> = {
+    return {
         ...character,
         success: true,
-        _rules: {
-            rulesVersion: provenance.rulesVersion,
-            sourcePackHash: provenance.packHash,
-            class: classSource ? {
-                sourceKey: classSource.sourceKey,
-                contentKey: classSource.contentKey,
-                hitDie: classSource.hitDie,
-                skillChoice: classSource.skillChoice,
-                levelOneFeatures: classSource.levelOneFeatures
-            } : { custom: true, name: className },
-            species: speciesSource ? {
-                sourceKey: speciesSource.sourceKey,
-                contentKey: speciesSource.contentKey,
-                speedFeet: speciesSource.speedFeet,
-                abilityBonuses: speciesSource.abilityBonuses,
-                abilityBonusesApplied: speciesAbilityBonusesApplied,
-                languageChoiceCount: speciesSource.languageChoiceCount,
-                featureNames: speciesSource.featureNames,
-                appliedMechanics: appliedSpeciesMechanics,
-                deferredMechanics: deferredSpeciesMechanics,
-                unsupportedFeatureNames: unsupportedSpeciesFeatures,
-                maxHpBonus: speciesMaxHpBonus
-            } : { custom: true, name: raceName },
-            background: backgroundSource ? {
-                sourceKey: backgroundSource.sourceKey,
-                contentKey: backgroundSource.contentKey,
-                languageChoiceCount: backgroundSource.languageChoiceCount,
-                startingEquipmentDescription: backgroundSource.startingEquipmentDescription,
-                appliedMechanics: [
-                    ...(backgroundSource.skillProficiencies.length ? ['fixed_skill_proficiencies'] : []),
-                    ...(backgroundSource.fixedLanguages.length ? ['fixed_languages'] : [])
-                ],
-                deferredMechanics: [
-                    ...(backgroundSource.skillChoice ? ['skill_choice'] : []),
-                    ...(backgroundSource.languageChoiceCount > 0 ? ['language_choice'] : []),
-                    ...(backgroundSource.toolChoice ? ['tool_choice'] : [])
-                ]
-            } : backgroundName ? { custom: true, name: backgroundName } : null
-        }
-    };
-    if (provisioningResult) {
-        response._provisioning = {
-            equipmentGranted: provisioningResult.itemsGranted,
-            spellsGranted: provisioningResult.spellsGranted,
-            cantripsGranted: provisioningResult.cantripsGranted,
-            startingGold: provisioningResult.startingGold,
-            errors: provisioningResult.errors.length > 0 ? provisioningResult.errors : undefined
-        };
-    }
-
-    return {
-        ...response,
-        message: `Created character: ${character.name}`
+        message: `Created character: ${args.name}`
     };
 }
 
@@ -1284,16 +1092,6 @@ async function handleLevelUp(args: z.infer<typeof LevelUpSchema>): Promise<objec
         hp: (char.hp || 0) + hpIncrease,
     };
 
-    // Recompute spell slots for the new level. Without this, level_up would
-    // not grant the new caster slots a player earned with the level. Mirrors
-    // the create-time path through convertSpellSlotsToObject.
-    const className = char.characterClass;
-    if (className && isSpellcaster(className)) {
-        const slots = getSpellSlots(className, targetLevel);
-        const next = convertSpellSlotsToObject(slots);
-        if (next) updates.spellSlots = next;
-    }
-
     characterRepo.update(char.id, updates);
 
     return {
@@ -1304,7 +1102,6 @@ async function handleLevelUp(args: z.infer<typeof LevelUpSchema>): Promise<objec
         hpIncrease,
         hpProvenance,
         newMaxHp: updates.maxHp ?? char.maxHp,
-        spellSlots: updates.spellSlots,
         message: `Leveled up to ${targetLevel}!`
     };
 }
@@ -1893,7 +1690,7 @@ export const CharacterManageTool = {
     description: `Manage characters and progression.
 
 👤 CHARACTER LIFECYCLE:
-1. create - Define character with class/race/stats (auto-provisions equipment)
+1. create - Define character with class/race/stats (legacy path; pass mainStats for Lyrian creation)
 2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types
 3. get/update - View or modify properties
 4. add_xp/level_up - Advance character progression (Lyrian characters: EXP gain with the 9999 Spirit Core cap; legacy 5e characters: XP-table leveling)
@@ -1903,15 +1700,15 @@ export const CharacterManageTool = {
 - Use combat_manage to add characters to encounters
 
 📦 EQUIPMENT NOTE:
-- provisionEquipment: true (default) auto-grants starting equipment
-- For custom items, create with item_manage first, then use inventory_manage
+- Starting-equipment auto-provisioning was removed with the SRD class data (P12.4)
+- For items, create with item_manage first, then use inventory_manage
 
-✨ SPELLCASTING (legacy 5e — transitional until P12.4):
+✨ SPELLCASTING (legacy 5e):
 - cantripsKnown, knownSpells, and preparedSpells are durable character fields.
 - Bard, Ranger, Sorcerer, and Warlock cast leveled spells from knownSpells; daily preparation is not used.
 - Cleric, Druid, and Paladin cast leveled spells from preparedSpells.
 - Wizards keep leveled spells in knownSpells as their spellbook and cast only preparedSpells.
-- Class and level determine available spell levels and slot progression; spell casting validates the saved choices and consumes the authoritative slots.
+- Spell casting validates the saved choices and consumes the authoritative persisted slots (auto slot progression was removed with the SRD class data, P12.4).
 - Use character_manage.update to change a character's durable spell choices. Do not invent spell names, slots, or class progression.
 - Lyrian casters: no spell slots or class lists — Mana powers True Abilities (combat_action use_ability / cast_spell); Talismans replace spell scrolls (P7.5).
 
@@ -1969,7 +1766,7 @@ export const CharacterManageTool = {
   cannot be spent past 9999 exp." Helpers above 10000 Spirit Core are prohibited
   (helperSpiritCores). Completion releases all stored EXP into EXP, unlocks spending past
   9999, and removes the main-skill cap (Skybound tier).
-- level_up/get_progression remain the legacy 5e XP-table actions (remove in Phase 12.4);
+- level_up/get_progression remain the legacy 5e XP-table actions (average d8 HP rule since P12.4);
   Lyrian characters progress through EXP + Spirit Core spending instead.
 
 🧬 LYRIAN SKILLS & ELEMENTAL MASTERY (v0.13.3):
@@ -2029,13 +1826,9 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         weaponProficiencies: z.array(z.string()).optional(),
         toolProficiencies: z.array(z.string()).optional(),
         languages: z.array(z.string()).optional(),
-        applySpeciesAbilityBonuses: z.boolean().optional(),
         resistances: z.array(z.string()).optional(),
         vulnerabilities: z.array(z.string()).optional(),
         immunities: z.array(z.string()).optional(),
-        provisionEquipment: z.boolean().optional(),
-        customEquipment: z.array(z.string()).optional(),
-        startingGold: z.number().int().optional(),
         // Lyrian Chronicles v0.13.3 creation fields (P3.7) — declared here
         // too because withSession parses through inputSchema and z.object
         // strips undeclared fields before the action router sees them.
@@ -2185,15 +1978,6 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
                     'HP': `${data.hp}/${data.maxHp}`,
                     'AC': data.ac || 10
                 });
-                if (data._provisioning) {
-                    output += RichFormatter.section('Starting Equipment');
-                    if (data._provisioning.equipmentGranted?.length) {
-                        output += RichFormatter.list(data._provisioning.equipmentGranted);
-                    }
-                    if (data._provisioning.spellsGranted?.length) {
-                        output += `Spells: ${data._provisioning.spellsGranted.join(', ')}\n`;
-                    }
-                }
             }
         } else if (action === 'get' || action === 'fetch' || action === 'find') {
             if (data.mainStats) {

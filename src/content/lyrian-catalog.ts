@@ -18,7 +18,6 @@ import { resolveRuntimeConfigUrl } from './runtime-config.js';
 
 // Runtime loader + query API for the Lyrian Chronicles v0.13.3 catalog
 // (config/lyrian-v0.13.3-runtime.json, produced by npm run lyrian:sync-runtime).
-// Mirrors the singleton/caching pattern of src/content/open5e-catalog.ts.
 
 export type LyrianCollectionName =
     | 'primaryRaces'

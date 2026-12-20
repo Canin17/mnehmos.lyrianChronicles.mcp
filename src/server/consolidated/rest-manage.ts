@@ -13,9 +13,10 @@
  * - action: 'advance_day' — Starvation progression (advanceDaySustenance):
  *   40 food units or a ration per day, the starvation ladder, Mortally Wounded
  *
- * Legacy 5e long/short stay intact for unmigrated campaigns under
- * `@deprecated Remove in Phase 12.4`; Lyrian characters route per call
- * (mainStats presence — the P7.6 ruleset probe).
+ * Legacy 5e long/short stay intact for unmigrated campaigns; hit dice were
+ * removed in P12.4 (a legacy long rest restores HP + spell slots, a legacy
+ * short rest recovers CON-modifier HP + warlock pact slots). Lyrian
+ * characters route per call (mainStats presence — the P7.6 ruleset probe).
  *
  * Canon: rulebook-0.13.3.md § "Food and Rest" (L1496-1514), § "Rest Actions:"
  * (L1510-1514), § "Starvation:" (L1516-1522), the injury table (L941) and the
@@ -34,7 +35,6 @@ import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { getCombatManager } from '../state/combat-manager.js';
 import { restoreAllSpellSlots, restorePactSlots, getSpellcastingConfig } from '../../engine/magic/spell-validator.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { recoverHitDice, spendHitDice } from '../../engine/rest/hit-dice.js';
 import {
     LYRIAN_FOOD_MANA_RECOVERY,
     LYRIAN_DAILY_FOOD_UNITS,
@@ -135,8 +135,6 @@ const LongRestSchema = z.object({
 const ShortRestSchema = z.object({
     action: z.literal('short'),
     characterId: z.string().describe('Character taking the rest'),
-    hitDiceToSpend: z.number().int().min(0).max(20).default(1)
-        .describe('Hit dice to spend for healing (default: 1)')
 });
 
 const LyrianRestSchema = z.object({
@@ -481,10 +479,6 @@ async function handleLongRest(args: z.infer<typeof LongRestSchema>): Promise<obj
         updatedChar = { ...updatedChar, concentratingOn: null, activeSpells: [] };
     }
 
-    // A long rest returns half the character's hit dice.
-    const hitDice = recoverHitDice(character);
-    updatedChar = { ...updatedChar, resourcePools: hitDice.resourcePools };
-
     characterRepo.update(args.characterId, updatedChar);
 
     return {
@@ -495,8 +489,6 @@ async function handleLongRest(args: z.infer<typeof LongRestSchema>): Promise<obj
         maxHp: character.maxHp,
         hpRestored,
         restType: 'long',
-        hitDiceRestored: hitDice.restored,
-        hitDiceRemaining: hitDice.remaining,
         spellSlotsRestored
     };
 }
@@ -518,7 +510,6 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
 
     // P9.1: Lyrian Chronicles v0.13.3 has no Short Rest — route cleanly to
     // the Lyrian actions.
-    /** @deprecated Legacy 5e short rest — Remove in Phase 12.4. */
     if (isLyrianCharacter(character)) {
         throw new Error(
             `Lyrian Chronicles v0.13.3 has no Short Rest — ${character.name} uses ` +
@@ -527,16 +518,10 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
         );
     }
 
+    // P12.4: hit dice were removed with the 5e rest engine — a legacy short
+    // rest recovers its CON modifier HP (capped at max).
     const conModifier = getAbilityModifier(character.stats?.con ?? 0);
-
-    // Spend hit dice from the character's pool: at most what is left of it,
-    // however many were asked for.
-    const hitDice = spendHitDice(character, args.hitDiceToSpend ?? 1);
-    const hitDiceToSpend = hitDice.spent;
-    const hitDieSize = hitDice.dieSize;
-    const rolls = hitDice.rolls;
-
-    const actualHealing = Math.min(hitDice.healing, character.maxHp - character.hp);
+    const actualHealing = Math.min(Math.max(0, conModifier), character.maxHp - character.hp);
     const newHp = character.hp + actualHealing;
 
     // Restore warlock pact slots on short rest
@@ -544,7 +529,7 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
     const spellConfig = getSpellcastingConfig(charClass);
 
     let pactSlotsRestored: { slotsRestored: number; slotLevel: number } | undefined = undefined;
-    let updatedChar: Record<string, unknown> = { hp: newHp, resourcePools: hitDice.resourcePools };
+    let updatedChar: Record<string, unknown> = { hp: newHp };
 
     if (spellConfig.pactMagic && spellConfig.canCast && (character.level ?? 1) >= spellConfig.startLevel) {
         const restoredChar = restorePactSlots(character);
@@ -564,11 +549,7 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
         newHp,
         maxHp: character.maxHp,
         hpRestored: actualHealing,
-        hitDiceSpent: hitDiceToSpend,
-        hitDiceRemaining: hitDice.remaining,
-        hitDieSize: `d${hitDieSize}`,
         conModifier,
-        rolls,
         restType: 'short',
         pactSlotsRestored
     };
@@ -583,13 +564,13 @@ const definitions: Record<RestAction, ActionDefinition> = {
         schema: LongRestSchema,
         handler: handleLongRest,
         aliases: ['long_rest', 'full'],
-        description: 'Take a long rest (8 hours). Lyrian characters route to the Lyrian 8h Rest (Toughness healing, eat-for-mana reset, EXP spend window). Legacy 5e fallback: restores HP + spell slots (transitional until P12.4).'
+        description: 'Take a long rest (8 hours). Lyrian characters route to the Lyrian 8h Rest (Toughness healing, eat-for-mana reset, EXP spend window). Legacy fallback: restores HP + spell slots.'
     },
     short: {
         schema: ShortRestSchema,
         handler: handleShortRest,
         aliases: ['short_rest', 'quick'],
-        description: 'Legacy 5e short rest (1 hour): spend hit dice to recover HP (roll d8 + CON per die) — transitional until P12.4. Lyrian characters use rest/eat instead.'
+        description: 'Legacy short rest (1 hour): recovers CON modifier HP + warlock pact slots (hit dice removed in P12.4). Lyrian characters use rest/eat instead.'
     },
     rest: {
         schema: LyrianRestSchema,
@@ -665,8 +646,6 @@ Aliases: long_rest/full→long, short_rest/quick→short, take_rest/overnight_re
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
         characterId: z.string().describe('Character ID'),
-        hitDiceToSpend: z.number().int().min(0).max(20).optional()
-            .describe('For legacy 5e short rest: hit dice to spend (default: 1)'),
         // Lyrian fields (P9.1/P9.2) — declared here too for the same
         // withSession stripping reason as the fields above.
         accommodation: z.enum(ACCOMMODATION_VALUES).optional()

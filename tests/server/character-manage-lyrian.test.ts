@@ -475,8 +475,9 @@ describe('character_manage:create — Lyrian 6-step creation (P3.7)', () => {
             }, ctx);
             const data = extractJson(result.content[0].text);
             expect(data.success).toBe(true);
-            // Legacy path intact, including the 5e Human species +1-all bonus.
-            expect(data.stats).toEqual({ str: 17, dex: 15, con: 15, int: 11, wis: 13, cha: 11 });
+            // Legacy path intact — self-contained since P12.4 (the SRD
+            // species bonuses are gone; stats round-trip exactly as supplied).
+            expect(data.stats).toEqual({ str: 16, dex: 14, con: 14, int: 10, wis: 12, cha: 10 });
             expect(data.level).toBe(3);
             expect(data.ac).toBe(12); // 10 + dex modifier
             expect(data.primaryRace).toBeUndefined();

@@ -3,7 +3,7 @@
  *
  * Fixtures come from the committed runtime catalog
  * (config/lyrian-v0.13.3-runtime.json), same source as
- * tests/content/lyrian-catalog.test.ts and the open5e-authority tests.
+ * tests/content/lyrian-catalog.test.ts.
  */
 import {
     handleCompendiumLookup,

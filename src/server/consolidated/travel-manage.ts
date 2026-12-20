@@ -14,7 +14,6 @@ import { CorpseRepository } from '../../storage/repos/corpse.repo.js';
 import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { PoiRepository } from '../../storage/repos/poi.repo.js';
 import { SessionContext } from '../types.js';
-import { recoverHitDice, spendHitDice } from '../../engine/rest/hit-dice.js';
 import { restoreAllSpellSlots, getSpellcastingConfig } from '../../engine/magic/spell-validator.js';
 // P9.4: Lyrian stealthy travel (rulebook §Traveling Stealthily, L1486-1494)
 import {
@@ -90,10 +89,7 @@ const TravelManageInputSchema = z.object({
     includeHarvestable: z.boolean().optional().default(false).describe('Auto-harvest resources'),
 
     // rest fields
-    restType: z.enum(['long', 'short']).optional().default('long').describe('Type of rest'),
-    hitDicePerMember: z.number().int().min(0).max(20).optional().default(1).describe('Hit dice for short rest (legacy 5e)'),
-    hitDiceAllocation: z.record(z.string(), z.number().int().min(0).max(20)).optional()
-        .describe('Custom hit dice per character (legacy 5e short rest)')
+    restType: z.enum(['long', 'short']).optional().default('long').describe('Type of rest')
 });
 
 type TravelManageInput = z.infer<typeof TravelManageInputSchema>;
@@ -708,11 +704,11 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
         let update: Record<string, unknown>;
 
         if (isLongRest) {
-            // Long rest: full HP, spell slots back, half the hit dice back —
-            // the same as rest_manage does for one character. This used to
-            // restore hit points only, leaving casters without their slots.
+            // Long rest: full HP + spell slots back — the same as rest_manage
+            // does for one character. This used to restore hit points only,
+            // leaving casters without their slots.
             hpAfter = char.maxHp;
-            update = { hp: hpAfter, resourcePools: recoverHitDice(char).resourcePools };
+            update = { hp: hpAfter };
 
             const spellConfig = getSpellcastingConfig(char.characterClass || 'fighter');
             if (spellConfig.canCast && char.level >= spellConfig.startLevel) {
@@ -724,13 +720,11 @@ async function handleRest(input: TravelManageInput, _ctx: SessionContext): Promi
                 spellsRestored = true;
             }
         } else {
-            // Short rest: spend hit dice from the member's own pool.
-            const requested = input.hitDiceAllocation?.[char.id]
-                ?? input.hitDicePerMember
-                ?? 1;
-            const hitDice = spendHitDice(char, requested);
-            hpAfter = Math.min(char.maxHp, hpBefore + hitDice.healing);
-            update = { hp: hpAfter, resourcePools: hitDice.resourcePools };
+            // P12.4: hit dice were removed — a legacy short rest recovers
+            // each member's CON modifier HP (capped at max).
+            const conModifier = Math.max(0, Math.floor(((char.stats?.con ?? 10) - 10) / 2));
+            hpAfter = Math.min(char.maxHp, hpBefore + conModifier);
+            update = { hp: hpAfter };
         }
 
         // Update character
@@ -840,9 +834,9 @@ After combat ends, use loot action to:
 - distributeEvenly: true spreads Clim/items across party
 - Auto-removes looted corpses
 
-⏰ PARTY REST (legacy 5e mechanics until P12.4):
-- Long rest (8h): Full HP + 5e hit-dice/spell-slot recovery
-- Short rest (1h): hitDicePerMember controls hit-dice healing
+⏰ PARTY REST:
+- Long rest (8h): Full HP + spell-slot recovery
+- Short rest (1h): CON modifier healing per member (hit dice removed in P12.4)
 
 🔄 TYPICAL FLOW:
 combat_manage (end) → travel_manage (loot) → travel_manage (rest) → travel_manage (travel)

@@ -11,9 +11,9 @@ import type { LyrianItem } from '../content/lyrian-catalog.schema.js';
 /**
  * Lyrian Chronicles v0.13.3 item service (P8.1) — search, lookup, and
  * materialization of the 208 catalog items (config/lyrian-v0.13.3-runtime.json)
- * into SQLite `items` rows. Mirrors open5e-item.service.ts (@deprecated
- * Remove in Phase 12.4); from P8.1 on the Lyrian runtime catalog is the
- * primary item source and the SRD path is the transitional fallback.
+ * into SQLite `items` rows. From P8.1 on the Lyrian runtime catalog is the
+ * primary item source; P12.4 removed the transitional SRD path
+ * (open5e-item.service.ts + open5e-catalog.ts) entirely.
  *
  * Canon (rulebook-0.13.3.md):
  * - § "Items & Equipment": every item carries a Clim cost and a Burden; the
@@ -65,7 +65,7 @@ export function lyrianEngineItemType(item: Pick<LyrianItem, 'name' | 'type' | 's
     return 'misc';
 }
 
-/** Deterministic engine item id for a catalog slug (same convention as open5eItemId). */
+/** Deterministic engine item id for a catalog slug. */
 export function lyrianItemId(slug: string): string {
     return `lyrian-${slug}`;
 }

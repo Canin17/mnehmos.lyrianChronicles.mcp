@@ -2,10 +2,10 @@
 
 ## This Repository
 
-The reference backend game engine. **38 MCP tools** (33 consolidated action-routed + 5 meta/event) for complete RPG mechanics, including LLM-driven NPCs via `agent_manage` and the Operator's constraint-perception lens via `perception_manage`.
+The reference backend game engine. **42 MCP tools** (37 consolidated action-routed + 5 meta/event) for complete RPG mechanics, including LLM-driven NPCs via `agent_manage` and the Operator's constraint-perception lens via `perception_manage`.
 **Philosophy:** "LLM describes, engine validates" - Database is source of truth.
-**Status:** Alpha - 4593 tests passing (7 skipped), 232 test files, MCP Protocol fully integrated
-**Migration:** this fork (`lyrianChronicles.mcp`) is migrating from the D&D 5e SRD to **Lyrian Chronicles v0.13.3** — a clean break per `docs/ADR-006-lyrian-chronicles-ruleset.md`. Engine-only modules (`worldgen`, `spatial`, `strategy`, `agent`, `perception`, `secret`, `quest`, `narrative`) stay intact; their hooks get adapted in later phases.
+**Status:** Alpha - 4895 tests passing (7 skipped), 244 test files, MCP Protocol fully integrated
+**Migration:** the D&D 5e SRD → **Lyrian Chronicles v0.13.3** migration is **complete** (finalized in P12.4) — a clean break per `docs/ADR-006-lyrian-chronicles-ruleset.md`: the Open5e SRD catalog artifacts and the Bastion seeder are deleted, and `scripts/seed-fort-caen.ts` replaces Bastion as the scenario seeder. Engine-only modules (`worldgen`, `spatial`, `strategy`, `agent`, `perception`, `secret`, `quest`, `narrative`) stay intact.
 
 ## Who consumes this engine
 
@@ -24,7 +24,7 @@ Each MCP tool call runs as one unit of work (`src/storage/unit-of-work.ts`): one
 
 ## Scenario bundle & subsystems
 
-- **Scenario docs:** `docs/fort-caen/` — the *Trouble At Fort Caen* Lyrian newbie module (Markdown conversion, `fort-caen-bootstrap.json`, seeding `SPEC.md`). It replaces the old Bastion campaign docs (`docs/bastion/`, removed in P1.13 per ADR-006 Decision #3). `scripts/seed-fort-caen.ts` will seed the bundle in Phase 12, superseding `scripts/seed-bastion.ts` (which stays until then so tests remain green).
+- **Scenario docs:** `docs/fort-caen/` — the *Trouble At Fort Caen* Lyrian newbie module (Markdown conversion, `fort-caen-bootstrap.json`, seeding `SPEC.md`). It replaces the old Bastion campaign docs (`docs/bastion/`, removed in P1.13 per ADR-006 Decision #3). `scripts/seed-fort-caen.ts` (P12.5) seeds the bundle, replacing `scripts/seed-bastion.ts` (removed in the P12.4 cleanup).
 - **Layer-1 subsystems:** SubsystemDefs live in `data/subsystems/`. The first installed is the Operator's `constraint-perception` (Hierarchy of Controls as engine primitive) — the first ceremony, the first DLC, the first page of Biography #1, the first build, all the same act.
 
 ## Key Commands
@@ -45,14 +45,14 @@ Canonical Lyrian Chronicles v0.13.3 data lives in the wiki checkout next to this
 - Rules JSON: `../Lyrian chronicals wiki/raw/Website Data/RPG v0.13.3` — override with the `LYRIAN_SOURCE_DIR` env var.
 - Extracted wiki sheets: `../Lyrian chronicals wiki/raw/extracted` (`sheet-*-0.13.3.md`, `rulebook-0.13.3.md`).
 
-`npm run lyrian:sync-runtime` (`scripts/generate-lyrian-runtime-catalog.mjs`) ingests those JSON files into `config/lyrian-v0.13.3-runtime.json`. The legacy `npm run open5e:sync-runtime` stays until the Phase 12 cleanup.
+`npm run lyrian:sync-runtime` (`scripts/generate-lyrian-runtime-catalog.mjs`) ingests those JSON files into `config/lyrian-v0.13.3-runtime.json`. The legacy `npm run open5e:sync-runtime` and the SRD catalog artifacts (`config/open5e-srd-2014-runtime.json`, `src/content/open5e-catalog.ts`, …) were removed in the P12.4 cleanup.
 
 ## Key Directories
 
 ```
 src/
 ├── server/
-│   ├── consolidated/  # 33 action-routed tool handlers (index.ts = registry)
+│   ├── consolidated/  # 37 action-routed tool handlers (index.ts = registry)
 │   ├── handlers/      # Extracted handler implementations (combat, spatial)
 │   ├── index.ts       # MCP server entry + transport setup
 │   └── meta-tools.ts  # search_tools, load_tool_schema
@@ -72,7 +72,7 @@ src/
 ├── utils/        # Action router, fuzzy matching
 └── math/         # Dice, algebra, physics
 
-tests/            # Mirror of src/ structure (228 files)
+tests/            # Mirror of src/ structure (244 files)
 docs/             # White paper, ADRs, LLM spatial guide
 ```
 

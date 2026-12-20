@@ -22,7 +22,6 @@
     "build": "tsc",
     "start": "node dist/src/server/index.js",
     "build:binaries": "npm run build && node esbuild.config.mjs",
-    "open5e:sync-runtime": "node scripts/generate-open5e-runtime-catalog.mjs",
     "lyrian:sync-runtime": "node scripts/generate-lyrian-runtime-catalog.mjs",
     "dev": "ts-node src/index.ts"
   },
@@ -50,7 +49,7 @@
     "url": "https://github.com/Canin17/mnehmos.lyrianChronicles.mcp/issues"
   },
   "homepage": "https://github.com/Canin17/mnehmos.lyrianChronicles.mcp#readme",
-  "description": "Complete tabletop RPG game engine via MCP - Lyrian Chronicles (v0.13.3) rules, procedural worldgen, NPC memory, 38 tools (33 consolidated + 5 meta/event)",
+  "description": "Complete tabletop RPG game engine via MCP - Lyrian Chronicles (v0.13.3) rules, procedural worldgen, NPC memory, 42 tools (37 consolidated + 5 meta/event)",
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",

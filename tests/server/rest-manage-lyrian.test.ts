@@ -454,11 +454,13 @@ describe('rest_manage legacy routing (transitional until P12.4)', () => {
         expect(data.hpRestored).toBe(8);
     });
 
-    it('legacy 5e short rest still spends hit dice', async () => {
+    it('legacy short rest recovers CON modifier HP (hit dice removed in P12.4)', async () => {
         const legacy = createLegacy5e();
-        const data = parse(await run({ action: 'short', characterId: legacy.id, hitDiceToSpend: 2 }));
+        const data = parse(await run({ action: 'short', characterId: legacy.id }));
         expect(data.restType).toBe('short');
-        expect(data.hitDiceSpent).toBe(2);
+        // The legacy fixture has CON 14: +2 modifier healing.
+        expect(data.hpRestored).toBe(2);
+        expect(data.newHp).toBe(22);
     });
 
     it('legacy 5e long rest still restores to full HP', async () => {

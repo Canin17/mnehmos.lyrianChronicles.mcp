@@ -258,21 +258,21 @@ describe('lyrian-item.service (P8.1)', () => {
             expect(kits.items.every((item: { subType: string }) => item.subType === 'Kit')).toBe(true);
         });
 
-        it('catalog_search falls back to the SRD on a Lyrian miss (@deprecated P12.4)', async () => {
+        it('catalog_search returns empty Lyrian results on a miss (SRD fallback removed in P12.4)', async () => {
             const data = embeddedJson(await handleItemManage({ action: 'catalog_search', query: 'zzz-definitely-missing' }, ctx));
-            expect(data.source).toBe('open5e');
+            expect(data.source).toBe('lyrian');
             expect(data.count).toBe(0);
         });
 
-        it('catalog_get reads Lyrian items first; legacy SRD keys still resolve', async () => {
+        it('catalog_get reads Lyrian items; legacy SRD keys no longer resolve (P12.4)', async () => {
             const lyrian = embeddedJson(await handleItemManage({ action: 'catalog_get', sourceKey: 'locking-seal' }, ctx));
             expect(lyrian.source).toBe('lyrian');
             expect(lyrian.catalogItem).toMatchObject({ name: 'Locking Seal', type: 'Talisman', value: 500 });
             expect(lyrian.provenance).toMatchObject({ provider: 'lyrian-v0.13.3' });
 
             const srd = embeddedJson(await handleItemManage({ action: 'catalog_get', sourceKey: 'srd_chain-mail' }, ctx));
-            expect(srd.source).toBe('open5e');
-            expect(srd.catalogItem).toMatchObject({ name: 'Chain mail', value: 75 });
+            expect(srd.error).toBe(true);
+            expect(srd.message).toContain('not found');
         });
 
         it('materialize creates Lyrian templates idempotently', async () => {
@@ -287,17 +287,10 @@ describe('lyrian-item.service (P8.1)', () => {
             expect(again.item.id).toBe(first.item.id);
         });
 
-        it('materialize falls back to the SRD for legacy source keys (@deprecated P12.4)', async () => {
+        it('materialize rejects legacy SRD source keys (P12.4)', async () => {
             const data = embeddedJson(await handleItemManage({ action: 'materialize', sourceKey: 'srd_longsword' }, ctx));
-            expect(data.source).toBe('open5e');
-            expect(data.created).toBe(true);
-            expect(data.item.id).toBe('open5e-srd-2014-srd_longsword');
-        });
-
-        it('materialize honours explicit source: open5e over Lyrian names', async () => {
-            const data = embeddedJson(await handleItemManage({ action: 'materialize', sourceKey: 'Longsword', source: 'open5e' }, ctx));
-            expect(data.source).toBe('open5e');
-            expect(data.item.id).toBe('open5e-srd-2014-srd_longsword');
+            expect(data.error).toBe(true);
+            expect(data.message).toContain('not found');
         });
 
         it('materialize applies name/description overrides', async () => {
