@@ -345,7 +345,7 @@ export interface DiscordBattleMapOverlay {
 export interface DiscordBattleMapButton {
     /** ComponentType.BUTTON. */
     type: 2;
-    /** ButtonStyle — all three map buttons are secondary (2). */
+    /** ButtonStyle — both map buttons are secondary (2). */
     style: 2;
     label: string;
     emoji?: { name: string };
@@ -704,11 +704,18 @@ export function tokenFaction(p: DiscordBattleMapParticipant): DiscordBattleMapFa
     return 'pc';
 }
 
-/** The participant holding the turn, if any ('LAIR' is a placeholder). */
-function resolveActiveTokenId(state: DiscordBattleMapState): string | undefined {
+/**
+ * The participant holding the turn, if any ('LAIR' is a placeholder). The
+ * lookup runs on the VISIBLE set — a concealed ambusher holding the turn
+ * never leaks its id (the D1 tracker's own rule).
+ */
+function resolveActiveTokenId(
+    state: DiscordBattleMapState,
+    visibleIds: Set<string>,
+): string | undefined {
     const id = state.turnOrder?.[state.currentTurnIndex];
     if (!id || id === 'LAIR') return undefined;
-    return state.participants.some((p) => p.id === id) ? id : undefined;
+    return visibleIds.has(id) ? id : undefined;
 }
 
 /**
@@ -874,7 +881,7 @@ function buildComponents(
             options,
         }],
     };
-    // Row 1: the three map buttons (BM-A2 shape unchanged).
+    // Row 1: the two map buttons (BM-A5 dropped the regen button).
     const components: DiscordBattleMapButton[] = DISCORD_BATTLEMAP_ACTIONS.map((action) => ({
         type: 2,
         style: 2,
@@ -910,14 +917,14 @@ export function buildDiscordBattleMapPayload(
     // player-facing combat_map views pass hideNpcInfo: true by default.
     const hideNpcInfo = options.hideNpcInfo ?? false;
 
-    const activeTokenId = resolveActiveTokenId(state);
-    const grid = computeGrid(state);
-    const background = buildBackground(state);
-
     // SPOILER SAFETY: concealed enemies (Presence Concealment, RB L818)
     // never reach the payload — not the tokens array (the PNG source), not
     // the legend, not the turn indicator, not the inspector select menu.
     const visible = state.participants.filter((p) => !isConcealedEnemy(p));
+    const visibleIds = new Set(visible.map((p) => p.id));
+    const activeTokenId = resolveActiveTokenId(state, visibleIds);
+    const grid = computeGrid(state);
+    const background = buildBackground(state);
     // Merge BM-A1 visual overrides BEFORE label computation so a
     // tokenLabel override disambiguates like an explicit token label.
     const merged = mergeVisualOverrides(visible, options.tokenVisuals);
@@ -961,7 +968,6 @@ export function buildDiscordBattleMapPayload(
     // mini-token turn strip — the LAIR placeholder and concealed enemies
     // drop out via the visible-set membership check (LAIR is never a
     // participant id), array order preserved.
-    const visibleIds = new Set(visible.map((p) => p.id));
     const visibleTurnOrder = (state.turnOrder ?? []).filter((id) => visibleIds.has(id));
 
     const embed: DiscordBattleMapEmbed = {

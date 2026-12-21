@@ -311,6 +311,9 @@ describe('BM-A2: spoiler safety', () => {
         const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
         expect(payload.embed.description).toContain('no visible combatant holds the turn');
         expect(payload.embed.description).not.toContain('Ambusher X');
+        // The payload field follows the same rule: a concealed holder's id
+        // never surfaces as activeTokenId (the D1 tracker's visible-set rule).
+        expect(payload.activeTokenId).toBeUndefined();
     });
 });
 
