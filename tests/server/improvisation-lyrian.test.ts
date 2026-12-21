@@ -351,7 +351,10 @@ describe('improvisation_manage — Lyrian stunting (P7.6)', () => {
         // HP commits follow the modified damage.
         expect(data.targets[0].hpAfter).toBe(20);
         expect(data.targets[1].hpAfter).toBe(20 - Math.floor(data.damage / 2));
-        expect(data.targets[2].hpAfter).toBe(20 - data.damage * 2);
+        // HP commits follow the modified damage — the engine floors hpAfter
+        // at 0 (improvisation-manage Math.max(0, ...)), and the unseeded
+        // Date.now() roll can push the raw value negative.
+        expect(data.targets[2].hpAfter).toBe(Math.max(0, 20 - data.damage * 2));
     });
 
     it('lets true damage bypass non-true modifiers', async () => {
