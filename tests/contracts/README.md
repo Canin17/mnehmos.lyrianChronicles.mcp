@@ -1,43 +1,28 @@
 # tests/contracts — locked canonical contract suite
 
-`lyrian-system.contract.test.ts` is the **LOCKED MASTER GATE**: one fast,
-self-contained Vitest file pinning the end-to-end invariants across all
-five subsystems the engine ships:
+Four LOCKED category files, each carrying the banner
+**LOCKED CONTRACT TEST — DO NOT MODIFY WITHOUT EXPLICIT OWNER PERMISSION**,
+pinning the end-to-end invariants of the whole MCP program. Fast,
+self-contained, no shared state between files:
 
-1. **Class tiers / internal levels / the 188-class catalog** — tier census
-   28/113/47, uniform 7-step ladder (internalLevel 0–7), Spirit Core
-   separation (no character level), zero crashes / zero unverifiable
-   requirement clauses.
-2. **The 9-tab Discord character sheet** — the 9 approved tabs in
-   select-menu order, NO Private Copy button, colon-tolerant
-   `lyrian_sheet:<id>:<view>:<0|1>` customId round-trip + 100-char bound,
-   gear zone grouping + burden/Clim totals, `ownerDiscordId` /
-   `ownerDiscordName` footer.
-3. **Portable `export_character` / `import_character`** — DB#1 → DB#2 full
-   parity (row, derived stats, class tracks, breakthroughs, inventory,
-   all 9 sheet tabs), owner fields preserved, `new_id` vs `error`
-   collision handling, unit-of-work rollback safety.
-4. **Premade Turn-0 & progressive disclosure** — all 4 premades return
-   Scene 1 first in `listRecent()`, skill encounters start paused,
-   `outline` / `list` / `current` + the PC/NPC agent `scene.ts` slice leak
-   zero spoilers, `reveal_scene` / `reveal_secret` persist.
-5. **Module assets** — `gm_only` hard-refused (`GM_ONLY_ASSET`), raw
-   `source` stripped in `list_assets` and `maskEngineState`, valid
-   `player` assets emit the `discordAsset` payload.
+| File | Category |
+|---|---|
+| `core-engine.contract.test.ts` | Tool registry & Zod schema validity (37 consolidated + 5 meta/event tools), unit-of-work all-or-nothing rollback, CombatRNG snapshot/restore determinism, seeded RNG threading (no Math.random leaks), audit_logs retention (maxRows; 0 disables), event_inbox / event_logs durable queues, agent runtime smoke (competency ladder + circuit breaker) |
+| `lyrian-rules.contract.test.ts` | The 188-class catalog (tier census 28/113/47, uniform 7-step ladder, internalLevel 0–7, Spirit Core separation, zero crashes / zero unverifiable clauses), derived-stat formulas, crafting / gathering / skill-check resolvers, combat & magic smoke |
+| `character-discord.contract.test.ts` | The 9-tab `discord_sheet` (tabs, colon-tolerant customId + 100-char bound, gear zone grouping + burden/Clim totals, owner footer, no Private Copy), portable `export_character` / `import_character` (DB#1 → DB#2 parity, owner fields, new_id/error collision, rollback safety) |
+| `world-premades.contract.test.ts` | Premade Turn-0 disclosure (Scene 1 first in `listRecent()`, paused skill encounters, zero-spoiler outline/list/current + the PC/NPC agent `scene.ts` slice, reveal persistence), module assets (`GM_ONLY_ASSET` refusal, source stripping, `discordAsset` posting), quest / narrative / world smoke |
 
 ## Change control
 
-- The file banner reads: **LOCKED CONTRACT TEST — DO NOT MODIFY WITHOUT
-  EXPLICIT OWNER PERMISSION.**
+- Each file's banner is the lock of record; this README restates it.
 - `.github/CODEOWNERS` protects `/tests/contracts/`. Enforcement needs
   branch protection with "Require review from Code Owners" enabled; until
   then the banner + this file are the process of record.
-- Run it alone: `npm run test:contract` (~2s, 37 tests).
+- Run it: `npm run test:contract` (the whole directory).
 
 ## Relationship to the unit tests
 
-The unit test files under `tests/` keep their edge-case coverage — this
-file does not replace them and no unit file was deleted for it. It is the
-canonical cross-subsystem gate: a change here is a CONTRACT change (an
-invariant moved) and needs explicit owner permission even when the unit
-tests still pass.
+The unit test files under `tests/` keep their edge-case coverage — these
+files do not replace them. They are the canonical cross-subsystem gate: a
+change here is a CONTRACT change (an invariant moved) and needs explicit
+owner permission even when the unit tests still pass.
