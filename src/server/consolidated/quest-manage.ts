@@ -16,13 +16,14 @@ import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ItemRepository } from '../../storage/repos/item.repo.js';
 import { LyrianProgressionService } from '../../services/lyrian-progression.service.js';
+import { buildDiscordQuestJournal } from '../utils/discord-quest-journal.js';
 // Quest types from schema: kill, collect, deliver, explore, interact, custom
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'list', 'assign', 'update_objective', 'complete_objective', 'complete', 'get_log'] as const;
+const ACTIONS = ['create', 'get', 'list', 'assign', 'update_objective', 'complete_objective', 'complete', 'get_log', 'discord_journal'] as const;
 type QuestManageAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -108,6 +109,17 @@ const CompleteSchema = z.object({
 const GetLogSchema = z.object({
     action: z.literal('get_log'),
     characterId: z.string().describe('Character ID')
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CHUNK D3 — INTERACTIVE DISCORD QUEST JOURNAL (DROPDOWN PANEL)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const DiscordJournalSchema = z.object({
+    action: z.literal('discord_journal'),
+    worldId: z.string().optional().describe('World ID to journal (default: all worlds)'),
+    tab: z.enum(['active', 'available', 'completed']).default('active')
+        .describe('Quest tab to render: active, available, or completed')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -476,6 +488,42 @@ async function handleGetLog(args: z.infer<typeof GetLogSchema>): Promise<object>
     };
 }
 
+/**
+ * Chunk D3 — the interactive Discord quest journal panel. READ-ONLY: lists
+ * the world's quests, filters them to the requested tab (default 'active'),
+ * and builds the discordQuestJournal payload — 📜 embed with objective
+ * checklists + the spoiler-free reward policy (exact breakdown ONLY on
+ * completed quests), a tab select menu, and a 🔄 Refresh button. Reward
+ * item ids resolve to names so the completed breakdown is readable.
+ */
+async function handleDiscordJournal(args: z.infer<typeof DiscordJournalSchema>): Promise<object> {
+    const { questRepo, itemRepo } = ensureDb();
+    const worldId = args.worldId ?? '';
+    const tab = args.tab ?? 'active';
+    const quests = questRepo.findAll(worldId || undefined).map(quest => ({
+        id: quest.id,
+        name: quest.name,
+        status: quest.status,
+        objectives: quest.objectives,
+        rewards: {
+            experience: quest.rewards.experience,
+            clim: quest.rewards.clim,
+            interludePoints: quest.rewards.interludePoints,
+            items: quest.rewards.items.map(itemId => itemRepo.findById(itemId)?.name ?? itemId)
+        }
+    }));
+    const discordQuestJournal = buildDiscordQuestJournal(quests, { worldId, tab });
+    return {
+        actionType: 'discord_journal',
+        success: true,
+        worldId,
+        tab,
+        count: discordQuestJournal.quests.length,
+        message: `Quest journal (${tab} tab)${worldId ? ` for world ${worldId}` : ' (all worlds)'}: ${discordQuestJournal.quests.length} quest(s). Post the discordQuestJournal payload in the QUEST_JOURNAL_JSON block — the select menu switches Active/Available/Completed, 🔄 Refresh re-renders. Rewards stay sealed until a quest completes.`,
+        discordQuestJournal
+    };
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION ROUTER
 // ═══════════════════════════════════════════════════════════════════════════
@@ -526,8 +574,16 @@ const definitions: Record<QuestManageAction, ActionDefinition> = {
     get_log: {
         schema: GetLogSchema,
         handler: handleGetLog,
-        aliases: ['log', 'journal'],
+        // 'journal' moved to discord_journal (Chunk D3) — the quest journal
+        // panel is the better home for the alias; get_log keeps 'log'.
+        aliases: ['log'],
         description: 'Get character quest log'
+    },
+    discord_journal: {
+        schema: DiscordJournalSchema,
+        handler: handleDiscordJournal,
+        aliases: ['journal', 'quest_panel'],
+        description: 'Build/update the interactive Discord quest journal panel: the QUEST_JOURNAL_JSON discordQuestJournal payload (📜 embed with objective checklists + spoiler-free rewards — the exact breakdown renders ONLY on completed quests — + a tab select menu switching Active/Available/Completed + a 🔄 Refresh button). READ-ONLY. Aliases: journal, quest_panel.'
     }
 };
 
@@ -544,8 +600,8 @@ const router = createActionRouter({
 export const QuestManageTool = {
     name: 'quest_manage',
     description: `Manage RPG quests - creation, assignment, progress, and completion.
-Actions: create, get, list, assign, update_objective, complete_objective, complete, get_log
-Aliases: new→create, accept→assign, progress→update_objective, finish→complete, log→get_log
+Actions: create, get, list, assign, update_objective, complete_objective, complete, get_log, discord_journal
+Aliases: new→create, accept→assign, progress→update_objective, finish→complete, log→get_log, journal/quest_panel→discord_journal
 
 📜 QUEST WORKFLOW:
 1. create - Define a quest with objectives and rewards
@@ -567,7 +623,20 @@ Each objective requires a "type" field. Valid values:
 - deliver: bring an item to a destination
 - explore: visit a location
 - interact: talk to / interact with an entity
-- custom: anything else (escape, escort, survive, etc.)`,
+- custom: anything else (escape, escort, survive, etc.)
+
+📖 INTERACTIVE DISCORD QUEST JOURNAL (Chunk D3):
+- discord_journal - build/update the interactive quest journal panel in
+  Discord: the QUEST_JOURNAL_JSON discordQuestJournal payload carries the
+  📜 embed (one field per quest: title, status badge, objective checklist
+  ☑/☐ with N/M progress) + a String Select Menu switching the
+  Active / Available / Completed tabs + a 🔄 Refresh button.
+  SPOILER-FREE REWARDS: the exact breakdown (XP/Clim/IP/items) renders
+  ONLY on completed quests; active/available quests show
+  "Reward: Sealed until completed". worldId optional (default: all
+  worlds); tab defaults to 'active'. READ-ONLY — re-invoke on every quest
+  change to update the same embed. Aliases: journal, quest_panel.
+  Example: { action: "discord_journal", worldId, tab: "active" }`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -582,7 +651,10 @@ Each objective requires a "type" field. Valid values:
         rewards: z.any().optional().describe('Quest rewards'),
         prerequisites: z.array(z.string()).optional(),
         status: z.string().optional(),
-        progress: z.number().optional().describe('Progress increment')
+        progress: z.number().optional().describe('Progress increment'),
+        // Chunk D3: interactive quest journal. Declared here so withSession
+        // does not strip it (the BM-A4 stripping pitfall).
+        tab: z.string().optional().describe('Quest tab for discord_journal: active | available | completed (default active)')
     })
 };
 
@@ -699,13 +771,36 @@ export async function handleQuestManage(args: unknown, _ctx: SessionContext): Pr
                     });
                 }
                 break;
+            case 'discord_journal': {
+                // Chunk D3 — compact LLM-safe summary: names + statuses +
+                // count only. The exact reward breakdowns live in the
+                // QUEST_JOURNAL_JSON payload (sealed until completed).
+                const journal = parsed.discordQuestJournal;
+                output = RichFormatter.header(`Quest Journal — ${journal.tab}`, '📖');
+                output += RichFormatter.keyValue({
+                    'World': parsed.worldId ? `\`${parsed.worldId}\`` : 'All worlds',
+                    'Tab': journal.tab,
+                    'Quests': journal.quests.length
+                });
+                if (journal.quests.length > 0) {
+                    output += '\n**Quests:**\n';
+                    journal.quests.forEach((q: { name: string; status: string }) => {
+                        output += `• **${q.name}** (${q.status})\n`;
+                    });
+                }
+                break;
+            }
             default:
                 output = RichFormatter.header('Quest', '📜');
                 if (parsed.message) output += parsed.message + '\n';
         }
     }
 
-    output += RichFormatter.embedJson(parsed, 'QUEST_MANAGE');
+    // Chunk D3: the journal action carries its OWN JSON block tag so the
+    // Discord consumer extracts QUEST_JOURNAL_JSON (the D1 COMBAT_TRACKER
+    // pattern); every other action keeps QUEST_MANAGE.
+    const embedTag = parsed.actionType === 'discord_journal' ? 'QUEST_JOURNAL' : 'QUEST_MANAGE';
+    output += RichFormatter.embedJson(parsed, embedTag);
 
     return {
         content: [{
