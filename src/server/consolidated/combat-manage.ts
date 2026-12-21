@@ -48,12 +48,13 @@ import { getAgentRuntime, buildAgentRuntime } from '../../agent/runtime/deps.js'
 import { invokeAgent } from '../../agent/runtime/invoke.js';
 import { ProviderFactory } from '../../agent/provider/factory.js';
 import { extractResultData } from './response-utils.js';
+import { buildDiscordTrackerPayload } from '../utils/discord-combat-tracker.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'end', 'load', 'advance', 'death_save', 'lair_action', 'spawn_quick_enemy', 'get_history', 'conclude', 'apply_condition', 'remove_condition', 'clear_burning'] as const;
+const ACTIONS = ['create', 'get', 'end', 'load', 'advance', 'death_save', 'lair_action', 'spawn_quick_enemy', 'get_history', 'conclude', 'apply_condition', 'remove_condition', 'clear_burning', 'discord_tracker'] as const;
 type CombatManageAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -239,6 +240,17 @@ const ClearBurningSchema = z.object({
     encounterId: z.string().describe('The ID of the encounter'),
     participantId: z.string().describe('The Burning/Hellfire participant (spends 1 AP)'),
     burningImmune: z.boolean().optional().describe('Hellfire: the target is immune to Burning (removal never locks)')
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CHUNK D1 — LIVE DISCORD COMBAT TRACKER
+// ═══════════════════════════════════════════════════════════════════════════
+
+const DiscordTrackerSchema = z.object({
+    action: z.literal('discord_tracker'),
+    encounterId: z.string().describe('The ID of the encounter'),
+    hideNpcInfo: z.boolean().optional()
+        .describe('Hide exact HP of enemies/NPCs behind qualitative health bands (Healthy/Wounded/Bloodied/Critical/Downed) on the player-facing panel — default true; per-token revealStats overrides')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1105,6 +1117,55 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
             };
         },
         aliases: ['extinguish', 'clear_burning_action']
+    },
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // CHUNK D1 — LIVE DISCORD COMBAT TRACKER
+    // ═══════════════════════════════════════════════════════════════════════
+
+    discord_tracker: {
+        schema: DiscordTrackerSchema,
+        handler: async (params: z.infer<typeof DiscordTrackerSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            // READ-ONLY: resolve the engine (race-safe auto-load) and project
+            // the state into the panel — no mutation, no persistence.
+            const engine = resolveCombatEngine(params.encounterId, ctx.sessionId);
+            if (!engine) {
+                return {
+                    error: true,
+                    actionType: 'discord_tracker',
+                    encounterId: params.encounterId,
+                    message: `Encounter ${params.encounterId} not found in memory or DB.`
+                };
+            }
+            const state = engine.getState();
+            if (!state) {
+                return {
+                    error: true,
+                    actionType: 'discord_tracker',
+                    encounterId: params.encounterId,
+                    message: 'Encounter has no active state.'
+                };
+            }
+            // Player-facing default: enemies/NPCs hide behind health bands.
+            const hideNpcInfo = params.hideNpcInfo ?? true;
+            const discordTracker = buildDiscordTrackerPayload(state, {
+                encounterId: params.encounterId,
+                hideNpcInfo
+            });
+            const active = discordTracker.combatants.find(c => c.isActiveTurn);
+            return {
+                actionType: 'discord_tracker',
+                success: true,
+                encounterId: params.encounterId,
+                round: state.round,
+                activeParticipant: active?.name,
+                message: `Combat tracker ready for encounter ${params.encounterId} — round ${state.round}, ${discordTracker.combatants.length} visible combatant(s), active: ${active ? active.name : 'none'}. Post/edit the discordTracker payload in the COMBAT_TRACKER_JSON block as ONE updating embed (🔄 Refresh / ⏭ Next Turn / 🗺️ Map buttons).`,
+                discordTracker
+            };
+        },
+        aliases: ['tracker', 'initiative_panel'],
+        description: 'Build/update the live Discord combat tracker panel: the COMBAT_TRACKER_JSON discordTracker payload (spoiler-safe initiative order with the ▶ active-turn marker, HP bars / qualitative health bands under hideNpcInfo, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / ⏭ Next Turn / 🗺️ Map buttons. hideNpcInfo defaults true (enemies/NPCs show qualitative bands instead of exact HP). READ-ONLY. Aliases: tracker, initiative_panel.'
     }
 };
 
@@ -1121,7 +1182,7 @@ const router = createActionRouter({
 export const CombatManageTool = {
     name: 'combat_manage',
     description: `Unified combat encounter management. Actions: ${ACTIONS.join(', ')}.
-Aliases: start/begin→create, state/status→get, finish/stop→end, restore/resume→load, next→advance, quick/spawn→spawn_quick_enemy, conclusion→conclude, extinguish→clear_burning.
+Aliases: start/begin→create, state/status→get, finish/stop→end, restore/resume→load, next→advance, quick/spawn→spawn_quick_enemy, conclusion→conclude, extinguish→clear_burning, tracker/initiative_panel→discord_tracker.
 
 ⚔️ QUICK START:
 - spawn_quick_enemy: Instantly create combat with preset creatures (goblin, orc, skeleton, etc.)
@@ -1146,6 +1207,16 @@ Aliases: start/begin→create, state/status→get, finish/stop→end, restore/re
   ticks run them at Lyrian turn boundaries (advance).
 - Downed / Mortally Wound lifecycle: 0 HP → Downed (Prone), -maxHp → Mortally
   Wounded; Downed actions (grit/play_dead/throw_rock/crawl) run via combat_action.
+
+📊 LIVE DISCORD COMBAT TRACKER (Chunk D1):
+- discord_tracker - build/update the ONE live initiative panel in Discord: the
+  COMBAT_TRACKER_JSON discordTracker payload carries the spoiler-safe initiative
+  order (▶ active-turn marker, HP bars / qualitative health bands for hidden
+  enemies/NPCs, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / ⏭ Next
+  Turn / 🗺️ Map buttons. hideNpcInfo defaults true (enemies/NPCs show qualitative
+  bands instead of exact HP). READ-ONLY — re-invoke on every state change to
+  update the same embed. Aliases: tracker, initiative_panel.
+  Example: { action: "discord_tracker", encounterId, hideNpcInfo: true }
 
 For combat ACTIONS (attack, move, cast), use combat_action tool instead.
 For MAP operations (render, aoe, terrain), use combat_map tool instead.
@@ -1183,7 +1254,10 @@ For CORPSES after combat, use corpse_manage tool.`,
         saveEnds: z.boolean().optional().describe('Save ends: 2d10+Toughness vs 11+applierFocus'),
         weaponId: z.string().optional().describe('Disarm: the disarmed weapon'),
         burningImmune: z.boolean().optional().describe('Hellfire: Burning-immune target (removal never locks)'),
-        explicitPetrifyRemoval: z.boolean().optional().describe('Petrify: explicit removal')
+        explicitPetrifyRemoval: z.boolean().optional().describe('Petrify: explicit removal'),
+        // Chunk D1: live Discord tracker. Declared here so withSession does
+        // not strip it (the BM-A4 stripping pitfall).
+        hideNpcInfo: z.boolean().optional().describe('Hide exact NPC/enemy HP behind qualitative health bands (discord_tracker) — default true')
     })
 };
 
@@ -1293,6 +1367,9 @@ export async function handleCombatManage(args: unknown, ctx: SessionContext): Pr
                 case 'clear_burning':
                     output = RichFormatter.header('Burning Cleared', '🔥');
                     break;
+                case 'discord_tracker':
+                    output = RichFormatter.header('Combat Tracker', '📊');
+                    break;
                 default:
                     output = RichFormatter.header('Combat', '⚔️');
             }
@@ -1313,7 +1390,11 @@ export async function handleCombatManage(args: unknown, ctx: SessionContext): Pr
             }
         }
 
-        output += RichFormatter.embedJson(parsed, 'COMBAT_MANAGE');
+        // Chunk D1: the tracker action carries its OWN JSON block tag so the
+        // Discord consumer extracts COMBAT_TRACKER_JSON (the battle-map
+        // COMBAT_MAP_JSON pattern); every other action keeps COMBAT_MANAGE.
+        const embedTag = parsed.actionType === 'discord_tracker' ? 'COMBAT_TRACKER' : 'COMBAT_MANAGE';
+        output += RichFormatter.embedJson(parsed, embedTag);
 
         return {
             content: [{
