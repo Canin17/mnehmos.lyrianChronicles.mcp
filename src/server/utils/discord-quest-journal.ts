@@ -71,8 +71,8 @@ export interface DiscordQuestCustomId {
  * TypeError on an unknown tab and RangeError when the result would exceed
  * Discord's 100-char customId limit (trust-boundary validation — the
  * interaction handler round-trips through parseQuestCustomId). An empty
- * worldId is degenerate but legal at encode time; the parse returns null
- * for it.
+ * worldId is legal at encode time (the handler's all-worlds default); the
+ * parse round-trips it.
  */
 export function encodeQuestCustomId(worldId: string, tab: DiscordQuestTab, suffix?: string): string {
     if (!isDiscordQuestTab(tab)) {
@@ -98,8 +98,9 @@ export function encodeQuestCustomId(worldId: string, tab: DiscordQuestTab, suffi
  * any id string), so the parse is tail-based: a trailing known suffix
  * (the Refresh button's) is stripped first, then the tab is the segment
  * immediately before it — the same greedy-middle trick as
- * parseSecretCustomId / parseSheetCustomId. An empty worldId or an
- * unknown tab parses back to null.
+ * parseSecretCustomId / parseSheetCustomId. The world segment must EXIST
+ * but may be EMPTY (the all-worlds default round-trips as worldId '');
+ * an unknown tab parses back to null.
  */
 export function parseQuestCustomId(customId: string): DiscordQuestCustomId | null {
     const parts = customId.split(':');
@@ -111,10 +112,13 @@ export function parseQuestCustomId(customId: string): DiscordQuestCustomId | nul
         suffix = DISCORD_QUEST_REFRESH_SUFFIX;
         cursor -= 1;
     }
+    // The canonical shape is prefix:worldId:tab (+suffix): the world
+    // segment must EXIST but may be EMPTY — the handler's all-worlds
+    // default renders `lyrian_quest::<tab>` custom_ids that must round-trip.
+    if (cursor < 3) return null;
     // The tab is the segment immediately before the suffix (or the tail).
     const tab = parts[cursor - 1];
     const worldId = parts.slice(1, cursor - 1).join(':');
-    if (!worldId) return null;
     if (!isDiscordQuestTab(tab)) return null;
     return suffix !== undefined ? { worldId, tab, suffix } : { worldId, tab };
 }
@@ -187,8 +191,9 @@ export interface DiscordQuestJournalQuestInput {
 
 export interface DiscordQuestJournalOptions {
     /**
-     * World id for the payload + component custom_ids. Default ''
-     * (degenerate; the custom_ids still stay unique).
+     * World id for the payload + component custom_ids. Default '' — the
+     * all-worlds view; its `lyrian_quest::<tab>` custom_ids round-trip
+     * the empty worldId.
      */
     worldId?: string;
     /** Tab to render. Default 'active'. */

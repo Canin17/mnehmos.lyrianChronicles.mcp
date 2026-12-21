@@ -127,10 +127,21 @@ describe('Chunk D3: quest journal customId', () => {
     it('parses malformed customIds to null', () => {
         expect(parseQuestCustomId('lyrian_quest')).toBeNull();
         expect(parseQuestCustomId('lyrian_quest:w1')).toBeNull(); // no tab
-        expect(parseQuestCustomId('lyrian_quest::active')).toBeNull(); // empty worldId
+        expect(parseQuestCustomId('lyrian_quest:active')).toBeNull(); // the world segment must EXIST
         expect(parseQuestCustomId('lyrian_quest:w1:failed')).toBeNull(); // tab not a journal tab
         expect(parseQuestCustomId('lyrian_quest:w1:active:foo')).toBeNull(); // unknown suffix
         expect(parseQuestCustomId('lyrian_sheet:w1:active')).toBeNull(); // wrong prefix
+    });
+
+    it('round-trips the EMPTY worldId (the handler all-worlds default)', () => {
+        // The default all-worlds journal renders `lyrian_quest::<tab>`
+        // custom_ids — its Refresh/select controls must click, not fail.
+        expect(parseQuestCustomId('lyrian_quest::active')).toEqual({ worldId: '', tab: 'active' });
+        expect(parseQuestCustomId('lyrian_quest::completed:refresh')).toEqual({
+            worldId: '',
+            tab: 'completed',
+            suffix: 'refresh',
+        });
     });
 });
 
