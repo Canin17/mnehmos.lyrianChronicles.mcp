@@ -50,6 +50,13 @@
  *   Also `turnOrder` — the visible token IDs in initiative order (the
  *   tokens array's spoiler-safe set: concealed enemies + LAIR omitted) —
  *   the BM-B6 mini-token turn strip source.
+ * - BM-A6 token sizing + grid centering: collectPoints counts each
+ *   token's FULL sizeSquares footprint (large..gargantuan never clip);
+ *   `options.centerViewport` (default false; the player-facing combat_map
+ *   views pass true) centers sub-8 content in the viewport instead of
+ *   pinning it top-left; the payload carries the `tokenLayout` contract +
+ *   per-token `centerX`/`centerY` cell-space centers (additive — the
+ *   version stays 3: consumers validate z.union([1,2,3])).
  */
 
 import {
@@ -214,6 +221,13 @@ export interface DiscordBattleMapOptions {
      * / inspect_token) default it ON.
      */
     hideNpcInfo?: boolean;
+    /**
+     * BM-A6: center sub-8 content in the viewport (padding split evenly on
+     * both sides, shifted back inside gridBounds when they fit) instead of
+     * the low-anchored expansion. Default false (BM-A2 back-compat); the
+     * player-facing combat_map views pass true.
+     */
+    centerViewport?: boolean;
 }
 
 // ============================================================================
@@ -298,6 +312,10 @@ export interface DiscordBattleMapToken {
     y: number;
     /** Grid squares per side (tiny/small/medium 1, large 2, huge 3, gargantuan 4). */
     sizeSquares: 1 | 2 | 3 | 4;
+    /** BM-A6: cell-space center of the footprint: x + sizeSquares / 2. */
+    centerX: number;
+    /** BM-A6: cell-space center of the footprint: y + sizeSquares / 2. */
+    centerY: number;
     /** BM-A4: exact HP — OMITTED for hidden NPCs/enemies (healthBand replaces it). */
     hp?: number;
     maxHp?: number;
@@ -315,6 +333,28 @@ export interface DiscordBattleMapToken {
     tokenImageUrl?: string;
     ownerDiscordId?: string;
     tokenColor?: string;
+}
+
+/**
+ * BM-A6: the token sizing + placement contract every consumer renders
+ * from. Additive within payload version 3 (consumers validate
+ * z.union([1,2,3]) — no version bump).
+ */
+export interface DiscordBattleMapTokenLayout {
+    /** How each token's (x, y) coordinate anchors its sizeSquares footprint. */
+    anchor: 'top_left';
+    /** Tokens render centered inside their occupied cell(s). */
+    align: 'center';
+    /** Token outer box equals sizeSquares * cellPx (strictly grid-scaled). */
+    fitToCell: true;
+    /**
+     * Recommended circular token diameter as a fraction of
+     * sizeSquares * cellPx — 0.86 leaves a clean grid margin (TomoriBot's
+     * 7% pad per side: 1 - 2 * 0.07).
+     */
+    fillRatio: number;
+    /** Whether the viewport centered content (the centerViewport option). */
+    viewportCentered: boolean;
 }
 
 export interface DiscordBattleMapEmbed {
@@ -384,6 +424,8 @@ export interface DiscordBattleMapPayload {
      * hazard/zone ground-effect markers (id/label?/color/opacity/kind?/tiles);
      * visible turnOrder (BM-B6 turn strip); regen button dropped from the
      * components row (Refresh + Legend only).
+     * Additive within v3 (BM-A6, NO bump — consumers validate 1|2|3):
+     * the tokenLayout contract + per-token centerX/centerY.
      */
     version: 3;
     encounterId: string;
@@ -406,6 +448,8 @@ export interface DiscordBattleMapPayload {
     overlays: DiscordBattleMapOverlay[];
     /** Spoiler-safe: concealed enemies are omitted. */
     tokens: DiscordBattleMapToken[];
+    /** BM-A6: token sizing/placement contract (additive within v3). */
+    tokenLayout: DiscordBattleMapTokenLayout;
     embed: DiscordBattleMapEmbed;
     /**
      * BM-A4: two action rows — the token-inspector select menu (row 0) ABOVE
@@ -463,6 +507,14 @@ function collectPoints(state: DiscordBattleMapState): Coord[] {
     for (const participant of state.participants) {
         if (participant.position) {
             points.push({ x: participant.position.x, y: participant.position.y });
+            // BM-A6: multi-square footprints (large 2x2 .. gargantuan 4x4)
+            // must never clip — the bottom-right footprint cell counts too
+            // (size 1 pushes a duplicate point: harmless to min/max).
+            const size = SIZE_SQUARES[participant.size ?? 'medium'];
+            points.push({
+                x: participant.position.x + size - 1,
+                y: participant.position.y + size - 1,
+            });
         }
     }
     const terrain = state.terrain;
@@ -482,14 +534,49 @@ function collectPoints(state: DiscordBattleMapState): Coord[] {
 }
 
 /**
+ * BM-A6: expand a sub-min span by splitting the padding evenly on BOTH
+ * sides (content centered in the viewport). When the encounter's bounds
+ * fit the min span, the window shifts to stay inside them; bounds too
+ * small for the min span never shift (the content/bounds rule above).
+ */
+function centerMinSpan(
+    min: number,
+    max: number,
+    minSpan: number,
+    boundsMin?: number,
+    boundsMax?: number,
+): [number, number] {
+    const deficit = minSpan - (max - min + 1);
+    const padBefore = Math.floor(deficit / 2);
+    let newMin = min - padBefore;
+    let newMax = max + deficit - padBefore;
+    if (boundsMin !== undefined && boundsMax !== undefined
+        && boundsMax - boundsMin + 1 >= minSpan) {
+        if (newMin < boundsMin) {
+            newMin = boundsMin;
+            newMax = boundsMin + minSpan - 1;
+        } else if (newMax > boundsMax) {
+            newMax = boundsMax;
+            newMin = boundsMax - minSpan + 1;
+        }
+    }
+    return [newMin, newMax];
+}
+
+/**
  * Tight viewport over the map content, clipped to the encounter's gridBounds
  * when the content sits inside them (a tight seeded room keeps the viewport
  * inside the room; content wholly outside the bounds wins over stray
- * bounds). Each axis span clamps to 8..30 cells (anchored at the low end)
- * so coordinates stay crisp on Discord. No content at all: the declared
- * bounds ARE the viewport (clamped); absent bounds, anchor at the origin.
+ * bounds). Each axis span clamps to 8..30 cells so coordinates stay crisp
+ * on Discord. With `centerViewport` (BM-A6) a sub-8 span is padded evenly
+ * on both sides instead of the low-anchored expansion (BM-A2 back-compat
+ * default). No content at all: the declared bounds ARE the viewport
+ * (clamped); absent bounds, anchor at the origin.
  */
-function computeGrid(state: DiscordBattleMapState): DiscordBattleMapGrid {
+function computeGrid(
+    state: DiscordBattleMapState,
+    centerViewport: boolean,
+): DiscordBattleMapGrid {
     const points = collectPoints(state);
     const bounds = state.gridBounds;
     let minX: number;
@@ -521,9 +608,21 @@ function computeGrid(state: DiscordBattleMapState): DiscordBattleMapGrid {
             }
         }
     }
-    if (maxX - minX + 1 < VIEWPORT_MIN_SPAN) maxX = minX + VIEWPORT_MIN_SPAN - 1;
+    if (maxX - minX + 1 < VIEWPORT_MIN_SPAN) {
+        if (centerViewport) {
+            [minX, maxX] = centerMinSpan(minX, maxX, VIEWPORT_MIN_SPAN, bounds?.minX, bounds?.maxX);
+        } else {
+            maxX = minX + VIEWPORT_MIN_SPAN - 1;
+        }
+    }
     if (maxX - minX + 1 > VIEWPORT_MAX_SPAN) maxX = minX + VIEWPORT_MAX_SPAN - 1;
-    if (maxY - minY + 1 < VIEWPORT_MIN_SPAN) maxY = minY + VIEWPORT_MIN_SPAN - 1;
+    if (maxY - minY + 1 < VIEWPORT_MIN_SPAN) {
+        if (centerViewport) {
+            [minY, maxY] = centerMinSpan(minY, maxY, VIEWPORT_MIN_SPAN, bounds?.minY, bounds?.maxY);
+        } else {
+            maxY = minY + VIEWPORT_MIN_SPAN - 1;
+        }
+    }
     if (maxY - minY + 1 > VIEWPORT_MAX_SPAN) maxY = minY + VIEWPORT_MAX_SPAN - 1;
     return {
         minX,
@@ -904,7 +1003,9 @@ function buildComponents(
  * character visual overrides (keyed by token id) over the hydrated token
  * rows before label computation, so a tokenLabel override disambiguates;
  * `options.hideNpcInfo` swaps exact NPC/enemy HP for qualitative health
- * bands (BM-A4 — the player-facing views default it ON).
+ * bands (BM-A4 — the player-facing views default it ON);
+ * `options.centerViewport` centers sub-8 content in the viewport instead
+ * of pinning it top-left (BM-A6 — the player-facing views pass true).
  */
 export function buildDiscordBattleMapPayload(
     state: DiscordBattleMapState,
@@ -916,6 +1017,9 @@ export function buildDiscordBattleMapPayload(
     // BM-A4: the pure builder defaults false (BM-A2 back-compat); the
     // player-facing combat_map views pass hideNpcInfo: true by default.
     const hideNpcInfo = options.hideNpcInfo ?? false;
+    // BM-A6: the pure builder defaults false (BM-A2 back-compat); the
+    // player-facing combat_map views pass centerViewport: true.
+    const centerViewport = options.centerViewport ?? false;
 
     // SPOILER SAFETY: concealed enemies (Presence Concealment, RB L818)
     // never reach the payload — not the tokens array (the PNG source), not
@@ -923,7 +1027,7 @@ export function buildDiscordBattleMapPayload(
     const visible = state.participants.filter((p) => !isConcealedEnemy(p));
     const visibleIds = new Set(visible.map((p) => p.id));
     const activeTokenId = resolveActiveTokenId(state, visibleIds);
-    const grid = computeGrid(state);
+    const grid = computeGrid(state, centerViewport);
     const background = buildBackground(state);
     // Merge BM-A1 visual overrides BEFORE label computation so a
     // tokenLabel override disambiguates like an explicit token label.
@@ -934,6 +1038,7 @@ export function buildDiscordBattleMapPayload(
         const hp = p.hp;
         const maxHp = p.maxHp;
         const faction = tokenFaction(p);
+        const sizeSquares = SIZE_SQUARES[p.size ?? 'medium'];
         const token: DiscordBattleMapToken = {
             id: p.id,
             name: p.name,
@@ -941,7 +1046,11 @@ export function buildDiscordBattleMapPayload(
             faction,
             x: p.position?.x ?? 0,
             y: p.position?.y ?? 0,
-            sizeSquares: SIZE_SQUARES[p.size ?? 'medium'],
+            sizeSquares,
+            // BM-A6: exact cell-space footprint centers — consumers place a
+            // token with pixelCenter = margin + (center - grid.min) * cellPx.
+            centerX: (p.position?.x ?? 0) + sizeSquares / 2,
+            centerY: (p.position?.y ?? 0) + sizeSquares / 2,
             // BM-A4: hidden NPCs/enemies expose the qualitative band INSTEAD
             // of the exact numbers; PCs (and revealStats tokens) keep them.
             ...(hideNpcInfo && faction !== 'pc' && p.revealStats !== true
@@ -1004,6 +1113,15 @@ export function buildDiscordBattleMapPayload(
         props,
         overlays,
         tokens,
+        // BM-A6: the sizing/placement contract. fillRatio 0.86 = 1 - 2 *
+        // 0.07 (TomoriBot's pad per side) — a clean grid margin.
+        tokenLayout: {
+            anchor: 'top_left',
+            align: 'center',
+            fitToCell: true,
+            fillRatio: 0.86,
+            viewportCentered: centerViewport,
+        },
         embed,
         components,
     };

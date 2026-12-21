@@ -392,7 +392,10 @@ function buildMapPayload(
         tokenVisuals: options.tokenVisuals,
         // BM-A4: player-facing views hide NPC/enemy exact HP behind the
         // qualitative band by default (the pure builder defaults false).
-        hideNpcInfo: options.hideNpcInfo ?? true
+        hideNpcInfo: options.hideNpcInfo ?? true,
+        // BM-A6: player-facing maps center small content in the viewport
+        // (the pure builder defaults false for back-compat).
+        centerViewport: true
     });
 }
 

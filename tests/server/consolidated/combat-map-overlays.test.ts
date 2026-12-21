@@ -150,9 +150,11 @@ describe('combat_map grid resize + overlays (BM-A5)', () => {
             expect(gridBoundsRow(encounterId)).toEqual({ minX: 0, maxX: 11, minY: 0, maxY: 11 });
 
             // Viewport clipped to the new bounds: content 5..15 clipped to
-            // 5..11 (7 cells) -> the 8-cell min-span clamp lifts it to 5..12.
+            // 5..11 (7 cells) -> BM-A6 centering pads it to the 8-cell min
+            // span (5..12), then the bounds shift pulls it back inside
+            // [0,11] -> 4..11 per axis.
             expect(resized.discordBattleMap.grid).toEqual({
-                minX: 5, maxX: 12, minY: 5, maxY: 12, width: 8, height: 8, cellFeet: 5
+                minX: 4, maxX: 11, minY: 4, maxY: 11, width: 8, height: 8, cellFeet: 5
             });
         });
 

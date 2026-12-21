@@ -5,6 +5,8 @@
  * (large=2, huge=3, gargantuan=4), concealed-enemy spoiler hiding,
  * terrain/prop "x,y" parsing, viewport clamping (8..30), unique custom_ids
  * across all buttons, background propagation, and the embed/legend shape.
+ * BM-A6 adds multi-square footprint viewport coverage, the centerViewport
+ * option, and the tokenLayout contract + per-token centerX/centerY.
  */
 import { describe, it, expect } from 'vitest';
 import {
@@ -880,5 +882,101 @@ describe('BM-A5: battle map overlays', () => {
         // Empty visible order -> the key is omitted (the activeTokenId rule).
         const none = buildDiscordBattleMapPayload(battleState([], { turnOrder: [] }), { encounterId: 'enc-1' });
         expect('turnOrder' in none).toBe(false);
+    });
+});
+
+// ============================================================================
+// BM-A6: TOKEN FOOTPRINTS, CENTERED VIEWPORTS, TOKEN LAYOUT CONTRACT
+// ============================================================================
+
+describe('BM-A6: multi-square footprints in the viewport', () => {
+    it('never clips a 3x3 token — the footprint cells extend the viewport', () => {
+        // The huge token occupies (28..30, 28..30). The neighbor keeps the
+        // span at the 8-cell floor, so the footprint corner is the ONLY
+        // thing that can extend the viewport — the old top-left-only
+        // collectPoints clipped the token at 28.
+        const state = battleState([
+            participant('pc', 'Kinu', { position: { x: 21, y: 21 } }),
+            participant('ogre', 'Ogre', { size: 'huge', position: { x: 28, y: 28 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        expect(payload.grid).toMatchObject({
+            minX: 21, minY: 21, maxX: 30, maxY: 30, width: 10, height: 10,
+        });
+    });
+
+    it('a 2x2 token expands a tight viewport by one cell on each axis', () => {
+        const state = battleState([
+            participant('pc', 'Kinu', { position: { x: 0, y: 0 } }),
+            participant('ogre', 'Ogre', { size: 'large', position: { x: 7, y: 7 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        // Without the footprint the tight viewport is the 8x8 floor 0..7;
+        // the large token's (7..8) cells extend it to 0..8 per axis.
+        expect(payload.grid).toMatchObject({
+            minX: 0, minY: 0, maxX: 8, maxY: 8, width: 9, height: 9,
+        });
+    });
+});
+
+describe('BM-A6: centerViewport', () => {
+    it('centers small content instead of pinning it to the top-left corner', () => {
+        const state = battleState([participant('a', 'Kinu', { position: { x: 50, y: 50 } })]);
+        const payload = buildDiscordBattleMapPayload(state, {
+            encounterId: 'e', centerViewport: true,
+        });
+        // 8-cell viewport centered on the token: 47..54 per axis.
+        expect(payload.grid).toEqual({
+            minX: 47, maxX: 54, minY: 47, maxY: 54, width: 8, height: 8, cellFeet: 5,
+        });
+    });
+
+    it('stays within gridBounds when the bounds fit the min span', () => {
+        const state = battleState([participant('a', 'Kinu', { position: { x: 50, y: 50 } })], {
+            gridBounds: { minX: 48, maxX: 60, minY: 0, maxY: 100 },
+        });
+        const payload = buildDiscordBattleMapPayload(state, {
+            encounterId: 'e', centerViewport: true,
+        });
+        // Centered 47..54 pokes below bounds.minX 48 -> shifted to 48..55.
+        // The Y axis (bounds 0..100) stays centered at 47..54.
+        expect(payload.grid).toMatchObject({ minX: 48, maxX: 55, minY: 47, maxY: 54 });
+    });
+
+    it('defaults to the low-anchored expansion (centerViewport omitted)', () => {
+        const state = battleState([participant('a', 'Kinu', { position: { x: 50, y: 50 } })]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        expect(payload.grid).toMatchObject({ minX: 50, maxX: 57, minY: 50, maxY: 57 });
+    });
+});
+
+describe('BM-A6: tokenLayout contract + token centers', () => {
+    it('emits the layout contract and exact cell-space token centers', () => {
+        const state = battleState([
+            participant('a', 'Kinu', { position: { x: 0, y: 0 } }),
+            participant('b', 'Ogre', { size: 'large', position: { x: 5, y: 7 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        // Additive within v3 — consumers validate z.union([1,2,3]).
+        expect(payload.version).toBe(3);
+        expect(payload.tokenLayout).toEqual({
+            anchor: 'top_left',
+            align: 'center',
+            fitToCell: true,
+            fillRatio: 0.86,
+            viewportCentered: false,
+        });
+        // 1x1 token: center = anchor + 0.5. Large (2x2): anchor + 1.
+        const a = tokenById(payload, 'a');
+        expect(a.centerX).toBe(0.5);
+        expect(a.centerY).toBe(0.5);
+        const b = tokenById(payload, 'b');
+        expect(b.centerX).toBe(6);
+        expect(b.centerY).toBe(8);
+
+        const centered = buildDiscordBattleMapPayload(state, {
+            encounterId: 'e', centerViewport: true,
+        });
+        expect(centered.tokenLayout.viewportCentered).toBe(true);
     });
 });
