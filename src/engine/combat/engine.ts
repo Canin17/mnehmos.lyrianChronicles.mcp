@@ -4,6 +4,7 @@ import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } fr
 import {
     SizeCategory, GridBounds, lyrianParticipantDefaults,
     type EncounterMapBackground,
+    type BattleMapOverlay,
     type LyrianEncounterPhase, type LyrianParticipantState, type LyrianUpkeep
 } from '../../schema/encounter.js';
 import {
@@ -242,6 +243,14 @@ export interface CombatState {
      * state, so a rolled-back call rewinds background changes cleanly.
      */
     mapBackground?: EncounterMapBackground;
+    /**
+     * BM-A5: semi-transparent battle-map overlays (AoE/aura/hazard/zone
+     * markers stamped on grid cells) for this encounter. Persisted with the
+     * encounter row (encounters.overlays, EncounterRepository) and part of
+     * the engine state — snapshot()/restore() clone the whole state, so a
+     * rolled-back call rewinds overlay changes cleanly.
+     */
+    overlays?: BattleMapOverlay[];
     hasLairActions?: boolean;  // Whether any participant has lair actions
     lairOwnerId?: string;      // ID of the creature that owns the lair
     /**

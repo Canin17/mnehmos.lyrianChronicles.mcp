@@ -7,6 +7,7 @@ import { WorldRepository } from '../../src/storage/repos/world.repo';
 import { World } from '../../src/schema/world';
 import { Region } from '../../src/schema/region';
 import { Encounter, EncounterMapBackgroundSchema, type EncounterMapBackground } from '../../src/schema/encounter';
+import { BattleMapOverlaySchema, type BattleMapOverlay } from '../../src/schema/encounter';
 import { FIXED_TIMESTAMP } from '../fixtures';
 
 const TEST_DB_PATH = 'test-encounter-repo.db';
@@ -274,6 +275,95 @@ describe('EncounterRepository', () => {
         });
     });
 
+    // BM-A5: semi-transparent battle-map overlays persist with the encounter
+    // row (encounters.overlays) through create -> findByRegionId and
+    // saveState -> loadState, and pre-BM-A5 rows keep loading unchanged.
+    describe('BM-A5 overlays persistence', () => {
+        const baseEncounter = (id: string, overlays?: Encounter['overlays']): Encounter => ({
+            id,
+            regionId: 'region-1',
+            tokens: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            round: 1,
+            activeTokenId: 't1',
+            status: 'active',
+            overlays,
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+        });
+        const engineState = {
+            participants: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            turnOrder: ['t1'],
+            currentTurnIndex: 0,
+            round: 1,
+        };
+
+        it('persists overlays across create -> findByRegionId', () => {
+            repo.create(baseEncounter('enc-overlays', [{
+                id: 'fireball', label: 'Fireball', color: '#ef4444', opacity: 0.4, kind: 'aoe',
+                // The schema union: "x,y" strings AND {x,y} objects round-trip.
+                tiles: ['5,5', { x: 6, y: 5 }]
+            }]));
+
+            const retrieved = repo.findByRegionId('region-1')
+                .find((e) => e.id === 'enc-overlays');
+            expect(retrieved?.overlays).toEqual([{
+                id: 'fireball', label: 'Fireball', color: '#ef4444', opacity: 0.4, kind: 'aoe',
+                tiles: ['5,5', { x: 6, y: 5 }]
+            }]);
+        });
+
+        it('defaults overlay opacity to 0.35 and rejects a bad color (schema layer)', () => {
+            expect(BattleMapOverlaySchema.parse({ id: 'x', color: '#22c55e', tiles: ['1,1'] }))
+                .toEqual({ id: 'x', color: '#22c55e', opacity: 0.35, tiles: ['1,1'] });
+            expect(() => BattleMapOverlaySchema.parse({ id: 'x', color: 'red', tiles: ['1,1'] })).toThrow();
+            // create() parses through EncounterSchema -> the row persists the default.
+            // (as unknown as: the tiles union + defaulted opacity make the
+            // bare literal not directly comparable to the OUTPUT type — the
+            // runtime parse is what materializes the default.)
+            repo.create({
+                ...baseEncounter('enc-overlay-default'),
+                overlays: [{ id: 'x', color: '#22c55e', tiles: ['1,1'] }] as unknown as BattleMapOverlay[],
+            });
+            const retrieved = repo.findByRegionId('region-1')
+                .find((e) => e.id === 'enc-overlay-default');
+            expect(retrieved?.overlays).toEqual([{ id: 'x', color: '#22c55e', opacity: 0.35, tiles: ['1,1'] }]);
+        });
+
+        it('persists overlays across saveState -> loadState', () => {
+            repo.create(baseEncounter('enc-overlays-save'));
+
+            repo.saveState('enc-overlays-save', {
+                ...engineState,
+                overlays: [{ id: 'zone', color: '#3b82f6', opacity: 0.2, kind: 'zone', tiles: [{ x: 1, y: 2 }] }],
+            });
+
+            expect(repo.loadState('enc-overlays-save').overlays).toEqual([
+                { id: 'zone', color: '#3b82f6', opacity: 0.2, kind: 'zone', tiles: [{ x: 1, y: 2 }] },
+            ]);
+        });
+
+        it('leaves overlays undefined on rows that carry none (backward compat)', () => {
+            repo.create(baseEncounter('enc-overlays-none'));
+
+            const retrieved = repo.findByRegionId('region-1')
+                .find((e) => e.id === 'enc-overlays-none');
+            expect(retrieved?.overlays).toBeUndefined();
+            expect(repo.loadState('enc-overlays-none').overlays).toBeUndefined();
+        });
+    });
+
     // AF-12: the ensureSchema guard is a module-level WeakSet keyed by the
     // Database INSTANCE, so PRAGMA table_info + the guarded ALTERs run once per
     // connection instead of on every EncounterRepository construction.
@@ -287,7 +377,7 @@ describe('EncounterRepository', () => {
             new EncounterRepository(db);
         }).not.toThrow();
         const cols = columnsOf(db).map(c => c.name);
-        for (const col of ['terrain', 'grid_bounds', 'props', 'ruleset', 'map_background']) {
+        for (const col of ['terrain', 'grid_bounds', 'props', 'ruleset', 'map_background', 'overlays']) {
             expect(cols).toContain(col);
         }
 

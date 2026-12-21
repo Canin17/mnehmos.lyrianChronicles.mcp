@@ -41,6 +41,10 @@
  *   string select menu (`lyrian_map:<encounterId>:inspect`) listing up to
  *   25 visible tokens — concealed enemies are never listed. `elevationFt`
  *   rides tokens from position.z (non-zero) so consumers can badge flyers.
+ * - BM-A5 semi-transparent overlays: `overlays` carries the encounter's
+ *   AoE/aura/hazard/zone ground-effect markers (hex color + opacity +
+ *   viewport-filtered {x,y} tiles — "x,y" string tiles normalize; an
+ *   overlay with no tile left in the viewport is omitted, the props rule).
  */
 
 import {
@@ -311,6 +315,23 @@ export interface DiscordBattleMapEmbed {
     footer: { text: string };
 }
 
+/**
+ * BM-A5: a semi-transparent battle-map overlay — an AoE/aura/hazard/zone
+ * ground-effect marker stamped on grid cells. `tiles` are viewport-filtered
+ * and normalized to {x,y} objects (the BattleMapOverlaySchema union also
+ * accepts "x,y" strings on the wire).
+ */
+export interface DiscordBattleMapOverlay {
+    id: string;
+    label?: string;
+    /** Fill color — hex #RRGGBB. */
+    color: string;
+    /** Fill opacity (0.1..0.8). */
+    opacity: number;
+    kind?: 'aoe' | 'aura' | 'hazard' | 'zone' | 'custom';
+    tiles: DiscordBattleMapCoord[];
+}
+
 export interface DiscordBattleMapButton {
     /** ComponentType.BUTTON. */
     type: 2;
@@ -349,8 +370,10 @@ export interface DiscordBattleMapPayload {
      * Payload contract version — bump when the shape changes.
      * 2 = BM-A4: token-inspector select row above the buttons, hidden-NPC
      * healthBand (exact hp/maxHp/hpRatio optional), elevationFt.
+     * 3 = BM-A5: overlays — viewport-filtered semi-transparent AoE/aura/
+     * hazard/zone ground-effect markers (id/label?/color/opacity/kind?/tiles).
      */
-    version: 2;
+    version: 3;
     encounterId: string;
     round: number;
     status: DiscordBattleMapStatus;
@@ -360,6 +383,8 @@ export interface DiscordBattleMapPayload {
     background: DiscordBattleMapBackground;
     terrain: DiscordBattleMapTerrain;
     props: DiscordBattleMapProp[];
+    /** BM-A5: semi-transparent ground-effect overlays (viewport-filtered tiles). */
+    overlays: DiscordBattleMapOverlay[];
     /** Spoiler-safe: concealed enemies are omitted. */
     tokens: DiscordBattleMapToken[];
     embed: DiscordBattleMapEmbed;
@@ -545,6 +570,39 @@ function buildProps(
         props.push(row);
     }
     return props;
+}
+
+/**
+ * BM-A5: semi-transparent overlays, viewport-filtered. `tiles` accepts
+ * {x,y} objects or "x,y" strings (the BattleMapOverlaySchema union); an
+ * overlay with no tile left inside the viewport is omitted entirely (the
+ * props rule). label/kind are omitted when the overlay carries none.
+ */
+function buildOverlays(
+    state: DiscordBattleMapState,
+    grid: DiscordBattleMapGrid,
+): DiscordBattleMapOverlay[] {
+    const overlays: DiscordBattleMapOverlay[] = [];
+    for (const overlay of state.overlays ?? []) {
+        const tiles: DiscordBattleMapCoord[] = [];
+        for (const tile of overlay.tiles) {
+            const coord = typeof tile === 'string'
+                ? parseCoordPair(tile)
+                : { x: Math.trunc(tile.x), y: Math.trunc(tile.y) };
+            if (coord && inViewport(coord, grid)) tiles.push(coord);
+        }
+        if (tiles.length === 0) continue;
+        const row: DiscordBattleMapOverlay = {
+            id: overlay.id,
+            color: overlay.color,
+            opacity: overlay.opacity,
+            tiles,
+        };
+        if (overlay.label !== undefined) row.label = overlay.label;
+        if (overlay.kind !== undefined) row.kind = overlay.kind;
+        overlays.push(row);
+    }
+    return overlays;
 }
 
 function initialsOf(name: string): string {
@@ -877,6 +935,8 @@ export function buildDiscordBattleMapPayload(
 
     const terrain = buildTerrain(state, grid);
     const props = buildProps(state, grid);
+    // BM-A5: viewport-filtered semi-transparent overlays.
+    const overlays = buildOverlays(state, grid);
 
     const embed: DiscordBattleMapEmbed = {
         title: clamp(`⚔️ Battle Map — Round ${state.round}`, EMBED_TITLE_MAX),
@@ -902,7 +962,7 @@ export function buildDiscordBattleMapPayload(
     assertUniqueDiscordCustomIds(components);
 
     const payload: DiscordBattleMapPayload = {
-        version: 2,
+        version: 3,
         encounterId,
         round: state.round,
         status,
@@ -910,6 +970,7 @@ export function buildDiscordBattleMapPayload(
         background,
         terrain,
         props,
+        overlays,
         tokens,
         embed,
         components,

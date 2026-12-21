@@ -31,7 +31,8 @@ import { RegionRepository } from '../../storage/repos/region.repo.js';
 import { ModuleAssetSchema, type ModuleAsset } from '../../schema/module-asset.js';
 import type { Character, NPC } from '../../schema/character.js';
 import type { CombatState } from '../../engine/combat/engine.js';
-import type { EncounterMapBackground } from '../../schema/encounter.js';
+import { SpatialEngine } from '../../engine/spatial/engine.js';
+import type { BattleMapOverlay, EncounterMapBackground } from '../../schema/encounter.js';
 import {
     buildDiscordBattleMapPayload,
     computeDiscordShortLabels,
@@ -47,7 +48,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['render', 'aoe', 'update_terrain', 'place_prop', 'measure', 'generate_patch', 'generate_pattern', 'discord_map', 'set_background', 'regen_background', 'inspect_token'] as const;
+const ACTIONS = ['render', 'aoe', 'update_terrain', 'place_prop', 'measure', 'generate_patch', 'generate_pattern', 'discord_map', 'set_background', 'regen_background', 'inspect_token', 'resize_grid', 'add_overlay', 'clear_overlay'] as const;
 type CombatMapAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -200,6 +201,60 @@ const InspectTokenSchema = z.object({
         .describe('Token (participant) id to inspect — the select-menu option value'),
     hideNpcInfo: z.boolean().optional()
         .describe('BM-A4: hide exact NPC/enemy stats behind the qualitative health band — default true; per-token revealStats overrides')
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BM-A5: GRID RESIZE + SEMI-TRANSPARENT OVERLAYS
+// ═══════════════════════════════════════════════════════════════════════════
+
+const ResizeGridSchema = z.object({
+    action: z.literal('resize_grid'),
+    encounterId: z.string(),
+    width: z.number().int().min(5).max(50)
+        .describe('New grid width in cells (5..50)'),
+    height: z.number().int().min(5).max(50)
+        .describe('New grid height in cells (5..50)'),
+    minX: z.number().int().default(0)
+        .describe('Grid origin X — bounds become minX..minX+width-1 (default 0)'),
+    minY: z.number().int().default(0)
+        .describe('Grid origin Y — bounds become minY..minY+height-1 (default 0)')
+});
+
+const AddOverlaySchema = z.object({
+    action: z.literal('add_overlay'),
+    encounterId: z.string(),
+    id: z.string().optional()
+        .describe('Overlay id — the upsert key (an existing overlay with the same id is REPLACED). Generated when omitted.'),
+    label: z.string().optional()
+        .describe('Optional display label (e.g. "Fireball", "Spirit Aura")'),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'color must be hex #RRGGBB (e.g. #ef4444)')
+        .default('#ef4444')
+        .describe('Fill color, hex #RRGGBB (default #ef4444)'),
+    opacity: z.number().min(0.1).max(0.8).default(0.35)
+        .describe('Fill opacity 0.1..0.8 (default 0.35)'),
+    tiles: z.array(z.string()).optional()
+        .describe('Affected cells as "x,y" strings — required unless shape is given'),
+    kind: z.enum(['aoe', 'aura', 'hazard', 'zone', 'custom']).optional()
+        .describe('Overlay kind (aoe/aura/hazard/zone/custom) — consumers color/badge by it'),
+    // Shape expansion: circle/rect expand into tiles (circle reuses the
+    // spatial engine's getCircleTiles — the aoe action's own helper).
+    shape: z.enum(['circle', 'rect']).optional()
+        .describe('Expand a shape into tiles instead of listing them: circle (origin + radius) or rect (origin top-left + width/height)'),
+    origin: z.object({ x: z.number(), y: z.number() }).optional()
+        .describe('Shape origin — circle center / rect top-left corner'),
+    radius: z.number().min(0).optional()
+        .describe('Circle radius in cells (shape: circle)'),
+    width: z.number().int().min(1).optional()
+        .describe('Rect width in cells (shape: rect)'),
+    height: z.number().int().min(1).optional()
+        .describe('Rect height in cells (shape: rect)')
+});
+
+const ClearOverlaySchema = z.object({
+    action: z.literal('clear_overlay'),
+    encounterId: z.string(),
+    id: z.string().optional()
+        .describe('Overlay id to remove — omit to clear ALL overlays')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -581,6 +636,149 @@ async function handleInspectTokenAction(
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// BM-A5: GRID RESIZE + SEMI-TRANSPARENT OVERLAY HANDLERS
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Expand a circle/rect shape into {x,y} tiles. Circle reuses the spatial
+ * engine's getCircleTiles (the aoe action's own helper — Euclidean disk,
+ * origin = center); rect is a filled footprint from the origin corner
+ * (top-left). Undefined when no shape was given.
+ */
+function expandOverlayShape(params: {
+    shape?: 'circle' | 'rect';
+    origin?: { x: number; y: number };
+    radius?: number;
+    width?: number;
+    height?: number;
+}): Array<{ x: number; y: number }> | undefined {
+    if (!params.shape) return undefined;
+    if (!params.origin) {
+        throw new Error('add_overlay: shape requires origin (circle center / rect top-left corner).');
+    }
+    if (params.shape === 'circle') {
+        if (params.radius === undefined) {
+            throw new Error('add_overlay: shape circle requires radius.');
+        }
+        return new SpatialEngine().getCircleTiles(params.origin, params.radius)
+            .map(tile => ({ x: tile.x, y: tile.y }));
+    }
+    if (params.width === undefined || params.height === undefined) {
+        throw new Error('add_overlay: shape rect requires width and height.');
+    }
+    const tiles: Array<{ x: number; y: number }> = [];
+    for (let dy = 0; dy < params.height; dy++) {
+        for (let dx = 0; dx < params.width; dx++) {
+            tiles.push({ x: params.origin.x + dx, y: params.origin.y + dy });
+        }
+    }
+    return tiles;
+}
+
+async function handleResizeGridAction(
+    params: z.infer<typeof ResizeGridSchema>,
+    ctx: SessionContext
+): Promise<object> {
+    const state = loadCombatStateForMap(params.encounterId, ctx);
+    // Bounds span width x height cells from the origin (minX/minY). The
+    // engine state carries them; saveState persists them, and the builder
+    // clips the Discord viewport to them.
+    state.gridBounds = {
+        minX: params.minX,
+        maxX: params.minX + params.width - 1,
+        minY: params.minY,
+        maxY: params.minY + params.height - 1
+    };
+    persistEncounterState(params.encounterId, state);
+
+    const discordBattleMap = buildMapPayload(state, params.encounterId);
+    return {
+        actionType: 'resize_grid',
+        success: true,
+        encounterId: params.encounterId,
+        gridBounds: state.gridBounds,
+        message: `Grid resized to ${params.width}x${params.height} for encounter ${params.encounterId} (bounds ${params.minX}..${params.minX + params.width - 1} x ${params.minY}..${params.minY + params.height - 1}, persisted). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the updated grid.`,
+        discordBattleMap
+    };
+}
+
+async function handleAddOverlayAction(
+    params: z.infer<typeof AddOverlaySchema>,
+    ctx: SessionContext
+): Promise<object> {
+    const state = loadCombatStateForMap(params.encounterId, ctx);
+
+    const tiles = expandOverlayShape(params) ?? params.tiles;
+    if (!tiles || tiles.length === 0) {
+        throw new Error('add_overlay: provide tiles ("x,y" strings) or a shape (circle origin+radius / rect origin+width+height).');
+    }
+
+    const id = params.id ?? `overlay-${randomUUID().slice(0, 8)}`;
+    const overlay: BattleMapOverlay = {
+        id,
+        color: params.color,
+        opacity: params.opacity,
+        tiles,
+        ...(params.label !== undefined ? { label: params.label } : {}),
+        ...(params.kind !== undefined ? { kind: params.kind } : {})
+    };
+
+    // Upsert by id: a second add_overlay with the same id REPLACES the first.
+    if (!state.overlays) state.overlays = [];
+    const existing = state.overlays.findIndex(o => o.id === id);
+    const upserted = existing >= 0;
+    if (upserted) state.overlays[existing] = overlay;
+    else state.overlays.push(overlay);
+    persistEncounterState(params.encounterId, state);
+
+    const discordBattleMap = buildMapPayload(state, params.encounterId);
+    return {
+        actionType: 'add_overlay',
+        success: true,
+        encounterId: params.encounterId,
+        overlay,
+        upserted,
+        message: `Overlay ${id} (${overlay.kind ?? 'custom'}) ${upserted ? 'updated' : 'added'} — ${tiles.length} tile(s), ${overlay.color} at ${overlay.opacity} opacity on encounter ${params.encounterId}. The discordBattleMap payload in the COMBAT_MAP_JSON block carries it.`,
+        discordBattleMap
+    };
+}
+
+async function handleClearOverlayAction(
+    params: z.infer<typeof ClearOverlaySchema>,
+    ctx: SessionContext
+): Promise<object> {
+    const state = loadCombatStateForMap(params.encounterId, ctx);
+    const overlays = state.overlays ?? [];
+
+    let removed: BattleMapOverlay[];
+    if (params.id !== undefined) {
+        const target = overlays.find(o => o.id === params.id);
+        if (!target) {
+            throw new Error(`Overlay ${params.id} not found in encounter ${params.encounterId}.`);
+        }
+        removed = [target];
+        state.overlays = overlays.filter(o => o.id !== params.id);
+    } else {
+        removed = overlays;
+        state.overlays = [];
+    }
+    persistEncounterState(params.encounterId, state);
+
+    const discordBattleMap = buildMapPayload(state, params.encounterId);
+    return {
+        actionType: 'clear_overlay',
+        success: true,
+        encounterId: params.encounterId,
+        removed: removed.map(o => o.id),
+        remaining: state.overlays.length,
+        message: removed.length === 1
+            ? `Overlay ${params.id} removed from encounter ${params.encounterId} (${state.overlays.length} overlay(s) remain). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the update.`
+            : `Cleared all ${removed.length} overlay(s) from encounter ${params.encounterId}. The discordBattleMap payload in the COMBAT_MAP_JSON block carries the update.`,
+        discordBattleMap
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // CONTEXT HOLDER
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -704,6 +902,36 @@ const definitions: Record<CombatMapAction, ActionDefinition> = {
         },
         aliases: ['inspect', 'token_inspect'],
         description: 'Read-only token inspector card (the select-menu pick or any token id): PCs/revealed tokens get exact HP + AC/Evasion/Guard + cover on the square + GM notes (behavior + linked secret DM notes) + characterId/kind character_sheet when a character row matches; hidden NPCs/enemies get a spoiler token_card (healthBand instead of exact HP — no AC/Evasion/Guard/notes). hideNpcInfo defaults true; per-token revealStats overrides. Aliases: inspect, token_inspect.'
+    },
+
+    resize_grid: {
+        schema: ResizeGridSchema,
+        handler: async (params: z.infer<typeof ResizeGridSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            return handleResizeGridAction(params, ctx);
+        },
+        aliases: ['set_grid_size', 'grid_size'],
+        description: 'Resize the encounter grid: width/height 5..50 cells with an optional minX/minY origin (default 0 — bounds become minX..minX+width-1 x minY..minY+height-1). Updates gridBounds on the engine state, persists it, and returns the updated discordBattleMap payload. Aliases: set_grid_size, grid_size.'
+    },
+
+    add_overlay: {
+        schema: AddOverlaySchema,
+        handler: async (params: z.infer<typeof AddOverlaySchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            return handleAddOverlayAction(params, ctx);
+        },
+        aliases: ['set_overlay', 'aoe_overlay', 'ground_effect'],
+        description: 'Stamp a semi-transparent battle-map overlay (aoe/aura/hazard/zone/custom) on grid cells: tiles as "x,y" strings, or a shape (circle origin+radius / rect origin top-left+width+height) expanded into tiles. color hex #RRGGBB (default #ef4444), opacity 0.1..0.8 (default 0.35). Upserts by id — an existing overlay with the same id is replaced. Persists and returns the updated discordBattleMap payload. Aliases: set_overlay, aoe_overlay, ground_effect.'
+    },
+
+    clear_overlay: {
+        schema: ClearOverlaySchema,
+        handler: async (params: z.infer<typeof ClearOverlaySchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            return handleClearOverlayAction(params, ctx);
+        },
+        aliases: ['remove_overlay', 'clear_overlays'],
+        description: 'Remove one overlay by id (not found -> error) or ALL overlays when id is omitted. Persists and returns the updated discordBattleMap payload. Aliases: remove_overlay, clear_overlays.'
     }
 };
 
@@ -740,7 +968,12 @@ export const CombatMapTool = {
 - regen_background - Players want a NEWLY GENERATED map: bumps the background version, clears the stale module url, keeps tokens/terrain. prompt/biome/seed optional. Aliases: regen_map, new_map.
 - inspect_token - Read-only token inspector card for the select-menu pick (or any token id): PCs/revealed tokens get the full card (exact HP, AC/Evasion/Guard, cover on the square, GM notes from behavior + linked secret DM notes, characterId + kind character_sheet when a character row matches); hidden NPCs/enemies get a spoiler card (healthBand instead of exact HP — no AC/Evasion/Guard/notes). hideNpcInfo defaults true; per-token revealStats overrides. Aliases: inspect, token_inspect.
 
-Call combat_map action: 'discord_map' to display/update the visual battle map in Discord; 'inspect_token' for the GM token inspector; 'regen_background' when players want a newly generated map.
+📐 GRID & OVERLAYS (BM-A5):
+- resize_grid - Resize the encounter grid: width/height 5..50 cells with an optional minX/minY origin (default 0). Updates gridBounds, persists, and returns the updated discordBattleMap payload. Aliases: set_grid_size, grid_size.
+- add_overlay - Stamp a SEMI-TRANSPARENT overlay (aoe/aura/hazard/zone/custom) on grid cells: tiles as "x,y" strings, or a shape (circle origin+radius / rect origin top-left+width+height) expanded into tiles. color hex #RRGGBB (default #ef4444), opacity 0.1..0.8 (default 0.35). Upserts by id. Aliases: set_overlay, aoe_overlay, ground_effect.
+- clear_overlay - Remove one overlay by id, or ALL overlays when id is omitted. Aliases: remove_overlay, clear_overlays.
+
+Call combat_map action: 'discord_map' to display/update the visual battle map in Discord; 'inspect_token' for the GM token inspector; 'regen_background' when players want a newly generated map; 'add_overlay' + 'resize_grid' to shape the map's grid and ground effects.
 
 Use combat_manage for encounter lifecycle (create, end, advance).
 Use combat_action for combat actions (attack, move, cast).`,
@@ -753,7 +986,8 @@ Use combat_action for combat actions (attack, move, cast).`,
         height: z.number().optional(),
         showLegend: z.boolean().optional(),
         // AoE params
-        shape: z.enum(['circle', 'cone', 'line']).optional(),
+        shape: z.enum(['circle', 'cone', 'line', 'rect']).optional()
+            .describe('Shape — aoe: circle/cone/line; add_overlay (BM-A5): circle/rect'),
         origin: z.object({ x: z.number(), y: z.number() }).optional(),
         radius: z.number().optional(),
         direction: z.object({ x: z.number(), y: z.number() }).optional(),
@@ -801,7 +1035,16 @@ Use combat_action for combat actions (attack, move, cast).`,
         // BM-A4: token inspector + GM hide-NPC-info. Declared here for the
         // same withSession stripping reason.
         tokenId: z.string().optional(),
-        hideNpcInfo: z.boolean().optional()
+        hideNpcInfo: z.boolean().optional(),
+        // BM-A5: grid resize + overlay params. Declared here for the same
+        // withSession stripping reason (width/height/tiles/origin/radius/
+        // label above are shared with render/aoe/place_prop).
+        id: z.string().optional(),
+        color: z.string().optional(),
+        opacity: z.number().optional(),
+        kind: z.enum(['aoe', 'aura', 'hazard', 'zone', 'custom']).optional(),
+        minX: z.number().optional(),
+        minY: z.number().optional()
     })
 };
 
@@ -872,6 +1115,15 @@ export async function handleCombatMap(args: unknown, ctx: SessionContext): Promi
                     break;
                 case 'inspect_token':
                     output = RichFormatter.header('Token Inspection', '🔍');
+                    break;
+                case 'resize_grid':
+                    output = RichFormatter.header('Grid Resized', '📐');
+                    break;
+                case 'add_overlay':
+                    output = RichFormatter.header('Overlay Added', '💥');
+                    break;
+                case 'clear_overlay':
+                    output = RichFormatter.header('Overlay Cleared', '🧹');
                     break;
                 default:
                     output = RichFormatter.header('Map Operation', '🗺️');

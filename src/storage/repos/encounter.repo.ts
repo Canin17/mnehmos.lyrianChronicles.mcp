@@ -29,6 +29,7 @@ import { onRollback } from '../unit-of-work.js';
  * - terrain: JSON object with obstacles and difficultTerrain arrays
  * - grid_bounds: JSON object with minX, maxX, minY, maxY, minZ?, maxZ?
  * - map_background: JSON object — BM-A1 battle-map background identity
+ * - overlays: JSON array — BM-A5 semi-transparent battle-map overlays
  */
 /**
  * AF-12: Database instances this module has already schema-ensured. Guarding
@@ -85,13 +86,18 @@ export class EncounterRepository {
         if (!columnNames.includes('map_background')) {
             this.db.prepare('ALTER TABLE encounters ADD COLUMN map_background TEXT').run();
         }
+        // BM-A5: semi-transparent battle-map overlays persist with the
+        // encounter row (JSON). Nullable — NULL means "no overlays".
+        if (!columnNames.includes('overlays')) {
+            this.db.prepare('ALTER TABLE encounters ADD COLUMN overlays TEXT').run();
+        }
     }
 
     create(encounter: Encounter): void {
         const validEncounter = EncounterSchema.parse(encounter);
         const stmt = this.db.prepare(`
-      INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, terrain, props, grid_bounds, ruleset, map_background, created_at, updated_at)
-      VALUES (@id, @regionId, @tokens, @round, @activeTokenId, @status, @terrain, @props, @gridBounds, @ruleset, @mapBackground, @createdAt, @updatedAt)
+      INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, terrain, props, grid_bounds, ruleset, map_background, overlays, created_at, updated_at)
+      VALUES (@id, @regionId, @tokens, @round, @activeTokenId, @status, @terrain, @props, @gridBounds, @ruleset, @mapBackground, @overlays, @createdAt, @updatedAt)
     `);
         stmt.run({
             id: validEncounter.id,
@@ -111,6 +117,8 @@ export class EncounterRepository {
             ruleset: validEncounter.ruleset ?? null,
             // BM-A1: persist the battle-map background identity.
             mapBackground: validEncounter.mapBackground ? JSON.stringify(validEncounter.mapBackground) : null,
+            // BM-A5: persist the battle-map overlays.
+            overlays: validEncounter.overlays ? JSON.stringify(validEncounter.overlays) : null,
             createdAt: validEncounter.createdAt,
             updatedAt: validEncounter.updatedAt,
         });
@@ -138,6 +146,8 @@ export class EncounterRepository {
                     : undefined,
                 // BM-A1: restore the persisted battle-map background.
                 mapBackground: row.map_background ? JSON.parse(row.map_background) : undefined,
+                // BM-A5: restore the persisted battle-map overlays.
+                overlays: row.overlays ? JSON.parse(row.overlays) : undefined,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at,
             })
@@ -153,7 +163,7 @@ export class EncounterRepository {
     saveState(encounterId: string, state: any): void {
         const stmt = this.db.prepare(`
             UPDATE encounters
-            SET tokens = ?, round = ?, active_token_id = ?, status = ?, terrain = ?, props = ?, grid_bounds = ?, ruleset = ?, map_background = ?, updated_at = ?
+            SET tokens = ?, round = ?, active_token_id = ?, status = ?, terrain = ?, props = ?, grid_bounds = ?, ruleset = ?, map_background = ?, overlays = ?, updated_at = ?
             WHERE id = ?
         `);
 
@@ -185,6 +195,8 @@ export class EncounterRepository {
             state.ruleset ?? null,
             // BM-A1: persist the battle-map background identity.
             state.mapBackground ? JSON.stringify(state.mapBackground) : null,
+            // BM-A5: persist the battle-map overlays.
+            state.overlays ? JSON.stringify(state.overlays) : null,
             new Date().toISOString(),
             encounterId
         );
@@ -288,6 +300,9 @@ export class EncounterRepository {
             // BM-A1: restore the battle-map background (undefined when the
             // row carries none — pre-BM-A1 rows keep loading unchanged).
             mapBackground: row.map_background ? JSON.parse(row.map_background) : undefined,
+            // BM-A5: restore the battle-map overlays (undefined when the row
+            // carries none — pre-BM-A5 rows keep loading unchanged).
+            overlays: row.overlays ? JSON.parse(row.overlays) : undefined,
             // LAIR action support
             hasLairActions: !!lairOwner,
             lairOwnerId: lairOwner?.id,
@@ -333,6 +348,8 @@ interface EncounterRow {
     ruleset: string | null;
     // BM-A1: persisted battle-map background identity (JSON | null).
     map_background: string | null;
+    // BM-A5: persisted battle-map overlays (JSON | null).
+    overlays: string | null;
     created_at: string;
     updated_at: string;
 }

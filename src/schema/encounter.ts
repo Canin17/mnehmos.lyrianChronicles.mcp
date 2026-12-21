@@ -525,6 +525,27 @@ export const EncounterMapBackgroundSchema = z.object({
 
 export type EncounterMapBackground = z.infer<typeof EncounterMapBackgroundSchema>;
 
+/**
+ * BM-A5: semi-transparent battle-map overlay — an AoE / aura / hazard / zone
+ * marker the GM stamps on grid cells. `tiles` accepts {x,y} objects OR "x,y"
+ * strings (the terrain convention); the combat_map add_overlay action expands
+ * circle/rect shapes and lists "x,y" tiles, persisting normalized {x,y}
+ * objects. Optional end-to-end so pre-BM-A5 encounter rows keep loading.
+ */
+export const BattleMapOverlaySchema = z.object({
+    id: z.string(),
+    label: z.string().optional(),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/, 'color must be hex #RRGGBB (e.g. #ef4444)'),
+    opacity: z.number().min(0.1).max(0.8).default(0.35),
+    tiles: z.array(z.union([
+        z.object({ x: z.number(), y: z.number() }),
+        z.string()
+    ])),
+    kind: z.enum(['aoe', 'aura', 'hazard', 'zone', 'custom']).optional()
+});
+
+export type BattleMapOverlay = z.infer<typeof BattleMapOverlaySchema>;
+
 export const EncounterSchema = z.object({
     id: z.string(),
     regionId: z.string().optional(), // Made optional as it might not always be linked to a region
@@ -545,6 +566,12 @@ export const EncounterSchema = z.object({
     terrain: TerrainSchema.optional(), // CRIT-003: Terrain obstacles
     props: z.array(PropSchema).optional(), // PHASE 1: Improvised props
     gridBounds: GridBoundsSchema.optional(), // BUG-001: Spatial boundary validation
+    // BM-A5: semi-transparent AoE/aura/hazard/zone overlays stamped on grid
+    // cells — persisted with the encounter row (encounters.overlays) and
+    // carried in CombatState so snapshot()/restore() rewind overlay changes
+    // on rollback.
+    overlays: z.array(BattleMapOverlaySchema).optional()
+        .describe('BM-A5: battle-map overlays (semi-transparent AoE/aura/hazard/zone markers with hex color + opacity)'),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
 });

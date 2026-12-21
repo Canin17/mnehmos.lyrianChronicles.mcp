@@ -581,9 +581,10 @@ describe('BM-A2: payload meta, purity, visuals', () => {
     it('propagates encounterId/round/status and omits activeTokenId when none', () => {
         const state = battleState([participant('a', 'Kinu')], { round: 5 });
         const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-9' });
-        // BM-A4 bumped the contract to 2 (inspector row + healthBand +
-        // elevationFt); the test pins the CURRENT contract version.
-        expect(payload.version).toBe(2);
+        // BM-A5 bumped the contract to 3 (the overlays array); BM-A4 was 2
+        // (inspector row + healthBand + elevationFt); the test pins the
+        // CURRENT contract version.
+        expect(payload.version).toBe(3);
         expect(payload.encounterId).toBe('enc-9');
         expect(payload.round).toBe(5);
         expect(payload.status).toBe('active');
@@ -811,5 +812,56 @@ describe('BM-A4: inspect helpers', () => {
         expect(resolveDiscordCover(state, 2, 2)).toBe('high');
         // No props on the square: none.
         expect(resolveDiscordCover(state, 5, 5)).toBe('none');
+    });
+});
+
+// ============================================================================
+// BM-A5: SEMI-TRANSPARENT OVERLAYS
+// ============================================================================
+
+describe('BM-A5: battle map overlays', () => {
+    it('emits overlays with normalized {x,y} tiles, viewport-filtered', () => {
+        // Viewport: the single token at (10,10) is the only content -> tight
+        // 10..10 clamped to the 8-cell min span -> 10..17 per axis. The
+        // '40,40' string tile falls outside and is filtered.
+        const state = battleState([participant('a', 'Kinu', { position: { x: 10, y: 10 } })], {
+            overlays: [{
+                id: 'fire',
+                label: 'Fireball',
+                color: '#ef4444',
+                opacity: 0.4,
+                kind: 'aoe',
+                // Mixed forms: {x,y} objects + "x,y" strings (the schema union).
+                tiles: [{ x: 10, y: 10 }, { x: 11, y: 10 }, '12,11', '40,40'],
+            }],
+        });
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-1' });
+        expect(payload.overlays).toEqual([{
+            id: 'fire',
+            label: 'Fireball',
+            color: '#ef4444',
+            opacity: 0.4,
+            kind: 'aoe',
+            tiles: [{ x: 10, y: 10 }, { x: 11, y: 10 }, { x: 12, y: 11 }],
+        }]);
+    });
+
+    it('omits overlays with no tile inside the viewport; empty array when none declared', () => {
+        const state = battleState([participant('a', 'Kinu', { position: { x: 10, y: 10 } })], {
+            overlays: [{ id: 'far', color: '#22c55e', opacity: 0.2, tiles: ['40,40'] }],
+        });
+        expect(buildDiscordBattleMapPayload(state).overlays).toEqual([]);
+        // No overlays declared at all: the payload still carries the array.
+        expect(buildDiscordBattleMapPayload(battleState()).overlays).toEqual([]);
+    });
+
+    it('omits label/kind when the overlay carries none', () => {
+        const state = battleState([participant('a', 'Kinu', { position: { x: 10, y: 10 } })], {
+            overlays: [{ id: 'plain', color: '#22c55e', opacity: 0.8, tiles: [{ x: 10, y: 10 }] }],
+        });
+        const overlay = buildDiscordBattleMapPayload(state).overlays[0];
+        expect(overlay).toEqual({ id: 'plain', color: '#22c55e', opacity: 0.8, tiles: [{ x: 10, y: 10 }] });
+        expect('label' in overlay).toBe(false);
+        expect('kind' in overlay).toBe(false);
     });
 });

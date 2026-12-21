@@ -193,9 +193,10 @@ describe('combat_map discord battle map (BM-A3)', () => {
             expect(result.content[0].text).toContain('<!-- COMBAT_MAP_JSON');
 
             const payload = data.discordBattleMap;
-            // BM-A4 bumped the contract to 2 (token-inspector row +
-            // healthBand + elevationFt); the test pins the CURRENT version.
-            expect(payload.version).toBe(2);
+            // BM-A5 bumped the contract to 3 (the overlays array); BM-A4 was
+            // 2 (token-inspector row + healthBand + elevationFt); the test
+            // pins the CURRENT version.
+            expect(payload.version).toBe(3);
             expect(payload.encounterId).toBe(encounterId);
             expect(payload.grid.cellFeet).toBe(5);
             expect(payload.tokens.map((t: { id: string }) => t.id).sort()).toEqual(['goblin-1', 'hero-1']);
