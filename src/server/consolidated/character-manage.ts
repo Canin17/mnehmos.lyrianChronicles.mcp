@@ -2109,7 +2109,7 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: GetSchema,
         handler: handleGet,
         aliases: ['fetch', 'find', 'retrieve'],
-        description: 'Get character by ID'
+        description: 'Get character by ID (compact silent/internal lookup — for showing a sheet in Discord use discord_sheet)'
     },
     update: {
         schema: UpdateSchema,
@@ -2205,7 +2205,7 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: DiscordSheetSchema,
         handler: handleDiscordSheet,
         aliases: ['discord', 'sheet'],
-        description: 'Build the Discord character-sheet payload (embeds + components + structured data) for any tab, read-only'
+        description: 'Build the Discord character-sheet payload (embeds + components + structured data) for any tab, read-only — the display path for "show my sheet in Discord" requests, not get'
     },
     export_character: {
         schema: ExportCharacterSchema,
@@ -2234,6 +2234,8 @@ const router = createActionRouter({
 export const CharacterManageTool = {
     name: 'character_manage',
     description: `Manage characters and progression.
+
+📋 SHOWING A SHEET IN DISCORD: When a player asks to show, display, or pull up a character sheet in Discord, ALWAYS call action: 'discord_sheet' (aliases: sheet, discord) — do NOT call action: 'get' and hand-format stats as prose. discord_sheet returns the ready-to-post embeds/components payload; 'get' stays the compact silent/internal-DM lookup.
 
 🧭 GM ONBOARDING: When the campaign has no PCs yet (session_manage flags needsCharacterCreation), ask the player for their choices and walk them through the 6-step Lyrian v0.13.3 creation flow below — do NOT invent or auto-generate PCs.
 
@@ -2282,7 +2284,9 @@ export const CharacterManageTool = {
 
 📬 DISCORD SHEET (read-only):
 |- discord_sheet — build the Discord character-sheet payload for any tab.
-|  Lookup: characterId, or name (case-insensitive exact, then unique substring).
+|  This is the DISPLAY path for "show my sheet in Discord" requests —
+|  'get' is the compact silent lookup, never the display path.
+|- Lookup: characterId, or name (case-insensitive exact, then unique substring).
 |  view: overview|combat|classes|skills|abilities|crafting|gear|injuries|bio
 |  (default overview — combat auto-defaults when the character is in an
 |  active encounter). The abilities/crafting tabs list the unlocked ability

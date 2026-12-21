@@ -50,6 +50,23 @@ describe('character_manage consolidated tool', () => {
             expect(CharacterManageTool.description).toContain('discord_sheet');
         });
 
+        it('description directs Discord sheet display to discord_sheet, not get (Chunk P6)', () => {
+            const description = CharacterManageTool.description;
+            // The top-visible instruction, verbatim in substance.
+            expect(description).toContain('SHOWING A SHEET IN DISCORD');
+            expect(description).toContain('show, display, or pull up a character sheet in Discord');
+            expect(description).toContain("ALWAYS call action: 'discord_sheet'");
+            expect(description).toContain('(aliases: sheet, discord)');
+            expect(description).toContain("do NOT call action: 'get'");
+            expect(description).toContain('hand-format stats as prose');
+            // 'get' is positioned as the compact silent/internal lookup.
+            expect(description).toContain('compact silent/internal-DM lookup');
+            // The instruction is top-visible: it precedes the GM ONBOARDING block.
+            expect(description.indexOf('SHOWING A SHEET IN DISCORD')).toBeLessThan(
+                description.indexOf('GM ONBOARDING'),
+            );
+        });
+
         it('documents class-aware spell choices and exposes the D&D level range', () => {
             expect(CharacterManageTool.description).toContain('knownSpells');
             expect(CharacterManageTool.description).toContain('preparedSpells');

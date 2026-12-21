@@ -38,6 +38,10 @@
  *   (multi-player games).
  * - Every string is clamped to the Discord limits (title 256, field value
  *   1024, description 4096, 25 fields, customId 100).
+ * - Component rows pass assertUniqueDiscordCustomIds (Chunk P6,
+ *   utils/discord-components.ts) before returning: unique, non-empty
+ *   custom_ids within Discord's row/button/option budgets — a collision
+ *   throws here instead of becoming a Discord 400 50035 at post time.
  */
 
 import { findLyrianClass } from '../../content/lyrian-catalog.js';
@@ -49,6 +53,7 @@ import {
     type LyrianSkillId,
     type LyrianSubStat,
 } from '../../schema/skills.js';
+import { assertUniqueDiscordCustomIds } from './discord-components.js';
 import { prettifyLyrianToken } from './formatter.js';
 
 // ============================================================================
@@ -1270,9 +1275,15 @@ export function buildDiscordSheetPayload(
         },
     };
 
+    const components = buildComponents(character.id, view, showAll);
+    // Chunk P6: a duplicate/oversized custom_id would be a Discord 400
+    // (50035 COMPONENT_CUSTOM_ID_DUPLICATED) at post time — fail here with
+    // the offender named instead.
+    assertUniqueDiscordCustomIds(components);
+
     return {
         embeds: [embed],
-        components: buildComponents(character.id, view, showAll),
+        components,
         data,
     };
 }
