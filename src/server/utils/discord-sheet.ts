@@ -148,7 +148,8 @@ export function encodeSheetCustomId(
  * same tail-based parse as TomoriBot's parseLyrianSheetCustomId.
  */
 export function parseSheetCustomId(customId: string): DiscordSheetCustomId | null {
-    const parts = customId.split(':');
+    const normalized = customId.replace(/:(?:refresh|r)$/, '');
+    const parts = normalized.split(':');
     if (parts.length < 4) return null;
     if (parts[0] !== DISCORD_SHEET_CUSTOM_ID_PREFIX) return null;
     const characterId = parts.slice(1, -2).join(':');
@@ -1085,8 +1086,14 @@ function buildComponents(
             },
         ],
     };
+    const refreshCustomId =
+        `${customId}:refresh`.length <= DISCORD_LIMITS.customId
+            ? `${customId}:refresh`
+            : `${customId}:r`.length <= DISCORD_LIMITS.customId
+              ? `${customId}:r`
+              : customId;
     const buttons: DiscordSheetButton[] = [
-        { type: 2, style: 1, label: 'Refresh', emoji: { name: '🔄' }, custom_id: customId },
+        { type: 2, style: 1, label: 'Refresh', emoji: { name: '🔄' }, custom_id: refreshCustomId },
     ];
     if (view === 'skills') {
         buttons.push(

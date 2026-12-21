@@ -890,12 +890,23 @@ describe('components — select menu + button row', () => {
             'bio',
         ];
         for (const view of views) {
-            const buttons = buttonsOf(
-                build(CHARACTER, DERIVED, CLASS_PROGRESS, { view }),
-            );
+            const p = build(CHARACTER, DERIVED, CLASS_PROGRESS, { view });
+            const buttons = buttonsOf(p);
             expect(buttons, `${view}: two buttons`).toHaveLength(2);
             expect(buttons[0].label).toBe('Refresh');
-            expect(buttons[0].custom_id).toBe(encodeSheetCustomId(CHAR_ID, view, false));
+            expect(buttons[0].custom_id).toBe(
+                `${encodeSheetCustomId(CHAR_ID, view, false)}:refresh`,
+            );
+            expect(parseSheetCustomId(buttons[0].custom_id)).toEqual({
+                characterId: CHAR_ID,
+                view,
+                showAll: false,
+            });
+            // Discord rejects duplicate custom_ids in the same message (error 50035).
+            const allIds = p.components.flatMap((row) =>
+                row.components.map((c) => c.custom_id),
+            );
+            expect(new Set(allIds).size).toBe(allIds.length);
             expect(buttons[1].label).toBe('Combat');
             expect(buttons[1].custom_id).toBe(
                 encodeSheetCustomId(CHAR_ID, 'combat', false),
