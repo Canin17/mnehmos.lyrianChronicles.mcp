@@ -421,7 +421,21 @@ export async function seedTheWebOfLies(
     dbPathOrDb?: string | Database.Database,
     options: SeedTheWebOfLiesOptions = {},
 ): Promise<SeedTheWebOfLiesSummary> {
-    const db = resolveSeedDb(dbPathOrDb);
+    return seedTheWebOfLiesIntoDb(resolveSeedDb(dbPathOrDb), options);
+}
+
+/**
+ * Seed into an ALREADY-OPEN database — the scene_manage seed_module path.
+ * Shares the CLI entry's exact idempotent body. No resolveSeedDb: the
+ * caller's db is already open + migrated, and getDb() resolves to it for
+ * every internal handler. The atomic() below JOINS the caller's unit of
+ * work when one is open (one MCP tool call), so the seed commits or rolls
+ * back with the enclosing call.
+ */
+export async function seedTheWebOfLiesIntoDb(
+    db: Database.Database,
+    options: SeedTheWebOfLiesOptions = {},
+): Promise<SeedTheWebOfLiesSummary> {
     const partySize = options.partySize ?? DEFAULT_PARTY_SIZE;
     const emitLog = options.log !== false;
     const log = (msg: string): void => {

@@ -21,10 +21,14 @@
  *                    (context/trigger metadata; gm_only media never postable)
  *   show_asset     — post the player-safe discordAsset payload for an asset
  *                    (gm_only refused; missing media → missingMedia notice)
+ *   list_modules   — the 4 premade modules (id, title, partyHint, sceneCount)
+ *   seed_module    — seed a premade into the ACTIVE campaign DB (idempotent);
+ *                    returns the disclosed Scene 1 + a spoiler-free outline
  */
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
+import type Database from 'better-sqlite3';
 import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import {
@@ -39,8 +43,12 @@ import {
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ModuleAssetSchema, ModuleAssetKindSchema, type ModuleAsset } from '../../schema/module-asset.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { seedFortCaenIntoDb } from '../../../scripts/seed-fort-caen.js';
+import { seedAGraveMistakeIntoDb } from '../../../scripts/seed-a-grave-mistake.js';
+import { seedSkywreckedHeistIntoDb } from '../../../scripts/seed-skywrecked-heist.js';
+import { seedTheWebOfLiesIntoDb } from '../../../scripts/seed-the-web-of-lies.js';
 
-const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret', 'list_assets', 'show_asset'] as const;
+const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret', 'list_assets', 'show_asset', 'list_modules', 'seed_module'] as const;
 type SceneAction = typeof ACTIONS[number];
 
 function ensureDb() {
@@ -303,12 +311,16 @@ async function handleCurrent(args: z.infer<typeof CurrentSchema>): Promise<objec
     return { actionType: 'current', scene: buildSceneView(scene) };
 }
 
-async function handleOutline(args: z.infer<typeof OutlineSchema>): Promise<object> {
-    const repo = new SceneRepository(ensureDb());
-    const scenes = repo.listAll(args.worldId);
-    const rows = scenes
+/** Spoiler-free roadmap rows for every scene in a world (narrative order). */
+function outlineRows(repo: SceneRepository, worldId: string) {
+    return repo.listAll(worldId)
         .map((scene, i) => sceneRoadmapRow(scene, i + 1))
         .sort((a, b) => a.order - b.order);
+}
+
+async function handleOutline(args: z.infer<typeof OutlineSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    const rows = outlineRows(repo, args.worldId);
     return {
         actionType: 'outline',
         success: true,
@@ -510,6 +522,79 @@ async function handleShowAsset(args: z.infer<typeof ShowAssetSchema>): Promise<o
     };
 }
 
+// PREMAD MODULES (list_modules / seed_module) — the four bundled premades
+// seed into the ACTIVE campaign DB through the CLI seeders' exact idempotent
+// code (seed<Module>IntoDb), inside this tool call's unit of work: the
+// seeder's atomic() joins the enclosing transaction, so a failed call rolls
+// the seed back with everything else.
+
+const MODULE_IDS = ['fort-caen', 'a-grave-mistake', 'skywrecked-heist', 'the-web-of-lies'] as const;
+
+interface PremadeModule {
+    id: typeof MODULE_IDS[number];
+    title: string;
+    partyHint: string;
+    sceneCount: number;
+    seed: (db: Database.Database, partySize: number) => Promise<{ worldId: string; sceneIds: string[] }>;
+}
+
+// sceneCount mirrors each bootstrap's scenes[] (pinned by the seeder count
+// gates + tests/docs/*-bootstrap.test.ts); partyHint condenses player_brief.party.
+const PREMades: PremadeModule[] = [
+    { id: 'fort-caen', title: 'Trouble At Fort Caen', partyHint: '2-4 PCs · newbie (party Spirit Core 1000)', sceneCount: 6, seed: (db, partySize) => seedFortCaenIntoDb(db, { partySize, log: false }) },
+    { id: 'a-grave-mistake', title: 'A Grave Mistake', partyHint: '4-5 PCs · beginner (up to four players per session)', sceneCount: 8, seed: (db, partySize) => seedAGraveMistakeIntoDb(db, { partySize, log: false }) },
+    { id: 'skywrecked-heist', title: 'Skywrecked Heist', partyHint: 'mid-to-high PCs (party Spirit Core 5000, danger C)', sceneCount: 7, seed: (db, partySize) => seedSkywreckedHeistIntoDb(db, { partySize, log: false }) },
+    { id: 'the-web-of-lies', title: 'The Web Of Lies', partyHint: 'beginner one-shot, 3-4h (party Spirit Core 1000, danger F)', sceneCount: 7, seed: (db, partySize) => seedTheWebOfLiesIntoDb(db, { partySize, log: false }) }
+];
+
+const ListModulesSchema = z.object({
+    action: z.literal('list_modules')
+});
+
+const SeedModuleSchema = z.object({
+    action: z.literal('seed_module'),
+    module: z.enum(MODULE_IDS).describe('Premade module id — list_modules returns the full menu'),
+    partySize: z.number().int().min(1).max(12).optional().default(4).describe('Party size for the module skill-encounter HP formulas and placeholder slots')
+});
+
+async function handleListModules(): Promise<object> {
+    return {
+        actionType: 'list_modules',
+        success: true,
+        modules: PREMades.map(({ id, title, partyHint, sceneCount }) => ({ id, title, partyHint, sceneCount })),
+        message: 'Premade modules — seed one with scene_manage action: "seed_module" (module id, optional partySize). Seeding runs into the ACTIVE campaign DB, is idempotent, and returns the disclosed Scene 1 plus a spoiler-free outline.'
+    };
+}
+
+async function handleSeedModule(args: z.infer<typeof SeedModuleSchema>): Promise<object> {
+    const db = ensureDb();
+    const premade = PREMades.find(m => m.id === args.module);
+    if (!premade) {
+        return {
+            error: true,
+            code: 'MODULE_NOT_FOUND',
+            message: `Unknown module "${args.module}".`,
+            suggestion: `Valid modules: ${MODULE_IDS.join(', ')} (scene_manage action: "list_modules").`
+        };
+    }
+    const summary = await premade.seed(db, args.partySize);
+    const repo = new SceneRepository(db);
+    const outline = outlineRows(repo, summary.worldId);
+    // Scene 1 is the disclosed starting scene: the seeders return sceneIds in
+    // narrative order and mark only it revealed at seed time.
+    const scene1 = summary.sceneIds[0] ? repo.findById(summary.sceneIds[0]) : null;
+    return {
+        actionType: 'seed_module',
+        success: true,
+        module: premade.id,
+        worldId: summary.worldId,
+        summary,
+        currentScene: scene1 ? buildSceneView(scene1) : null,
+        outline,
+        message: `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). currentScene is the disclosed Scene 1 — narrate it to the players; outline is the spoiler-free roadmap for every scene. Advance with reveal_scene and open sealed caches with reveal_secret. Re-running seed_module is idempotent.`
+    };
+}
+
 const definitions: Record<SceneAction, ActionDefinition> = {
     set: {
         schema: SetSchema,
@@ -564,6 +649,18 @@ const definitions: Record<SceneAction, ActionDefinition> = {
         handler: handleShowAsset,
         aliases: ['post_asset', 'show_image', 'post_image', 'display_asset'],
         description: 'Post a player-safe discordAsset payload ({ version, assetId, title, caption, kind, url?, localPath?, audience: "player" }) and mark the asset revealed. gm_only assets are refused; missing media returns a missingMedia notice with contextForLlm.'
+    },
+    list_modules: {
+        schema: ListModulesSchema,
+        handler: handleListModules,
+        aliases: ['modules', 'premades'],
+        description: 'Menu of the four premade modules ({ id, title, partyHint, sceneCount }) — seed one into the active campaign DB with seed_module.'
+    },
+    seed_module: {
+        schema: SeedModuleSchema,
+        handler: handleSeedModule,
+        aliases: ['load_module', 'start_module', 'init_module'],
+        description: 'Seed a premade module into the ACTIVE campaign DB (idempotent — safe to re-run; joins this call\'s unit of work). Returns worldId, the seed summary, the disclosed Scene 1 (currentScene), and a spoiler-free outline of every scene.'
     }
 };
 
@@ -622,11 +719,21 @@ export const SceneManageTool = {
   - 'get' one by id (raw)
   - 'current' to preview what a given character's next invoke will see
 
-Actions: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset
-Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret, assets/media→list_assets, post_asset/show_image→show_asset`,
+📦 PREMAD MODULES (run a bundled adventure — Fort Caen + 3 others):
+  - 'list_modules' → the four premades: { id, title, partyHint, sceneCount }.
+  - 'seed_module' → module id (+ optional partySize 1-12, default 4) runs the
+    module seeder INTO the active campaign DB (idempotent — safe to re-run)
+    and returns { worldId, summary, currentScene (the disclosed Scene 1),
+    outline (spoiler-free roadmap of every scene), message }.
+  - If the scene ledger is empty and players ask to play a premade module
+    (e.g., Fort Caen), call seed_module FIRST — do NOT spawn combat presets
+    directly.
+
+Actions: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset, list_modules, seed_module
+Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret, assets/media→list_assets, post_asset/show_image→show_asset, modules/premades→list_modules, load_module/start_module/init_module→seed_module`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
-        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset'),
+        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset, list_modules, seed_module'),
         worldId: z.string().optional(),
         sceneId: z.string().optional(),
         characterId: z.string().optional(),
@@ -640,7 +747,9 @@ Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/
         engineState: z.record(z.string(), z.any()).optional(),
         participants: z.array(z.string()).optional(),
         previousSceneId: z.string().optional(),
-        limit: z.number().optional()
+        limit: z.number().optional(),
+        module: z.string().optional(),
+        partySize: z.number().optional()
     })
 };
 
