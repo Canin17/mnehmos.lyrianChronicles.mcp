@@ -20,7 +20,9 @@
  * - Stateless customId `lyrian_map:<encounterId>:<action>` with a
  *   tail-based parse (colon-bearing encounter ids round-trip cleanly, the
  *   same trick as the sheet's parseSheetCustomId). Buttons: Refresh /
- *   New Map / Legend, all style 2 — NO Private Copy button.
+ *   Legend, all style 2 (BM-A5 dropped the New Map/regen button — the
+ *   regen_background TOOL action stays for the LLM) — NO Private Copy
+ *   button.
  * - Component rows pass assertUniqueDiscordCustomIds (Chunk P6,
  *   utils/discord-components.ts) before returning: a duplicate custom_id
  *   throws HERE instead of becoming a Discord 400 50035 at post time.
@@ -45,6 +47,9 @@
  *   AoE/aura/hazard/zone ground-effect markers (hex color + opacity +
  *   viewport-filtered {x,y} tiles — "x,y" string tiles normalize; an
  *   overlay with no tile left in the viewport is omitted, the props rule).
+ *   Also `turnOrder` — the visible token IDs in initiative order (the
+ *   tokens array's spoiler-safe set: concealed enemies + LAIR omitted) —
+ *   the BM-B6 mini-token turn strip source.
  */
 
 import {
@@ -61,8 +66,13 @@ import type { SizeCategory } from '../../schema/encounter.js';
 
 export const DISCORD_BATTLEMAP_CUSTOM_ID_PREFIX = 'lyrian_map';
 
-/** The three map BUTTON actions: re-render, regenerate the background, legend. */
-export const DISCORD_BATTLEMAP_ACTIONS = ['refresh', 'regen', 'legend'] as const;
+/**
+ * The map BUTTON actions: re-render + legend. BM-A5 dropped the New Map
+ * (regen) button from the rendered row — the combat_map regen_background
+ * TOOL action stays for the LLM — so 'regen' is no longer a customId
+ * action (encode throws, parse returns null).
+ */
+export const DISCORD_BATTLEMAP_ACTIONS = ['refresh', 'legend'] as const;
 
 /**
  * BM-A4: the token-inspector select-menu action. A custom_id action (the
@@ -371,7 +381,9 @@ export interface DiscordBattleMapPayload {
      * 2 = BM-A4: token-inspector select row above the buttons, hidden-NPC
      * healthBand (exact hp/maxHp/hpRatio optional), elevationFt.
      * 3 = BM-A5: overlays — viewport-filtered semi-transparent AoE/aura/
-     * hazard/zone ground-effect markers (id/label?/color/opacity/kind?/tiles).
+     * hazard/zone ground-effect markers (id/label?/color/opacity/kind?/tiles);
+     * visible turnOrder (BM-B6 turn strip); regen button dropped from the
+     * components row (Refresh + Legend only).
      */
     version: 3;
     encounterId: string;
@@ -379,6 +391,13 @@ export interface DiscordBattleMapPayload {
     status: DiscordBattleMapStatus;
     /** Present only when a VISIBLE participant holds the turn. */
     activeTokenId?: string;
+    /**
+     * BM-A5: the visible participant IDs in initiative order (the tokens
+     * array's spoiler-safe set — concealed enemies and the LAIR
+     * placeholder omitted) — the BM-B6 mini-token turn strip source.
+     * Present only when non-empty.
+     */
+    turnOrder?: string[];
     grid: DiscordBattleMapGrid;
     background: DiscordBattleMapBackground;
     terrain: DiscordBattleMapTerrain;
@@ -390,7 +409,8 @@ export interface DiscordBattleMapPayload {
     embed: DiscordBattleMapEmbed;
     /**
      * BM-A4: two action rows — the token-inspector select menu (row 0) ABOVE
-     * the Refresh / New Map / Legend buttons (row 1). Unique custom_ids.
+     * the Refresh / Legend buttons (row 1 — BM-A5 dropped the New Map
+     * button). Unique custom_ids.
      */
     components: DiscordBattleMapActionRow[];
 }
@@ -821,7 +841,6 @@ const BATTLEMAP_BUTTON_META: Record<
     { label: string; emoji: string }
 > = {
     refresh: { label: 'Refresh', emoji: '🔄' },
-    regen: { label: 'New Map', emoji: '🎨' },
     legend: { label: 'Legend', emoji: '📋' },
 };
 
@@ -938,6 +957,13 @@ export function buildDiscordBattleMapPayload(
     // BM-A5: viewport-filtered semi-transparent overlays.
     const overlays = buildOverlays(state, grid);
 
+    // BM-A5: the visible token IDs in initiative order for the consumer's
+    // mini-token turn strip — the LAIR placeholder and concealed enemies
+    // drop out via the visible-set membership check (LAIR is never a
+    // participant id), array order preserved.
+    const visibleIds = new Set(visible.map((p) => p.id));
+    const visibleTurnOrder = (state.turnOrder ?? []).filter((id) => visibleIds.has(id));
+
     const embed: DiscordBattleMapEmbed = {
         title: clamp(`⚔️ Battle Map — Round ${state.round}`, EMBED_TITLE_MAX),
         description: clamp(
@@ -976,5 +1002,6 @@ export function buildDiscordBattleMapPayload(
         components,
     };
     if (activeTokenId !== undefined) payload.activeTokenId = activeTokenId;
+    if (visibleTurnOrder.length > 0) payload.turnOrder = visibleTurnOrder;
     return payload;
 }

@@ -201,14 +201,14 @@ describe('combat_map discord battle map (BM-A3)', () => {
             expect(payload.grid.cellFeet).toBe(5);
             expect(payload.tokens.map((t: { id: string }) => t.id).sort()).toEqual(['goblin-1', 'hero-1']);
             expect(payload.embed.image.url).toBe('attachment://battlemap.png');
-            // BM-A4: row 0 = the token-inspector select menu, row 1 = buttons.
+            // BM-A4: row 0 = the token-inspector select menu, row 1 = buttons
+            // (BM-A5 dropped the New Map/regen button).
             expect(payload.components).toHaveLength(2);
             const inspector = payload.components[0].components[0];
             expect(inspector.type).toBe(3);
             expect(inspector.custom_id).toBe(`lyrian_map:${encounterId}:inspect`);
             expect(payload.components[1].components.map((b: { custom_id: string }) => b.custom_id)).toEqual([
                 `lyrian_map:${encounterId}:refresh`,
-                `lyrian_map:${encounterId}:regen`,
                 `lyrian_map:${encounterId}:legend`
             ]);
         });

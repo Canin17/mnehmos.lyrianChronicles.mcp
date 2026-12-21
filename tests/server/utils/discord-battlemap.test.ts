@@ -73,9 +73,10 @@ function tokenById(
 // ============================================================================
 
 describe('BM-A2: battle map customId', () => {
-    it('encodes lyrian_map customIds for all three actions', () => {
+    it('encodes lyrian_map customIds for the button actions', () => {
         expect(DISCORD_BATTLEMAP_CUSTOM_ID_PREFIX).toBe('lyrian_map');
-        expect(DISCORD_BATTLEMAP_ACTIONS).toEqual(['refresh', 'regen', 'legend']);
+        // BM-A5 dropped the New Map/regen button from the row.
+        expect(DISCORD_BATTLEMAP_ACTIONS).toEqual(['refresh', 'legend']);
         for (const action of DISCORD_BATTLEMAP_ACTIONS) {
             const id = encodeBattleMapCustomId('enc-1', action);
             expect(id).toBe(`lyrian_map:enc-1:${action}`);
@@ -114,7 +115,8 @@ describe('BM-A2: battle map customId', () => {
 
     it('guards the action vocabulary at encode time', () => {
         expect(isDiscordBattleMapAction('refresh')).toBe(true);
-        expect(isDiscordBattleMapAction('regen')).toBe(true);
+        // BM-A5 dropped the regen button — 'regen' left the vocabulary.
+        expect(isDiscordBattleMapAction('regen')).toBe(false);
         expect(isDiscordBattleMapAction('legend')).toBe(true);
         // BM-A4: the inspector select's action joins the vocabulary (it is
         // a custom_id action, NOT a button — the button row is unchanged).
@@ -472,7 +474,7 @@ describe('BM-A2: embed + components', () => {
         expect(expanded.embed.description).toContain('2×2');
     });
 
-    it('builds the inspector select row above 3 unique custom_id buttons, no Private Copy', () => {
+    it('builds the inspector select row above 2 unique custom_id buttons, no Private Copy', () => {
         const state = battleState([participant('a', 'Kinu', { position: { x: 0, y: 0 } })]);
         const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-1' });
         expect(payload.components).toHaveLength(2);
@@ -483,29 +485,27 @@ describe('BM-A2: embed + components', () => {
         expect(inspector.min_values).toBe(1);
         expect(inspector.max_values).toBe(1);
         expect(inspector.options.map((o) => o.value)).toEqual(['a']);
-        // Row 1: the three map buttons (BM-A2 shape unchanged).
+        // Row 1: the map buttons (BM-A5 dropped the New Map button).
         const buttons = payload.components[1].components as DiscordBattleMapButton[];
         expect(buttons.map((b) => b.custom_id)).toEqual([
             'lyrian_map:enc-1:refresh',
-            'lyrian_map:enc-1:regen',
             'lyrian_map:enc-1:legend',
         ]);
-        expect(new Set(buttons.map((b) => b.custom_id)).size).toBe(3);
+        expect(new Set(buttons.map((b) => b.custom_id)).size).toBe(2);
         // Chunk P6 validator: BOTH rows must pass uniqueness + budgets.
         expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
         const json = JSON.stringify(payload.components);
         expect(json).not.toMatch(/private/i);
         expect(json).not.toMatch(/copy/i);
-        expect(buttons.map((b) => b.style)).toEqual([2, 2, 2]);
-        expect(buttons.map((b) => b.emoji?.name)).toEqual(['🔄', '🎨', '📋']);
-        expect(buttons.map((b) => b.label)).toEqual(['Refresh', 'New Map', 'Legend']);
+        expect(buttons.map((b) => b.style)).toEqual([2, 2]);
+        expect(buttons.map((b) => b.emoji?.name)).toEqual(['🔄', '📋']);
+        expect(buttons.map((b) => b.label)).toEqual(['Refresh', 'Legend']);
     });
 
     it('keeps colon-bearing encounter ids unique through both rows', () => {
         const payload = buildDiscordBattleMapPayload(battleState(), { encounterId: 'enc:a:b' });
         expect(payload.components[1].components.map((b) => b.custom_id)).toEqual([
             'lyrian_map:enc:a:b:refresh',
-            'lyrian_map:enc:a:b:regen',
             'lyrian_map:enc:a:b:legend',
         ]);
         const inspector = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
@@ -749,11 +749,10 @@ describe('BM-A4: token inspector select menu', () => {
         expect(kinu.label).toBe('KI — Kinu (0,0 · 10/10 HP)');
         const goblin = select.options.find((o) => o.value === 'e');
         expect(goblin.label).toBe('GS — Goblin Scout (3,2 · Wounded)');
-        // Row 1 keeps the three buttons unchanged.
+        // Row 1 keeps the two buttons unchanged (BM-A5 dropped regen).
         const buttons = payload.components[1].components;
         expect(buttons.map((b) => b.custom_id)).toEqual([
             'lyrian_map:enc-1:refresh',
-            'lyrian_map:enc-1:regen',
             'lyrian_map:enc-1:legend',
         ]);
         expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
@@ -863,5 +862,20 @@ describe('BM-A5: battle map overlays', () => {
         expect(overlay).toEqual({ id: 'plain', color: '#22c55e', opacity: 0.8, tiles: [{ x: 10, y: 10 }] });
         expect('label' in overlay).toBe(false);
         expect('kind' in overlay).toBe(false);
+    });
+
+    it('emits turnOrder: visible token IDs in initiative order (concealed + LAIR omitted)', () => {
+        const state = battleState([
+            participant('a', 'Kinu'),
+            participant('e', 'Goblin Scout', { isEnemy: true }),
+            participant('h', 'Ambusher', { isEnemy: true, presenceConcealed: true }),
+        ], { turnOrder: ['e', 'a', 'h', 'LAIR'] });
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-1' });
+        // Initiative order preserved; the concealed enemy + LAIR drop out
+        // (LAIR is never a participant id, so the visible-set check owns it).
+        expect(payload.turnOrder).toEqual(['e', 'a']);
+        // Empty visible order -> the key is omitted (the activeTokenId rule).
+        const none = buildDiscordBattleMapPayload(battleState([], { turnOrder: [] }), { encounterId: 'enc-1' });
+        expect('turnOrder' in none).toBe(false);
     });
 });
