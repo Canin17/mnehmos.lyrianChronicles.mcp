@@ -18,8 +18,10 @@ import { randomUUID } from 'crypto';
 import { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
+import { resolveCombatEngine } from '../handlers/combat-handlers.js';
 import type Database from 'better-sqlite3';
 import {
     SkillProficiencySchema,
@@ -94,7 +96,7 @@ import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'export_character', 'import_character'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'export_character', 'import_character', 'set_token', 'clear_token'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -1747,6 +1749,142 @@ function computeLyrianSheetDerivedStats(character: Character | NPC) {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// BM-A4: CHARACTER TOKEN CRUD (set_token / clear_token)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const TokenVisualFieldSchema = z.enum(['tokenImageUrl', 'tokenColor', 'tokenLabel']);
+
+const SetTokenSchema = z.object({
+    action: z.literal('set_token'),
+    characterId: z.string().describe('Character whose token visuals to set'),
+    tokenImageUrl: z.string().nullable().optional()
+        .describe('Token image URL to set (pass null to clear just this field)'),
+    tokenColor: z.string().nullable().optional()
+        .describe('Token color to set (hex #RRGGBB; pass null to clear just this field)'),
+    tokenLabel: z.string().nullable().optional()
+        .describe('Short token label to set (1-4 chars; pass null to clear just this field)')
+});
+
+const ClearTokenSchema = z.object({
+    action: z.literal('clear_token'),
+    characterId: z.string().describe('Character whose token visuals to clear'),
+    fields: z.array(TokenVisualFieldSchema).optional()
+        .describe('Which token visual fields to clear (default: all three)')
+});
+
+type TokenVisualUpdate = Partial<Record<'tokenImageUrl' | 'tokenColor' | 'tokenLabel', string | null>>;
+
+/**
+ * BM-A4: write the token visual fields onto EVERY matching active encounter
+ * token (the established token->character match is the id): the live
+ * CombatManager engine state + the encounter row via saveState. The engine
+ * undo on rollback is registered for free by resolveCombatEngine's
+ * manager.get() inside the unit of work (the BM-A3 pattern). Returns the
+ * synced encounter ids.
+ */
+function syncTokenVisualsToActiveEncounters(
+    db: Database.Database,
+    characterId: string,
+    visuals: TokenVisualUpdate,
+    sessionId?: string,
+): string[] {
+    const synced: string[] = [];
+    for (const encounterId of findActiveEncounterIdsForCharacter(db, characterId)) {
+        const engine = resolveCombatEngine(encounterId, sessionId ?? 'unscoped');
+        const state = engine?.getState();
+        const participant = state?.participants.find(p => p.id === characterId);
+        if (!state || !participant) continue;
+        // CombatParticipant does not declare the BM-A1 visual fields —
+        // hydrated tokens carry them at runtime (the battle-map builder
+        // widens the same way). null clears; undefined drops the key.
+        const target = participant as unknown as Record<string, unknown>;
+        for (const [field, value] of Object.entries(visuals)) {
+            target[field] = value ?? undefined;
+        }
+        new EncounterRepository(db).saveState(encounterId, state);
+        synced.push(encounterId);
+    }
+    return synced;
+}
+
+async function handleSetToken(args: z.infer<typeof SetTokenSchema>, ctx?: SessionContext): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const character = characterRepo.findById(args.characterId);
+    if (!character) {
+        throw new Error(`Character ${args.characterId} not found`);
+    }
+
+    // Only the provided fields are touched (null clears a single field).
+    const visuals: TokenVisualUpdate = {};
+    if (args.tokenImageUrl !== undefined) visuals.tokenImageUrl = args.tokenImageUrl;
+    if (args.tokenColor !== undefined) visuals.tokenColor = args.tokenColor;
+    if (args.tokenLabel !== undefined) visuals.tokenLabel = args.tokenLabel;
+    if (Object.keys(visuals).length === 0) {
+        throw new Error('set_token requires at least one of tokenImageUrl / tokenColor / tokenLabel');
+    }
+
+    const updated = characterRepo.update(args.characterId, visuals);
+    if (!updated) {
+        throw new Error(`Failed to update token visuals for character ${args.characterId}`);
+    }
+
+    const syncedEncounters = syncTokenVisualsToActiveEncounters(db, args.characterId, visuals, ctx?.sessionId);
+    return {
+        actionType: 'set_token',
+        success: true,
+        characterId: args.characterId,
+        name: updated.name,
+        tokenVisuals: {
+            tokenImageUrl: updated.tokenImageUrl ?? null,
+            tokenColor: updated.tokenColor ?? null,
+            tokenLabel: updated.tokenLabel ?? null
+        },
+        syncedEncounters,
+        message: `Token visuals updated for ${updated.name}` +
+            (syncedEncounters.length > 0
+                ? ` and synced onto ${syncedEncounters.length} active encounter token(s) (${syncedEncounters.join(', ')}).`
+                : ' (no active encounter token to sync).')
+    };
+}
+
+async function handleClearToken(args: z.infer<typeof ClearTokenSchema>, ctx?: SessionContext): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const character = characterRepo.findById(args.characterId);
+    if (!character) {
+        throw new Error(`Character ${args.characterId} not found`);
+    }
+
+    // All three fields by default; `fields` narrows the clear.
+    const clearedFields = args.fields ?? ['tokenImageUrl', 'tokenColor', 'tokenLabel'];
+    const visuals: TokenVisualUpdate = {};
+    for (const field of clearedFields) visuals[field] = null;
+
+    const updated = characterRepo.update(args.characterId, visuals);
+    if (!updated) {
+        throw new Error(`Failed to clear token visuals for character ${args.characterId}`);
+    }
+
+    const syncedEncounters = syncTokenVisualsToActiveEncounters(db, args.characterId, visuals, ctx?.sessionId);
+    return {
+        actionType: 'clear_token',
+        success: true,
+        characterId: args.characterId,
+        name: updated.name,
+        clearedFields,
+        tokenVisuals: {
+            tokenImageUrl: updated.tokenImageUrl ?? null,
+            tokenColor: updated.tokenColor ?? null,
+            tokenLabel: updated.tokenLabel ?? null
+        },
+        syncedEncounters,
+        message: `Token visuals cleared for ${updated.name} (${clearedFields.join(', ')})` +
+            (syncedEncounters.length > 0
+                ? ` and cleared on ${syncedEncounters.length} active encounter token(s).`
+                : ' (no active encounter token to clear).')
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // DISCORD SHEET (read-only — Chunk A2 wires the A1 pure builder)
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -2145,6 +2283,18 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         aliases: ['modify', 'edit', 'set'],
         description: 'Update character properties'
     },
+    set_token: {
+        schema: SetTokenSchema,
+        handler: handleSetToken,
+        aliases: ['update_token', 'token_set'],
+        description: 'Set/edit the BM-A4 token visual fields (tokenImageUrl/tokenColor/tokenLabel) on a character AND sync them onto any matching active encounter token (CombatManager engine state + encounter row via saveState). Pass null to clear a single field. Aliases: update_token, token_set.'
+    },
+    clear_token: {
+        schema: ClearTokenSchema,
+        handler: handleClearToken,
+        aliases: ['delete_token', 'remove_token'],
+        description: 'Clear the token visual fields on a character (all three by default, or specific fields via `fields`) AND the matching active encounter tokens. Aliases: delete_token, remove_token.'
+    },
     list: {
         schema: ListSchema,
         handler: handleList,
@@ -2276,6 +2426,10 @@ export const CharacterManageTool = {
 ⚔️ FOR COMBAT:
 - Characters need HP, AP/RP, Evasion/Guard, and stats for combat participation
 - Use combat_manage to add characters to encounters
+
+🎨 TOKEN VISUALS (BM-A4):
+- set_token - Set/edit the Discord token visual fields (tokenImageUrl/tokenColor/tokenLabel) on a character AND sync them onto any matching active encounter token (engine state + encounter row). Pass null to clear a single field. Aliases: update_token, token_set.
+- clear_token - Clear the token visual fields (all three by default, or specific fields via \`fields\`) on the character AND the matching active encounter tokens. Aliases: delete_token, remove_token.
 
 📦 EQUIPMENT NOTE:
 - Starting-equipment auto-provisioning was removed with the SRD class data (P12.4)
@@ -2423,7 +2577,7 @@ export const CharacterManageTool = {
   cured / GM override) and clears the marker.
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, export/backup->export_character, import/restore->import_character`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, export/backup->export_character, import/restore->import_character, update_token/token_set->set_token, delete_token/remove_token->clear_token`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -2537,6 +2691,9 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         tokenImageUrl: z.string().nullable().optional(),
         tokenColor: z.string().nullable().optional(),
         tokenLabel: z.string().nullable().optional(),
+        // BM-A4: clear_token field selector — declared here for the same
+        // withSession stripping reason.
+        fields: z.array(TokenVisualFieldSchema).optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields
@@ -2553,8 +2710,10 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
     })
 };
 
-export async function handleCharacterManage(args: unknown, _ctx: SessionContext): Promise<McpResponse> {
-    const response = await router(args as Record<string, unknown>);
+export async function handleCharacterManage(args: unknown, ctx: SessionContext): Promise<McpResponse> {
+    // BM-A4: set_token/clear_token sync onto live encounter engines and need
+    // the session id (resolveCombatEngine) — every other handler ignores ctx.
+    const response = await router(args as Record<string, unknown>, ctx);
 
     // Parse the JSON response to add ASCII formatting
     try {
@@ -2685,6 +2844,22 @@ export async function handleCharacterManage(args: unknown, _ctx: SessionContext)
         } else if (action === 'delete' || action === 'remove') {
             output = RichFormatter.header('Character Deleted', '🗑️');
             output += `ID: ${data.characterId}\n`;
+        } else if (action === 'set_token' || action === 'update_token' || action === 'token_set') {
+            output = RichFormatter.header(`Token Visuals Set: ${data.name ?? data.characterId}`, '🎨');
+            output += RichFormatter.keyValue({
+                'Token image': data.tokenVisuals?.tokenImageUrl ?? '—',
+                'Token color': data.tokenVisuals?.tokenColor ?? '—',
+                'Token label': data.tokenVisuals?.tokenLabel ?? '—',
+                'Synced encounters': data.syncedEncounters?.length ? data.syncedEncounters.join(', ') : 'none'
+            });
+            output += RichFormatter.alert(data.message || 'Token visuals updated', 'success');
+        } else if (action === 'clear_token' || action === 'delete_token' || action === 'remove_token') {
+            output = RichFormatter.header(`Token Visuals Cleared: ${data.name ?? data.characterId}`, '🧹');
+            output += RichFormatter.keyValue({
+                'Cleared fields': data.clearedFields?.join(', ') ?? 'all',
+                'Synced encounters': data.syncedEncounters?.length ? data.syncedEncounters.join(', ') : 'none'
+            });
+            output += RichFormatter.alert(data.message || 'Token visuals cleared', 'success');
         } else if (action === 'add_xp' || action === 'xp') {
             if (data.expGained !== undefined) {
                 // Lyrian EXP gain (P4.5): EXP / Spirit Core / stored-EXP

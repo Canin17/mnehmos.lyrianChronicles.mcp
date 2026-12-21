@@ -33,6 +33,14 @@
  * - BM-A1 visual identity (tokenImageUrl/tokenColor/tokenLabel/
  *   ownerDiscordId) rides tokens from the hydrated token row and from
  *   `options.tokenVisuals` overrides (keyed by token id, override wins).
+ * - BM-A4 GM hide-NPC-info: with `options.hideNpcInfo` (the player-facing
+ *   combat_map views default it ON; the pure builder defaults false for
+ *   BM-A2 back-compat), enemies/NPCs without `revealStats` expose a
+ *   qualitative `healthBand` INSTEAD of exact hp/maxHp/hpRatio.
+ * - BM-A4 token inspector: a second action row ABOVE the buttons carries a
+ *   string select menu (`lyrian_map:<encounterId>:inspect`) listing up to
+ *   25 visible tokens — concealed enemies are never listed. `elevationFt`
+ *   rides tokens from position.z (non-zero) so consumers can badge flyers.
  */
 
 import {
@@ -49,13 +57,23 @@ import type { SizeCategory } from '../../schema/encounter.js';
 
 export const DISCORD_BATTLEMAP_CUSTOM_ID_PREFIX = 'lyrian_map';
 
-/** The three map actions: re-render, regenerate the background, legend. */
+/** The three map BUTTON actions: re-render, regenerate the background, legend. */
 export const DISCORD_BATTLEMAP_ACTIONS = ['refresh', 'regen', 'legend'] as const;
 
-export type DiscordBattleMapAction = (typeof DISCORD_BATTLEMAP_ACTIONS)[number];
+/**
+ * BM-A4: the token-inspector select-menu action. A custom_id action (the
+ * select's interaction), NOT a button — the button row still maps over
+ * DISCORD_BATTLEMAP_ACTIONS only.
+ */
+export const DISCORD_BATTLEMAP_INSPECT_ACTION = 'inspect';
+
+export type DiscordBattleMapAction =
+    | (typeof DISCORD_BATTLEMAP_ACTIONS)[number]
+    | typeof DISCORD_BATTLEMAP_INSPECT_ACTION;
 
 export function isDiscordBattleMapAction(value: string): value is DiscordBattleMapAction {
-    return (DISCORD_BATTLEMAP_ACTIONS as readonly string[]).includes(value);
+    return (DISCORD_BATTLEMAP_ACTIONS as readonly string[]).includes(value)
+        || value === DISCORD_BATTLEMAP_INSPECT_ACTION;
 }
 
 export interface DiscordBattleMapCustomId {
@@ -174,6 +192,14 @@ export interface DiscordBattleMapOptions {
     showLegend?: boolean;
     /** Per-token BM-A1 visual overrides keyed by token id; overrides win. */
     tokenVisuals?: Record<string, DiscordBattleMapTokenVisual>;
+    /**
+     * BM-A4 GM hide-NPC-info: when true, enemies/NPCs without `revealStats`
+     * expose a qualitative `healthBand` INSTEAD of exact hp/maxHp/hpRatio
+     * (PCs always show exact HP). The pure builder defaults false (BM-A2
+     * contract back-compat); the player-facing combat_map views (discord_map
+     * / inspect_token) default it ON.
+     */
+    hideNpcInfo?: boolean;
 }
 
 // ============================================================================
@@ -230,6 +256,24 @@ export interface DiscordBattleMapProp {
 
 export type DiscordBattleMapFaction = 'pc' | 'enemy' | 'boss' | 'npc';
 
+/** BM-A4: qualitative health vocabulary (the GM hide-NPC-info disclosure). */
+export type DiscordBattleMapHealthBand = 'Healthy' | 'Wounded' | 'Bloodied' | 'Critical' | 'Downed';
+
+/**
+ * Qualitative health band from exact hit points. Thresholds are an engine
+ * choice — the Lyrian rulebook carries no named bloodied/wounded bands:
+ * Downed at hp <= 0, Critical <= 25%, Bloodied <= 50%, Wounded <= 75%,
+ * otherwise Healthy.
+ */
+export function computeHealthBand(hp: number, maxHp: number): DiscordBattleMapHealthBand {
+    if (hp <= 0) return 'Downed';
+    const ratio = maxHp > 0 ? hp / maxHp : 1;
+    if (ratio <= 0.25) return 'Critical';
+    if (ratio <= 0.5) return 'Bloodied';
+    if (ratio <= 0.75) return 'Wounded';
+    return 'Healthy';
+}
+
 export interface DiscordBattleMapToken {
     id: string;
     name: string;
@@ -240,12 +284,20 @@ export interface DiscordBattleMapToken {
     y: number;
     /** Grid squares per side (tiny/small/medium 1, large 2, huge 3, gargantuan 4). */
     sizeSquares: 1 | 2 | 3 | 4;
-    hp: number;
-    maxHp: number;
-    hpRatio: number;
+    /** BM-A4: exact HP — OMITTED for hidden NPCs/enemies (healthBand replaces it). */
+    hp?: number;
+    maxHp?: number;
+    hpRatio?: number;
+    /**
+     * BM-A4: qualitative health — present INSTEAD of exact hp/maxHp/hpRatio
+     * for hidden NPCs/enemies (hideNpcInfo && faction !== 'pc' && !revealStats).
+     */
+    healthBand?: DiscordBattleMapHealthBand;
     isDowned: boolean;
     isActiveTurn: boolean;
     conditions: string[];
+    /** BM-A4: token.position.z when non-zero — consumers badge flyers (↑15ft). */
+    elevationFt?: number;
     tokenImageUrl?: string;
     ownerDiscordId?: string;
     tokenColor?: string;
@@ -269,15 +321,36 @@ export interface DiscordBattleMapButton {
     custom_id: string;
 }
 
+export interface DiscordBattleMapSelectOption {
+    /** ≤100 chars: `${shortLabel} — ${name} (${x},${y} · ${health})`. */
+    label: string;
+    /** The token id the inspector resolves. */
+    value: string;
+}
+
+/** BM-A4: the token-inspector string select (ComponentType 3). */
+export interface DiscordBattleMapSelectMenu {
+    type: 3;
+    custom_id: string;
+    placeholder?: string;
+    min_values?: number;
+    max_values?: number;
+    options: DiscordBattleMapSelectOption[];
+}
+
 export interface DiscordBattleMapActionRow {
     /** ComponentType.ACTION_ROW. */
     type: 1;
-    components: DiscordBattleMapButton[];
+    components: Array<DiscordBattleMapButton | DiscordBattleMapSelectMenu>;
 }
 
 export interface DiscordBattleMapPayload {
-    /** Payload contract version — bump when the shape changes. */
-    version: 1;
+    /**
+     * Payload contract version — bump when the shape changes.
+     * 2 = BM-A4: token-inspector select row above the buttons, hidden-NPC
+     * healthBand (exact hp/maxHp/hpRatio optional), elevationFt.
+     */
+    version: 2;
     encounterId: string;
     round: number;
     status: DiscordBattleMapStatus;
@@ -290,7 +363,10 @@ export interface DiscordBattleMapPayload {
     /** Spoiler-safe: concealed enemies are omitted. */
     tokens: DiscordBattleMapToken[];
     embed: DiscordBattleMapEmbed;
-    /** One action row: Refresh / New Map / Legend — unique custom_ids. */
+    /**
+     * BM-A4: two action rows — the token-inspector select menu (row 0) ABOVE
+     * the Refresh / New Map / Legend buttons (row 1). Unique custom_ids.
+     */
     components: DiscordBattleMapActionRow[];
 }
 // ============================================================================
@@ -543,7 +619,7 @@ function computeShortLabels(
  * units are NPCs (spawn-manage sets isEnemy false for allies, and unitTier
  * carries the stat band); everything else is a PC.
  */
-function tokenFaction(p: DiscordBattleMapParticipant): DiscordBattleMapFaction {
+export function tokenFaction(p: DiscordBattleMapParticipant): DiscordBattleMapFaction {
     if (p.unitTier === 'boss') return 'boss';
     if (p.isEnemy) return 'enemy';
     if (p.unitTier === 'heroic' || p.unitTier === 'grunt') return 'npc';
@@ -555,6 +631,99 @@ function resolveActiveTokenId(state: DiscordBattleMapState): string | undefined 
     const id = state.turnOrder?.[state.currentTurnIndex];
     if (!id || id === 'LAIR') return undefined;
     return state.participants.some((p) => p.id === id) ? id : undefined;
+}
+
+/**
+ * SPOILER SAFETY predicate (RB L818): a concealed enemy never reaches the
+ * payload — not tokens, not the legend, not the turn indicator, not the
+ * inspector select menu.
+ */
+function isConcealedEnemy(p: DiscordBattleMapParticipant): boolean {
+    return p.isEnemy === true && p.presenceConcealed === true;
+}
+
+/**
+ * Merge BM-A1 visual overrides over a participant set (override wins per
+ * field). Extracted so the BM-A4 inspect path labels the SAME merged set
+ * the map renders from (a tokenLabel override disambiguates there too).
+ */
+function mergeVisualOverrides(
+    participants: DiscordBattleMapParticipant[],
+    tokenVisuals?: Record<string, DiscordBattleMapTokenVisual>,
+): DiscordBattleMapParticipant[] {
+    return participants.map((p) => {
+        const override = tokenVisuals?.[p.id];
+        if (!override) return p;
+        const copy: DiscordBattleMapParticipant = { ...p };
+        if (override.tokenImageUrl !== undefined) copy.tokenImageUrl = override.tokenImageUrl;
+        if (override.tokenColor !== undefined) copy.tokenColor = override.tokenColor;
+        if (override.tokenLabel !== undefined) copy.tokenLabel = override.tokenLabel;
+        if (override.ownerDiscordId !== undefined) copy.ownerDiscordId = override.ownerDiscordId;
+        return copy;
+    });
+}
+
+/**
+ * BM-A4: short labels for EVERY participant — the map's disambiguated labels
+ * for visible tokens (the exact payload pipeline), plus base labels
+ * (tokenLabel > initials) for concealed tokens, which the map omits but
+ * inspect_token resolves by explicit id. Concealed tokens keep their base
+ * label so the visible pool's numbering never shifts.
+ */
+export function computeDiscordShortLabels(
+    state: DiscordBattleMapState,
+    options: { tokenVisuals?: Record<string, DiscordBattleMapTokenVisual> } = {},
+): Map<string, string> {
+    const visible = state.participants.filter((p) => !isConcealedEnemy(p));
+    const labels = computeShortLabels(mergeVisualOverrides(visible, options.tokenVisuals));
+    for (const p of state.participants) {
+        if (!labels.has(p.id)) {
+            labels.set(p.id, p.tokenLabel?.trim() || initialsOf(p.name));
+        }
+    }
+    return labels;
+}
+
+/** BM-A4: cover tier strength for the "best cover on the square" resolution. */
+const COVER_STRENGTH: Record<DiscordBattleMapCoverTier, number> = {
+    none: 0, low: 1, half: 1, high: 2, three_quarter: 2, full: 3,
+};
+
+/** P12.4: legacy 5e cover tiers normalize onto the Lyrian union. */
+function normalizeCoverTier(tier: DiscordBattleMapCoverTier): DiscordBattleMapCoverTier {
+    if (tier === 'half') return 'low';
+    if (tier === 'three_quarter') return 'high';
+    return tier;
+}
+
+/**
+ * BM-A4: the cover a token ENJOYS — the strongest prop cover tier on the
+ * token's exact square (legacy half/three_quarter normalize to low/high,
+ * the P12.4 union). No props on the square: 'none'.
+ */
+export function resolveDiscordCover(
+    state: DiscordBattleMapState,
+    x: number,
+    y: number,
+): DiscordBattleMapCoverTier {
+    let best: DiscordBattleMapCoverTier = 'none';
+    let bestStrength = 0;
+    for (const prop of state.props ?? []) {
+        const coord = parseCoordPair(prop.position);
+        if (!coord || coord.x !== x || coord.y !== y) continue;
+        const tier = prop.cover ?? 'none';
+        const strength = COVER_STRENGTH[tier] ?? 0;
+        if (strength > bestStrength) {
+            bestStrength = strength;
+            best = normalizeCoverTier(tier);
+        }
+    }
+    return best;
+}
+
+/** BM-A4: hidden tokens expose the band; visible ones exact hp/maxHp. */
+function healthText(token: DiscordBattleMapToken): string {
+    return token.healthBand ?? `${token.hp ?? 0}/${token.maxHp ?? 0} HP`;
 }
 
 function buildDescription(
@@ -578,11 +747,11 @@ function buildDescription(
                 : '';
             lines.push(
                 `\`${token.shortLabel}\` **${token.name}** [${token.faction}] — ` +
-                    `${token.hp}/${token.maxHp} HP · ${token.sizeSquares}×${token.sizeSquares}` +
+                    `${healthText(token)} · ${token.sizeSquares}×${token.sizeSquares}` +
                     `${token.isDowned ? ' · DOWNED' : ''}${conditions}`,
             );
         } else {
-            lines.push(`\`${token.shortLabel}\` ${token.name} — ${token.hp}/${token.maxHp} HP`);
+            lines.push(`\`${token.shortLabel}\` ${token.name} — ${healthText(token)}`);
         }
     }
     if (tokens.length === 0) lines.push('_No visible combatants._');
@@ -590,7 +759,7 @@ function buildDescription(
 }
 
 const BATTLEMAP_BUTTON_META: Record<
-    DiscordBattleMapAction,
+    (typeof DISCORD_BATTLEMAP_ACTIONS)[number],
     { label: string; emoji: string }
 > = {
     refresh: { label: 'Refresh', emoji: '🔄' },
@@ -598,7 +767,37 @@ const BATTLEMAP_BUTTON_META: Record<
     legend: { label: 'Legend', emoji: '📋' },
 };
 
-function buildComponents(encounterId: string): DiscordBattleMapActionRow[] {
+const BATTLEMAP_INSPECT_PLACEHOLDER = 'Inspect a token…';
+/** Discord select-option label cap. */
+const SELECT_OPTION_LABEL_MAX = 100;
+
+function buildComponents(
+    encounterId: string,
+    tokens: DiscordBattleMapToken[],
+): DiscordBattleMapActionRow[] {
+    // BM-A4 row 0: the token-inspector string select — up to 25 VISIBLE
+    // tokens (concealed enemies are already out of `tokens`), each option
+    // valued with the token id so the interaction resolves it. The health
+    // slot follows hideNpcInfo: hidden tokens show the band, never exact HP.
+    const options = tokens.slice(0, DISCORD_COMPONENT_LIMITS.selectOptions).map((token) => ({
+        label: clamp(
+            `${token.shortLabel} — ${token.name} (${token.x},${token.y} · ${healthText(token)})`,
+            SELECT_OPTION_LABEL_MAX,
+        ),
+        value: token.id,
+    }));
+    const inspectorRow: DiscordBattleMapActionRow = {
+        type: 1,
+        components: [{
+            type: 3,
+            custom_id: encodeBattleMapCustomId(encounterId, DISCORD_BATTLEMAP_INSPECT_ACTION),
+            placeholder: BATTLEMAP_INSPECT_PLACEHOLDER,
+            min_values: 1,
+            max_values: 1,
+            options,
+        }],
+    };
+    // Row 1: the three map buttons (BM-A2 shape unchanged).
     const components: DiscordBattleMapButton[] = DISCORD_BATTLEMAP_ACTIONS.map((action) => ({
         type: 2,
         style: 2,
@@ -606,7 +805,7 @@ function buildComponents(encounterId: string): DiscordBattleMapActionRow[] {
         emoji: { name: BATTLEMAP_BUTTON_META[action].emoji },
         custom_id: encodeBattleMapCustomId(encounterId, action),
     }));
-    return [{ type: 1, components }];
+    return [inspectorRow, { type: 1, components }];
 }
 
 // ============================================================================
@@ -619,7 +818,9 @@ function buildComponents(encounterId: string): DiscordBattleMapActionRow[] {
  * DB, no I/O. `options.encounterId` is required in practice (CombatState
  * does not carry the encounter id); `options.tokenVisuals` layers the BM-A1
  * character visual overrides (keyed by token id) over the hydrated token
- * rows before label computation, so a tokenLabel override disambiguates.
+ * rows before label computation, so a tokenLabel override disambiguates;
+ * `options.hideNpcInfo` swaps exact NPC/enemy HP for qualitative health
+ * bands (BM-A4 — the player-facing views default it ON).
  */
 export function buildDiscordBattleMapPayload(
     state: DiscordBattleMapState,
@@ -628,6 +829,9 @@ export function buildDiscordBattleMapPayload(
     const encounterId = options.encounterId ?? '';
     const status: DiscordBattleMapStatus = options.status ?? 'active';
     const showLegend = options.showLegend ?? false;
+    // BM-A4: the pure builder defaults false (BM-A2 back-compat); the
+    // player-facing combat_map views pass hideNpcInfo: true by default.
+    const hideNpcInfo = options.hideNpcInfo ?? false;
 
     const activeTokenId = resolveActiveTokenId(state);
     const grid = computeGrid(state);
@@ -635,42 +839,36 @@ export function buildDiscordBattleMapPayload(
 
     // SPOILER SAFETY: concealed enemies (Presence Concealment, RB L818)
     // never reach the payload — not the tokens array (the PNG source), not
-    // the legend, not the turn indicator.
-    const visible = state.participants.filter(
-        (p) => !(p.isEnemy === true && p.presenceConcealed === true),
-    );
+    // the legend, not the turn indicator, not the inspector select menu.
+    const visible = state.participants.filter((p) => !isConcealedEnemy(p));
     // Merge BM-A1 visual overrides BEFORE label computation so a
     // tokenLabel override disambiguates like an explicit token label.
-    const merged = visible.map((p) => {
-        const override = options.tokenVisuals?.[p.id];
-        if (!override) return p;
-        const copy: DiscordBattleMapParticipant = { ...p };
-        if (override.tokenImageUrl !== undefined) copy.tokenImageUrl = override.tokenImageUrl;
-        if (override.tokenColor !== undefined) copy.tokenColor = override.tokenColor;
-        if (override.tokenLabel !== undefined) copy.tokenLabel = override.tokenLabel;
-        if (override.ownerDiscordId !== undefined) copy.ownerDiscordId = override.ownerDiscordId;
-        return copy;
-    });
+    const merged = mergeVisualOverrides(visible, options.tokenVisuals);
 
     const labels = computeShortLabels(merged);
     const tokens: DiscordBattleMapToken[] = merged.map((p) => {
         const hp = p.hp;
         const maxHp = p.maxHp;
+        const faction = tokenFaction(p);
         const token: DiscordBattleMapToken = {
             id: p.id,
             name: p.name,
             shortLabel: labels.get(p.id) ?? '??',
-            faction: tokenFaction(p),
+            faction,
             x: p.position?.x ?? 0,
             y: p.position?.y ?? 0,
             sizeSquares: SIZE_SQUARES[p.size ?? 'medium'],
-            hp,
-            maxHp,
-            hpRatio: maxHp > 0 ? hp / maxHp : hp > 0 ? 1 : 0,
+            // BM-A4: hidden NPCs/enemies expose the qualitative band INSTEAD
+            // of the exact numbers; PCs (and revealStats tokens) keep them.
+            ...(hideNpcInfo && faction !== 'pc' && p.revealStats !== true
+                ? { healthBand: computeHealthBand(hp, maxHp) }
+                : { hp, maxHp, hpRatio: maxHp > 0 ? hp / maxHp : hp > 0 ? 1 : 0 }),
             isDowned: hp <= 0,
             isActiveTurn: p.id === activeTokenId,
             conditions: (p.conditions ?? []).map((condition) => condition.type),
         };
+        // BM-A4: elevation badge source — position.z when non-zero.
+        if (p.position?.z) token.elevationFt = p.position.z;
         if (p.tokenImageUrl !== undefined) token.tokenImageUrl = p.tokenImageUrl;
         if (p.ownerDiscordId !== undefined) token.ownerDiscordId = p.ownerDiscordId;
         if (p.tokenColor !== undefined) token.tokenColor = p.tokenColor;
@@ -697,13 +895,14 @@ export function buildDiscordBattleMapPayload(
         },
     };
 
-    // Chunk P6: three unique custom_ids — a collision would be a Discord
-    // 400 50035 at post time; fail here with the offender named.
-    const components = buildComponents(encounterId);
+    // Chunk P6: unique custom_ids across BOTH rows (the inspector select +
+    // the three buttons) — a collision would be a Discord 400 50035 at post
+    // time; fail here with the offender named.
+    const components = buildComponents(encounterId, tokens);
     assertUniqueDiscordCustomIds(components);
 
     const payload: DiscordBattleMapPayload = {
-        version: 1,
+        version: 2,
         encounterId,
         round: state.round,
         status,

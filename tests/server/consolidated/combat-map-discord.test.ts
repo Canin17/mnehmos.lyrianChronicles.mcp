@@ -193,13 +193,19 @@ describe('combat_map discord battle map (BM-A3)', () => {
             expect(result.content[0].text).toContain('<!-- COMBAT_MAP_JSON');
 
             const payload = data.discordBattleMap;
-            expect(payload.version).toBe(1);
+            // BM-A4 bumped the contract to 2 (token-inspector row +
+            // healthBand + elevationFt); the test pins the CURRENT version.
+            expect(payload.version).toBe(2);
             expect(payload.encounterId).toBe(encounterId);
             expect(payload.grid.cellFeet).toBe(5);
             expect(payload.tokens.map((t: { id: string }) => t.id).sort()).toEqual(['goblin-1', 'hero-1']);
             expect(payload.embed.image.url).toBe('attachment://battlemap.png');
-            expect(payload.components).toHaveLength(1);
-            expect(payload.components[0].components.map((b: { custom_id: string }) => b.custom_id)).toEqual([
+            // BM-A4: row 0 = the token-inspector select menu, row 1 = buttons.
+            expect(payload.components).toHaveLength(2);
+            const inspector = payload.components[0].components[0];
+            expect(inspector.type).toBe(3);
+            expect(inspector.custom_id).toBe(`lyrian_map:${encounterId}:inspect`);
+            expect(payload.components[1].components.map((b: { custom_id: string }) => b.custom_id)).toEqual([
                 `lyrian_map:${encounterId}:refresh`,
                 `lyrian_map:${encounterId}:regen`,
                 `lyrian_map:${encounterId}:legend`

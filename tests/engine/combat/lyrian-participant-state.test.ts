@@ -86,7 +86,9 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     injuries: ['laceration', 'head'],
     hasLacerationInjury: true,
     spentAllApThisTurn: true,
-    presenceConcealed: true
+    presenceConcealed: true,
+    // BM-A4 — the GM disclosure flag round-trips like every declared key.
+    revealStats: true
 };
 
 function baseToken(id: string, name: string) {
@@ -190,6 +192,8 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.hasLacerationInjury).toBe(false);
         expect(p.spentAllApThisTurn).toBe(false);
         expect(p.presenceConcealed).toBe(false);
+        // BM-A4 static default.
+        expect(p.revealStats).toBe(false);
         // P6.2 static defaults.
         expect(p.armorInitPenalty).toBe(0);
         expect(p.isSurprised).toBe(false);
@@ -217,7 +221,9 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
             injuries: ['laceration'],
             hasLacerationInjury: true,
             spentAllApThisTurn: true,
-            presenceConcealed: true
+            presenceConcealed: true,
+            // BM-A4 — the GM disclosure flag wins over its default too.
+            revealStats: true
         });
         expect(p.ap).toBe(1);
         expect(p.maxAp).toBe(3);
@@ -249,6 +255,7 @@ describe('lyrianParticipantDefaults — canon defaults (P6.1)', () => {
         expect(p.hasLacerationInjury).toBe(true);
         expect(p.spentAllApThisTurn).toBe(true);
         expect(p.presenceConcealed).toBe(true);
+        expect(p.revealStats).toBe(true);
     });
 
     it('is idempotent', () => {

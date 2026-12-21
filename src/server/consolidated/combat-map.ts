@@ -25,13 +25,19 @@ import { extractResultData } from './response-utils.js';
 import { getDb } from '../../storage/index.js';
 import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { SecretRepository } from '../../storage/repos/secret.repo.js';
 import { SceneRepository, getDisclosure, type Scene } from '../../storage/repos/scene.repo.js';
 import { RegionRepository } from '../../storage/repos/region.repo.js';
 import { ModuleAssetSchema, type ModuleAsset } from '../../schema/module-asset.js';
+import type { Character, NPC } from '../../schema/character.js';
 import type { CombatState } from '../../engine/combat/engine.js';
 import type { EncounterMapBackground } from '../../schema/encounter.js';
 import {
     buildDiscordBattleMapPayload,
+    computeDiscordShortLabels,
+    computeHealthBand,
+    resolveDiscordCover,
+    tokenFaction,
     type DiscordBattleMapPayload,
     type DiscordBattleMapStatus,
     type DiscordBattleMapTokenVisual
@@ -41,7 +47,7 @@ import {
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['render', 'aoe', 'update_terrain', 'place_prop', 'measure', 'generate_patch', 'generate_pattern', 'discord_map', 'set_background', 'regen_background'] as const;
+const ACTIONS = ['render', 'aoe', 'update_terrain', 'place_prop', 'measure', 'generate_patch', 'generate_pattern', 'discord_map', 'set_background', 'regen_background', 'inspect_token'] as const;
 type CombatMapAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -159,6 +165,8 @@ const DiscordMapSchema = z.object({
     encounterId: z.string(),
     showLegend: z.boolean().default(true)
         .describe('Expanded embed legend (faction/size/conditions/DOWNED) — default true'),
+    hideNpcInfo: z.boolean().optional()
+        .describe('BM-A4: hide exact HP of enemies/NPCs behind qualitative health bands (Healthy/Wounded/Bloodied/Critical/Downed) on player-facing views — default true; per-token revealStats overrides'),
     sceneId: z.string().optional()
         .describe('Scene whose player-safe battle_map asset seeds the background when the encounter has none (default: the active revealed scene of the encounter world)')
 });
@@ -179,6 +187,19 @@ const RegenBackgroundSchema = z.object({
     action: z.literal('regen_background'),
     encounterId: z.string(),
     ...BackgroundGenFields
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BM-A4: TOKEN INSPECTOR (inspect_token)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const InspectTokenSchema = z.object({
+    action: z.literal('inspect_token'),
+    encounterId: z.string(),
+    tokenId: z.string()
+        .describe('Token (participant) id to inspect — the select-menu option value'),
+    hideNpcInfo: z.boolean().optional()
+        .describe('BM-A4: hide exact NPC/enemy stats behind the qualitative health band — default true; per-token revealStats overrides')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -300,7 +321,11 @@ function inferBattleMapPrompt(encounterId: string, state: CombatState, scene: Sc
 function buildMapPayload(
     state: CombatState,
     encounterId: string,
-    options: { showLegend?: boolean; tokenVisuals?: Record<string, DiscordBattleMapTokenVisual> } = {}
+    options: {
+        showLegend?: boolean;
+        tokenVisuals?: Record<string, DiscordBattleMapTokenVisual>;
+        hideNpcInfo?: boolean;
+    } = {}
 ): DiscordBattleMapPayload {
     const rowStatus = new EncounterRepository(getDb()).findById(encounterId)?.status;
     const status: DiscordBattleMapStatus =
@@ -309,7 +334,10 @@ function buildMapPayload(
         encounterId,
         status,
         showLegend: options.showLegend ?? true,
-        tokenVisuals: options.tokenVisuals
+        tokenVisuals: options.tokenVisuals,
+        // BM-A4: player-facing views hide NPC/enemy exact HP behind the
+        // qualitative band by default (the pure builder defaults false).
+        hideNpcInfo: options.hideNpcInfo ?? true
     });
 }
 
@@ -356,7 +384,8 @@ async function handleDiscordMapAction(
 
     const discordBattleMap = buildMapPayload(state, params.encounterId, {
         showLegend: params.showLegend,
-        tokenVisuals
+        tokenVisuals,
+        hideNpcInfo: params.hideNpcInfo
     });
 
     return {
@@ -440,6 +469,114 @@ async function handleRegenBackgroundAction(
         version: mapBackground.version,
         message: `Battle-map background regenerated — generated v${mapBackground.version} for encounter ${params.encounterId} (tokens/terrain untouched; stale module url cleared). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the new background — post it to Discord.`,
         discordBattleMap
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// BM-A4: TOKEN INSPECTOR HANDLER
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * BM-A4 GM notes for a token: the character's behavior notes (NPCSchema —
+ * the GM-facing behavior directive) + the DM notes of the secrets linked to
+ * it (secrets.notes is the engine's DM-notes store). Empty -> undefined
+ * (the field is omitted from the card).
+ */
+function collectTokenGmNotes(
+    tokenId: string,
+    character: Character | NPC | null,
+): string | undefined {
+    const parts: string[] = [];
+    if (character && 'behavior' in character && character.behavior?.trim()) {
+        parts.push(character.behavior.trim());
+    }
+    for (const secret of new SecretRepository(getDb()).find({ linkedEntityId: tokenId })) {
+        if (secret.notes?.trim()) parts.push(secret.notes.trim());
+    }
+    return parts.length > 0 ? parts.join(' | ') : undefined;
+}
+
+/**
+ * BM-A4 read-only token inspector — the select-menu pick (or any token id).
+ * Labels/factions run through the SAME builder pipeline the map renders
+ * from (computeDiscordShortLabels + tokenFaction), so the card matches the
+ * map the players see. Hidden (NPC/enemy + hideNpcInfo + !revealStats):
+ * token_card with the qualitative band — NO exact HP/AC/Evasion/Guard/notes.
+ * PCs and revealed tokens: the full card (characterId + kind
+ * 'character_sheet' when a character row matches the token id).
+ */
+async function handleInspectTokenAction(
+    params: z.infer<typeof InspectTokenSchema>,
+    ctx: SessionContext
+): Promise<object> {
+    const state = loadCombatStateForMap(params.encounterId, ctx);
+    const participant = state.participants.find(p => p.id === params.tokenId);
+    if (!participant) {
+        throw new Error(`Token ${params.tokenId} not found in encounter ${params.encounterId}.`);
+    }
+
+    const labels = computeDiscordShortLabels(state, { tokenVisuals: collectTokenVisuals(state) });
+    const faction = tokenFaction(participant);
+    const position = participant.position ?? { x: 0, y: 0 };
+    const gridCoord = `${position.x},${position.y}`;
+    const conditions = (participant.conditions ?? []).map(condition => condition.type);
+    const elevationFt = position.z ? position.z : undefined;
+    const shortLabel = labels.get(participant.id) ?? '??';
+
+    // Hidden = NPC/enemy side + hideNpcInfo on + not GM-revealed. PCs always
+    // show exact stats.
+    const hidden = (params.hideNpcInfo ?? true) && faction !== 'pc' && participant.revealStats !== true;
+
+    const character = new CharacterRepository(getDb()).findById(participant.id);
+
+    if (hidden) {
+        const healthBand = computeHealthBand(participant.hp, participant.maxHp);
+        return {
+            actionType: 'inspect_token',
+            success: true,
+            encounterId: params.encounterId,
+            tokenId: participant.id,
+            kind: 'token_card',
+            hiddenStats: true,
+            name: participant.name,
+            shortLabel,
+            position,
+            gridCoord,
+            faction,
+            healthBand,
+            conditions,
+            ...(elevationFt !== undefined ? { elevationFt } : {}),
+            message: `Token ${participant.id} (${participant.name}) — hidden NPC info: ${healthBand}. Set revealStats on the token or pass hideNpcInfo: false for exact stats.`
+        };
+    }
+
+    // Revealed/PC card: exact HP + defensive stats + cover on the square +
+    // GM notes. `ac` is a legacy 5e runtime field (TokenSchema) — the
+    // engine participant does not declare it, same widening as BM-A1.
+    const notes = collectTokenGmNotes(participant.id, character);
+    const ac = (participant as { ac?: number }).ac;
+    return {
+        actionType: 'inspect_token',
+        success: true,
+        encounterId: params.encounterId,
+        tokenId: participant.id,
+        kind: character ? 'character_sheet' : 'token_card',
+        ...(character ? { characterId: character.id } : {}),
+        name: participant.name,
+        shortLabel,
+        position,
+        gridCoord,
+        faction,
+        hp: participant.hp,
+        maxHp: participant.maxHp,
+        ...(ac !== undefined ? { ac } : {}),
+        ...(participant.evasion !== undefined ? { evasion: participant.evasion } : {}),
+        ...(participant.guard !== undefined ? { guard: participant.guard } : {}),
+        conditions,
+        cover: resolveDiscordCover(state, position.x, position.y),
+        ...(elevationFt !== undefined ? { elevationFt } : {}),
+        ...(notes ? { notes } : {}),
+        message: `Token ${participant.id} (${participant.name}) — ${participant.hp}/${participant.maxHp} HP at ${gridCoord}${character ? ` (character sheet ${character.id})` : ''}.`
     };
 }
 
@@ -536,7 +673,7 @@ const definitions: Record<CombatMapAction, ActionDefinition> = {
             return handleDiscordMapAction(params, ctx);
         },
         aliases: ['discord', 'visual_map', 'battlemap'],
-        description: 'Build/update the Discord visual battle map: the COMBAT_MAP_JSON discordBattleMap payload (spoiler-safe tokens + BM-A1 owner/token visuals, tight grid viewport, terrain/props, background identity, embed + Refresh/New Map/Legend buttons). Auto-detects a player-safe module battle_map asset (sceneId, else the active revealed scene) as the background; gm_only assets never leak. showLegend defaults true. Aliases: discord, visual_map, battlemap.'
+        description: 'Build/update the Discord visual battle map: the COMBAT_MAP_JSON discordBattleMap payload (spoiler-safe tokens + BM-A1 owner/token visuals, tight grid viewport, terrain/props, background identity, embed + token-inspector select menu above Refresh/New Map/Legend buttons). Auto-detects a player-safe module battle_map asset (sceneId, else the active revealed scene) as the background; gm_only assets never leak. showLegend defaults true; hideNpcInfo defaults true (qualitative health bands for enemies/NPCs — per-token revealStats overrides). Aliases: discord, visual_map, battlemap.'
     },
 
     set_background: {
@@ -557,6 +694,16 @@ const definitions: Record<CombatMapAction, ActionDefinition> = {
         },
         aliases: ['regen_map', 'new_map'],
         description: 'Regenerate the battle-map background as a NEW map: source generated, version bumped, stale module url/assetId cleared, tokens/terrain/props untouched. prompt/biome/seed optional (the seed is always fresh unless pinned). Aliases: regen_map, new_map.'
+    },
+
+    inspect_token: {
+        schema: InspectTokenSchema,
+        handler: async (params: z.infer<typeof InspectTokenSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            return handleInspectTokenAction(params, ctx);
+        },
+        aliases: ['inspect', 'token_inspect'],
+        description: 'Read-only token inspector card (the select-menu pick or any token id): PCs/revealed tokens get exact HP + AC/Evasion/Guard + cover on the square + GM notes (behavior + linked secret DM notes) + characterId/kind character_sheet when a character row matches; hidden NPCs/enemies get a spoiler token_card (healthBand instead of exact HP — no AC/Evasion/Guard/notes). hideNpcInfo defaults true; per-token revealStats overrides. Aliases: inspect, token_inspect.'
     }
 };
 
@@ -587,12 +734,13 @@ export const CombatMapTool = {
 - generate_patch - Procedural terrain by biome (forest, cave, dungeon, etc.)
 - generate_pattern - Geometric patterns (maze, arena, river_valley, canyon)
 
-🖼️ DISCORD BATTLE MAP (BM-A3):
-- discord_map - Display/update the VISUAL battle map in Discord: the COMBAT_MAP_JSON block carries a discordBattleMap payload (spoiler-safe tokens enriched with owner/token visuals from character rows, tight grid viewport, terrain/props, background identity, embed + Refresh/New Map/Legend buttons). Auto-detects a player-safe module battle_map asset as the background (explicit sceneId, else the active revealed scene of the world); gm_only assets never leak. showLegend defaults true. Aliases: discord, visual_map, battlemap.
+🖼️ DISCORD BATTLE MAP (BM-A3/BM-A4):
+- discord_map - Display/update the VISUAL battle map in Discord: the COMBAT_MAP_JSON block carries a discordBattleMap payload (spoiler-safe tokens enriched with owner/token visuals from character rows, tight grid viewport, terrain/props, background identity, embed + token-inspector select menu above Refresh/New Map/Legend buttons). Auto-detects a player-safe module battle_map asset as the background (explicit sceneId, else the active revealed scene of the world); gm_only assets never leak. showLegend defaults true; hideNpcInfo defaults true (enemies/NPCs show qualitative health bands instead of exact HP — per-token revealStats overrides; hideNpcInfo: false shows exact HP for everyone). Aliases: discord, visual_map, battlemap.
 - set_background - Set the encounter's battle-map background: source module (url/assetId), generated (prompt/biome/seed), or procedural. Bumps the consumer cache version. Aliases: map_background, use_map.
 - regen_background - Players want a NEWLY GENERATED map: bumps the background version, clears the stale module url, keeps tokens/terrain. prompt/biome/seed optional. Aliases: regen_map, new_map.
+- inspect_token - Read-only token inspector card for the select-menu pick (or any token id): PCs/revealed tokens get the full card (exact HP, AC/Evasion/Guard, cover on the square, GM notes from behavior + linked secret DM notes, characterId + kind character_sheet when a character row matches); hidden NPCs/enemies get a spoiler card (healthBand instead of exact HP — no AC/Evasion/Guard/notes). hideNpcInfo defaults true; per-token revealStats overrides. Aliases: inspect, token_inspect.
 
-Call combat_map action: 'discord_map' to display/update the visual battle map in Discord; call 'regen_background' when players want a newly generated map.
+Call combat_map action: 'discord_map' to display/update the visual battle map in Discord; 'inspect_token' for the GM token inspector; 'regen_background' when players want a newly generated map.
 
 Use combat_manage for encounter lifecycle (create, end, advance).
 Use combat_action for combat actions (attack, move, cast).`,
@@ -649,7 +797,11 @@ Use combat_action for combat actions (attack, move, cast).`,
         source: z.enum(['module', 'generated', 'procedural']).optional(),
         url: z.string().optional(),
         assetId: z.string().optional(),
-        prompt: z.string().optional()
+        prompt: z.string().optional(),
+        // BM-A4: token inspector + GM hide-NPC-info. Declared here for the
+        // same withSession stripping reason.
+        tokenId: z.string().optional(),
+        hideNpcInfo: z.boolean().optional()
     })
 };
 
@@ -717,6 +869,9 @@ export async function handleCombatMap(args: unknown, ctx: SessionContext): Promi
                     break;
                 case 'regen_background':
                     output = RichFormatter.header('Battle Map Regenerated', '🎨');
+                    break;
+                case 'inspect_token':
+                    output = RichFormatter.header('Token Inspection', '🔍');
                     break;
                 default:
                     output = RichFormatter.header('Map Operation', '🗺️');

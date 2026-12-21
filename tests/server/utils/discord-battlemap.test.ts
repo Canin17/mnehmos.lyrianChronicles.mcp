@@ -12,14 +12,20 @@ import {
     encodeBattleMapCustomId,
     parseBattleMapCustomId,
     isDiscordBattleMapAction,
+    computeHealthBand,
+    computeDiscordShortLabels,
+    resolveDiscordCover,
     DISCORD_BATTLEMAP_CUSTOM_ID_PREFIX,
     DISCORD_BATTLEMAP_ACTIONS,
+    DISCORD_BATTLEMAP_INSPECT_ACTION,
     DISCORD_BATTLEMAP_COLORS,
     type DiscordBattleMapAction,
     type DiscordBattleMapParticipant,
     type DiscordBattleMapPayload,
     type DiscordBattleMapState,
     type DiscordBattleMapToken,
+    type DiscordBattleMapButton,
+    type DiscordBattleMapSelectMenu,
 } from '../../../src/server/utils/discord-battlemap.js';
 import { assertUniqueDiscordCustomIds } from '../../../src/server/utils/discord-components.js';
 import { ConditionType, DurationType } from '../../../src/engine/combat/conditions.js';
@@ -110,6 +116,10 @@ describe('BM-A2: battle map customId', () => {
         expect(isDiscordBattleMapAction('refresh')).toBe(true);
         expect(isDiscordBattleMapAction('regen')).toBe(true);
         expect(isDiscordBattleMapAction('legend')).toBe(true);
+        // BM-A4: the inspector select's action joins the vocabulary (it is
+        // a custom_id action, NOT a button — the button row is unchanged).
+        expect(isDiscordBattleMapAction('inspect')).toBe(true);
+        expect(DISCORD_BATTLEMAP_INSPECT_ACTION).toBe('inspect');
         expect(isDiscordBattleMapAction('bogus')).toBe(false);
         expect(() => encodeBattleMapCustomId('e', 'bogus' as DiscordBattleMapAction)).toThrow(TypeError);
         // Empty encounterId (the options default) is degenerate but legal.
@@ -462,18 +472,26 @@ describe('BM-A2: embed + components', () => {
         expect(expanded.embed.description).toContain('2×2');
     });
 
-    it('builds one action row with 3 unique custom_id buttons and no Private Copy', () => {
+    it('builds the inspector select row above 3 unique custom_id buttons, no Private Copy', () => {
         const state = battleState([participant('a', 'Kinu', { position: { x: 0, y: 0 } })]);
         const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-1' });
-        expect(payload.components).toHaveLength(1);
-        const buttons = payload.components[0].components;
+        expect(payload.components).toHaveLength(2);
+        // Row 0: the BM-A4 token-inspector string select (ABOVE the buttons).
+        const inspector = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
+        expect(inspector.type).toBe(3);
+        expect(inspector.custom_id).toBe('lyrian_map:enc-1:inspect');
+        expect(inspector.min_values).toBe(1);
+        expect(inspector.max_values).toBe(1);
+        expect(inspector.options.map((o) => o.value)).toEqual(['a']);
+        // Row 1: the three map buttons (BM-A2 shape unchanged).
+        const buttons = payload.components[1].components as DiscordBattleMapButton[];
         expect(buttons.map((b) => b.custom_id)).toEqual([
             'lyrian_map:enc-1:refresh',
             'lyrian_map:enc-1:regen',
             'lyrian_map:enc-1:legend',
         ]);
         expect(new Set(buttons.map((b) => b.custom_id)).size).toBe(3);
-        // Chunk P6 validator: the row must pass uniqueness + budgets.
+        // Chunk P6 validator: BOTH rows must pass uniqueness + budgets.
         expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
         const json = JSON.stringify(payload.components);
         expect(json).not.toMatch(/private/i);
@@ -483,13 +501,15 @@ describe('BM-A2: embed + components', () => {
         expect(buttons.map((b) => b.label)).toEqual(['Refresh', 'New Map', 'Legend']);
     });
 
-    it('keeps colon-bearing encounter ids unique through the buttons', () => {
+    it('keeps colon-bearing encounter ids unique through both rows', () => {
         const payload = buildDiscordBattleMapPayload(battleState(), { encounterId: 'enc:a:b' });
-        expect(payload.components[0].components.map((b) => b.custom_id)).toEqual([
+        expect(payload.components[1].components.map((b) => b.custom_id)).toEqual([
             'lyrian_map:enc:a:b:refresh',
             'lyrian_map:enc:a:b:regen',
             'lyrian_map:enc:a:b:legend',
         ]);
+        const inspector = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
+        expect(inspector.custom_id).toBe('lyrian_map:enc:a:b:inspect');
         expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
     });
 
@@ -561,7 +581,9 @@ describe('BM-A2: payload meta, purity, visuals', () => {
     it('propagates encounterId/round/status and omits activeTokenId when none', () => {
         const state = battleState([participant('a', 'Kinu')], { round: 5 });
         const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-9' });
-        expect(payload.version).toBe(1);
+        // BM-A4 bumped the contract to 2 (inspector row + healthBand +
+        // elevationFt); the test pins the CURRENT contract version.
+        expect(payload.version).toBe(2);
         expect(payload.encounterId).toBe('enc-9');
         expect(payload.round).toBe(5);
         expect(payload.status).toBe('active');
@@ -617,5 +639,177 @@ describe('BM-A2: payload meta, purity, visuals', () => {
         expect(overridden.tokenImageUrl).toBe('https://img/k.png');
         expect(overridden.tokenColor).toBe('#3b82f6');
         expect(overridden.ownerDiscordId).toBe('999');
+    });
+});
+// ============================================================================
+// BM-A4: HEALTH BANDS, HIDE-NPC-INFO, ELEVATION, TOKEN INSPECTOR
+// ============================================================================
+
+describe('BM-A4: qualitative health bands (computeHealthBand)', () => {
+    it('bands exact hp onto the qualitative ladder', () => {
+        expect(computeHealthBand(10, 10)).toBe('Healthy');
+        expect(computeHealthBand(8, 10)).toBe('Healthy');   // 80%
+        expect(computeHealthBand(7, 10)).toBe('Wounded');   // 70%
+        expect(computeHealthBand(5, 10)).toBe('Bloodied');  // 50% (boundary)
+        expect(computeHealthBand(2, 10)).toBe('Critical');  // 20%
+        expect(computeHealthBand(0, 10)).toBe('Downed');
+        expect(computeHealthBand(-3, 10)).toBe('Downed');
+        // maxHp 0 with hp > 0: degenerate but legal — full health.
+        expect(computeHealthBand(5, 0)).toBe('Healthy');
+    });
+});
+
+describe('BM-A4: GM hide-NPC-info (hideNpcInfo)', () => {
+    it('hides enemy exact HP behind the band; PCs keep exact HP', () => {
+        const state = battleState([
+            participant('pc', 'Kinu', { position: { x: 0, y: 0 } }),
+            participant('e', 'Goblin Warrior', { isEnemy: true, hp: 5, maxHp: 10, position: { x: 1, y: 0 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e', hideNpcInfo: true });
+        const pc = tokenById(payload, 'pc');
+        // PCs ALWAYS show exact HP.
+        expect(pc.hp).toBe(10);
+        expect(pc.healthBand).toBeUndefined();
+        const enemy = tokenById(payload, 'e');
+        // Hidden enemies expose the band INSTEAD of the exact numbers.
+        expect(enemy.healthBand).toBe('Bloodied');
+        expect(enemy.hp).toBeUndefined();
+        expect(enemy.maxHp).toBeUndefined();
+        expect(enemy.hpRatio).toBeUndefined();
+        // The boolean state stays (the renderer badges DOWNED).
+        expect(enemy.isDowned).toBe(false);
+    });
+
+    it('hideNpcInfo false shows exact HP for everyone; revealStats opts a token back in', () => {
+        const state = battleState([
+            participant('e', 'Goblin Warrior', { isEnemy: true, hp: 5, maxHp: 10 }),
+            participant('r', 'Orc Captain', { isEnemy: true, hp: 5, maxHp: 10, revealStats: true }),
+        ]);
+        const shown = buildDiscordBattleMapPayload(state, { encounterId: 'e', hideNpcInfo: false });
+        expect(tokenById(shown, 'e').hp).toBe(5);
+        expect(tokenById(shown, 'e').healthBand).toBeUndefined();
+
+        const hidden = buildDiscordBattleMapPayload(state, { encounterId: 'e', hideNpcInfo: true });
+        expect(tokenById(hidden, 'e').healthBand).toBe('Bloodied');
+        // revealStats: the GM-disclosed token keeps its exact numbers.
+        const revealed = tokenById(hidden, 'r');
+        expect(revealed.hp).toBe(5);
+        expect(revealed.healthBand).toBeUndefined();
+    });
+
+    it('the legend + select labels follow the band (never exact HP when hidden)', () => {
+        const state = battleState([
+            participant('e', 'Goblin Warrior', { isEnemy: true, hp: 5, maxHp: 10 }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, {
+            encounterId: 'e', hideNpcInfo: true, showLegend: true,
+        });
+        expect(payload.embed.description).toContain('Bloodied');
+        expect(payload.embed.description).not.toContain('5/10 HP');
+        const select = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
+        expect(select.options[0].label).toContain('Bloodied');
+        expect(select.options[0].label).not.toContain('5/10');
+    });
+});
+
+describe('BM-A4: elevationFt', () => {
+    it('carries position.z when non-zero and omits it otherwise', () => {
+        const state = battleState([
+            participant('fly', 'Wind Djai', { position: { x: 0, y: 0, z: 15 } }),
+            participant('ground', 'Kinu', { position: { x: 1, y: 0, z: 0 } }),
+            participant('flat', 'Haldren', { position: { x: 2, y: 0 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        expect(tokenById(payload, 'fly').elevationFt).toBe(15);
+        expect(tokenById(payload, 'ground').elevationFt).toBeUndefined();
+        expect(tokenById(payload, 'flat').elevationFt).toBeUndefined();
+    });
+});
+
+describe('BM-A4: token inspector select menu', () => {
+    it('sits above the buttons with a unique inspect custom_id and visible-token options', () => {
+        const state = battleState([
+            participant('a', 'Kinu', { position: { x: 0, y: 0 } }),
+            participant('e', 'Goblin Scout', { isEnemy: true, hp: 6, maxHp: 10, position: { x: 3, y: 2 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-1', hideNpcInfo: true });
+        expect(payload.components).toHaveLength(2);
+        const inspectorRow = payload.components[0];
+        const select = inspectorRow.components[0] as DiscordBattleMapSelectMenu;
+        expect(select.type).toBe(3);
+        expect(select.custom_id).toBe('lyrian_map:enc-1:inspect');
+        expect(parseBattleMapCustomId(select.custom_id)).toEqual({ encounterId: 'enc-1', action: 'inspect' });
+        expect(select.min_values).toBe(1);
+        expect(select.max_values).toBe(1);
+        // Options: `shortLabel — Name (Coord · Health)`, valued by token id.
+        // Hidden enemies show the band in the health slot, never exact HP.
+        expect(select.options.map((o) => o.value).sort()).toEqual(['a', 'e']);
+        const kinu = select.options.find((o) => o.value === 'a');
+        expect(kinu.label).toBe('KI — Kinu (0,0 · 10/10 HP)');
+        const goblin = select.options.find((o) => o.value === 'e');
+        expect(goblin.label).toBe('GS — Goblin Scout (3,2 · Wounded)');
+        // Row 1 keeps the three buttons unchanged.
+        const buttons = payload.components[1].components;
+        expect(buttons.map((b) => b.custom_id)).toEqual([
+            'lyrian_map:enc-1:refresh',
+            'lyrian_map:enc-1:regen',
+            'lyrian_map:enc-1:legend',
+        ]);
+        expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
+    });
+
+    it('never lists concealed enemies (they are out of the tokens set)', () => {
+        const state = battleState([
+            participant('a', 'Kinu', { position: { x: 0, y: 0 } }),
+            participant('h', 'Ambusher', { isEnemy: true, presenceConcealed: true, position: { x: 4, y: 4 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'enc-1' });
+        const select = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
+        expect(select.options.map((o) => o.value)).toEqual(['a']);
+    });
+
+    it('caps the options at 25 (the Discord select budget)', () => {
+        const participants = Array.from({ length: 30 }, (_, index) =>
+            participant(`t${index}`, `Token ${index}`, { position: { x: index % 30, y: 0 } }),
+        );
+        const payload = buildDiscordBattleMapPayload(battleState(participants), { encounterId: 'enc-1' });
+        const select = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
+        expect(select.options).toHaveLength(25);
+        expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
+    });
+});
+
+describe('BM-A4: inspect helpers', () => {
+    it('computeDiscordShortLabels gives concealed tokens base labels without shifting the visible pool', () => {
+        const state = battleState([
+            participant('a', 'Kinu', { position: { x: 0, y: 0 } }),
+            participant('g1', 'Goblin', { isEnemy: true }),
+            participant('g2', 'Goblin', { isEnemy: true }),
+            participant('h', 'Ambush Hacker', { isEnemy: true, presenceConcealed: true, tokenLabel: 'AH' }),
+        ]);
+        const labels = computeDiscordShortLabels(state);
+        // The visible pool keeps its disambiguation (G1/G2).
+        expect(labels.get('g1')).toBe('G1');
+        expect(labels.get('g2')).toBe('G2');
+        expect(labels.get('a')).toBe('KI');
+        // The concealed token gets its base label, outside the numbering.
+        expect(labels.get('h')).toBe('AH');
+    });
+
+    it('resolveDiscordCover takes the strongest prop cover on the square (legacy normalized)', () => {
+        const state = battleState(
+            [participant('a', 'Kinu', { position: { x: 2, y: 2 } })],
+            {
+                props: [
+                    { id: 'p1', position: '2,2', label: 'Sandbag', propType: 'cover', cover: 'low' },
+                    { id: 'p2', position: '2,2', label: 'Broken Wall', propType: 'structure', cover: 'three_quarter' },
+                    { id: 'p3', position: '9,9', label: 'Elsewhere', propType: 'cover', cover: 'full' },
+                ],
+            },
+        );
+        // three_quarter (legacy high) beats low on the token's square.
+        expect(resolveDiscordCover(state, 2, 2)).toBe('high');
+        // No props on the square: none.
+        expect(resolveDiscordCover(state, 5, 5)).toBe('none');
     });
 });

@@ -251,6 +251,10 @@ export const LyrianParticipantStateShape = {
         .describe('All available AP spent this turn (Laceration Injury trigger — set when the AP pool reaches 0)'),
     presenceConcealed: z.boolean().optional()
         .describe('Presence Concealment keyword (RB L818): "An enemy in presence concealment always shows as non-heroic" to Aurasense — spirit core 0 for detection'),
+    // BM-A4: GM disclosure flag — when the battle-map view hides NPC info
+    // (hideNpcInfo), this token still shows its exact stats.
+    revealStats: z.boolean().optional()
+        .describe('GM-revealed token: show exact stats on player-facing battle-map views even when hideNpcInfo hides NPC info'),
     // H2-17/H2-20 — token-side derived-stat inputs: the equipment terms the
     // defaults need to mirror the sheet, and starvation (each level -1 to
     // every stat — initiative and defenses drop with it).
@@ -285,6 +289,7 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'lyrianActionsThisTurn', 'grapplingTargetId', 'grappledBy', 'grappleEscapePower',
     'mountedOnId', 'hasRider', 'hasEscapedMap',
     'injuries', 'hasLacerationInjury', 'spentAllApThisTurn', 'presenceConcealed',
+    'revealStats',
     'equipmentGuard', 'armorEvasionPenalty', 'armorProficient', 'starvationLevel'
 ] as const satisfies ReadonlyArray<keyof LyrianParticipantState>;
 
@@ -397,7 +402,10 @@ export function lyrianParticipantDefaults<T extends LyrianParticipantState>(
         injuries: p.injuries ?? [],
         hasLacerationInjury: p.hasLacerationInjury ?? false,
         spentAllApThisTurn: p.spentAllApThisTurn ?? false,
-        presenceConcealed: p.presenceConcealed ?? false
+        presenceConcealed: p.presenceConcealed ?? false,
+        // BM-A4: GM disclosure flag — materialized like every other declared
+        // state key so a persisted row round-trips it losslessly.
+        revealStats: p.revealStats ?? false
     } as T & LyrianParticipantState;
 }
 
