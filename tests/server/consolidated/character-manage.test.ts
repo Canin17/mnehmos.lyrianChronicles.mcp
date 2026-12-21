@@ -84,6 +84,23 @@ describe('character_manage consolidated tool', () => {
 
             expect(parsed.cantripsKnown).toEqual(['Guidance']);
         });
+
+        // BM-A1: withSession parses through inputSchema and z.object strips
+        // undeclared fields — the token visual identity fields must be
+        // declared here or create/update silently drops them.
+        it('exposes token visual identity through the MCP registration schema (BM-A1)', () => {
+            const parsed = CharacterManageTool.inputSchema.parse({
+                action: 'create',
+                name: 'Token Identity',
+                tokenImageUrl: 'https://cdn.lyrian/tokens/ki.png',
+                tokenColor: '#3b82f6',
+                tokenLabel: 'KI',
+            });
+
+            expect(parsed.tokenImageUrl).toBe('https://cdn.lyrian/tokens/ki.png');
+            expect(parsed.tokenColor).toBe('#3b82f6');
+            expect(parsed.tokenLabel).toBe('KI');
+        });
     });
 
     describe('action: create', () => {
@@ -189,6 +206,59 @@ describe('character_manage consolidated tool', () => {
             }, ctx)).content[0].text);
             expect(legacyGet.ownerDiscordId).toBe('987654321098765432');
             expect(legacyGet.ownerDiscordName).toBe('@rana');
+        });
+
+        // BM-A1: token visual identity persists on the character row and
+        // survives get/update (Lyrian + legacy create paths).
+        it('persists token visual identity on create, get and update', async () => {
+            // Lyrian creation path.
+            const lyrian = extractJson((await handleCharacterManage({
+                action: 'create',
+                name: 'Token Lyric',
+                primaryRace: 'chimera',
+                mainStats: { power: 4, focus: 3, agility: 5, toughness: 4 },
+                subStats: { fitness: 5, cunning: 4, reason: 3, awareness: 2, presence: 1 },
+                tokenImageUrl: 'https://cdn.lyrian/tokens/ki.png',
+                tokenColor: '#3b82f6',
+                tokenLabel: 'KI',
+            }, ctx)).content[0].text);
+            expect(lyrian.success).toBe(true);
+            expect(lyrian.tokenImageUrl).toBe('https://cdn.lyrian/tokens/ki.png');
+            expect(lyrian.tokenColor).toBe('#3b82f6');
+            expect(lyrian.tokenLabel).toBe('KI');
+
+            const lyrianGet = extractJson((await handleCharacterManage({
+                action: 'get', characterId: lyrian.id,
+            }, ctx)).content[0].text);
+            expect(lyrianGet.tokenImageUrl).toBe('https://cdn.lyrian/tokens/ki.png');
+            expect(lyrianGet.tokenColor).toBe('#3b82f6');
+            expect(lyrianGet.tokenLabel).toBe('KI');
+
+            // Legacy 5e creation path + update override.
+            const legacy = extractJson((await handleCharacterManage({
+                action: 'create',
+                name: 'Token Legacy',
+                tokenLabel: 'HF',
+            }, ctx)).content[0].text);
+            expect(legacy.success).toBe(true);
+
+            const legacyUpdated = extractJson((await handleCharacterManage({
+                action: 'update',
+                characterId: legacy.id,
+                tokenImageUrl: 'https://cdn.lyrian/tokens/hf.png',
+                tokenColor: '#ef4444',
+                tokenLabel: 'HF2',
+            }, ctx)).content[0].text);
+            expect(legacyUpdated.tokenImageUrl).toBe('https://cdn.lyrian/tokens/hf.png');
+            expect(legacyUpdated.tokenColor).toBe('#ef4444');
+            expect(legacyUpdated.tokenLabel).toBe('HF2');
+
+            const legacyGet = extractJson((await handleCharacterManage({
+                action: 'get', characterId: legacy.id,
+            }, ctx)).content[0].text);
+            expect(legacyGet.tokenImageUrl).toBe('https://cdn.lyrian/tokens/hf.png');
+            expect(legacyGet.tokenColor).toBe('#ef4444');
+            expect(legacyGet.tokenLabel).toBe('HF2');
         });
 
         it('rejects Wizard preparation outside the persisted spellbook', async () => {

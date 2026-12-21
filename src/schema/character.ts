@@ -460,6 +460,17 @@ export const CharacterSchema = z.object({
     ownerDiscordName: z.string().nullable().optional()
         .describe('Discord display name / handle of the owning player (e.g. "Canin" or "@canin")'),
 
+    // BM-A1: token visual identity — the encounter token's custom portrait,
+    // color, and short label override. Optional + nullable; NULL means
+    // "derive from the sheet defaults". The export_character /
+    // import_character snapshot carries them.
+    tokenImageUrl: z.string().nullable().optional()
+        .describe('Custom portrait/token image URL for this character'),
+    tokenColor: z.string().nullable().optional()
+        .describe('Token color override (hex #RRGGBB, e.g. #3b82f6)'),
+    tokenLabel: z.string().nullable().optional()
+        .describe('Short token label override (1-4 chars, e.g. "KI", "HF")'),
+
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
 });

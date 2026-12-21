@@ -440,6 +440,12 @@ export const TokenSchema = z.object({
     resistances: z.array(z.string()).optional().describe('Damage types dealt at half damage'),
     vulnerabilities: z.array(z.string()).optional().describe('Damage types dealt at double damage'),
     immunities: z.array(z.string()).optional().describe('Damage types ignored entirely'),
+    // BM-A1: token visual identity — carried from the character sheet into
+    // the encounter token. Optional so pre-BM-A1 tokens keep loading.
+    tokenImageUrl: z.string().optional().describe('Custom portrait/token image URL for this token'),
+    tokenColor: z.string().optional().describe('Token color override (hex #RRGGBB, e.g. #3b82f6)'),
+    tokenLabel: z.string().optional().describe('Short token label override (1-4 chars, e.g. "KI", "HF")'),
+    ownerDiscordId: z.string().optional().describe('Discord user ID of the player owning this token'),
     // P6.1: Lyrian Chronicles v0.13.3 combat state — first-class participant
     // resources/trackers. Optional on the wire (pre-Lyrian rows keep loading);
     // see lyrianParticipantDefaults() for the canon default materialization.
@@ -492,6 +498,25 @@ export const PropSchema = z.object({
 
 export type Prop = z.infer<typeof PropSchema>;
 
+/**
+ * BM-A1: encounter battle-map background identity. `source` records where
+ * the image came from (module-provided, generated, or procedural);
+ * url/assetId resolve it, prompt/biome/seed regenerate it, and `version`
+ * invalidates caches when the background shape changes. Optional end-to-end
+ * so pre-BM-A1 encounter rows keep loading unchanged.
+ */
+export const EncounterMapBackgroundSchema = z.object({
+    source: z.enum(['module', 'generated', 'procedural']),
+    url: z.string().optional(),
+    assetId: z.string().optional(),
+    prompt: z.string().optional(),
+    biome: z.string().optional(),
+    seed: z.string().optional(),
+    version: z.number().int().min(1).default(1)
+});
+
+export type EncounterMapBackground = z.infer<typeof EncounterMapBackgroundSchema>;
+
 export const EncounterSchema = z.object({
     id: z.string(),
     regionId: z.string().optional(), // Made optional as it might not always be linked to a region
@@ -504,6 +529,11 @@ export const EncounterSchema = z.object({
     // as Lyrian instead of silently re-detecting as legacy.
     ruleset: z.enum(['lyrian', 'legacy']).optional()
         .describe('P6.2 ruleset — persisted across save/load (EncounterRepository)'),
+    // BM-A1: battle-map background identity — persisted with the encounter
+    // row (encounters.map_background) and carried in CombatState so
+    // snapshot()/restore() rewind background changes on rollback.
+    mapBackground: EncounterMapBackgroundSchema.optional()
+        .describe('BM-A1: battle-map background identity (source, url/assetId, prompt/biome/seed, version)'),
     terrain: TerrainSchema.optional(), // CRIT-003: Terrain obstacles
     props: z.array(PropSchema).optional(), // PHASE 1: Improvised props
     gridBounds: GridBoundsSchema.optional(), // BUG-001: Spatial boundary validation

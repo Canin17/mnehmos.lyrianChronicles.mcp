@@ -482,4 +482,39 @@ describe('character_manage portable export/import', () => {
         expect(copy.characterId).not.toBe(id);
         expect(new CharacterRepository(db).findById(copy.characterId)?.currentRoomId).toBe(roomId);
     });
+
+    // BM-A1: token visual identity rides the portable snapshot — export
+    // carries the token fields, import restores them verbatim.
+    it('round-trips token visual identity through export/import', async () => {
+        const created = extractJson((await handleCharacterManage({
+            action: 'create',
+            name: 'Token Carrier',
+            primaryRace: 'chimera',
+            mainStats: BASE_MAIN,
+            subStats: BASE_SUB,
+            tokenImageUrl: 'https://cdn.lyrian/tokens/tc.png',
+            tokenColor: '#3b82f6',
+            tokenLabel: 'TC',
+        }, ctx)).content[0].text);
+        expect(created.success).toBe(true);
+        const id = created.id as string;
+
+        const exported = await exportSnapshot(id);
+        expect(exported.snapshot.character.tokenImageUrl).toBe('https://cdn.lyrian/tokens/tc.png');
+        expect(exported.snapshot.character.tokenColor).toBe('#3b82f6');
+        expect(exported.snapshot.character.tokenLabel).toBe('TC');
+        // The export self-check: the snapshot re-parses through its own
+        // contract with the token fields intact.
+        expect(PortableCharacterSnapshotSchema.parse(exported.snapshot)).toEqual(exported.snapshot);
+
+        // Import (new_id) — the imported character carries the identity.
+        const imported = extractJson(
+            (await handleCharacterManage({ action: 'import_character', snapshot: exported.snapshot }, ctx)).content[0].text,
+        );
+        expect(imported.success).toBe(true);
+        const importedChar = new CharacterRepository(db).findById(imported.characterId as string);
+        expect(importedChar?.tokenImageUrl).toBe('https://cdn.lyrian/tokens/tc.png');
+        expect(importedChar?.tokenColor).toBe('#3b82f6');
+        expect(importedChar?.tokenLabel).toBe('TC');
+    });
 });

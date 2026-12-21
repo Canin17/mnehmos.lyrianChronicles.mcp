@@ -6,7 +6,7 @@ import { RegionRepository } from '../../src/storage/repos/region.repo';
 import { WorldRepository } from '../../src/storage/repos/world.repo';
 import { World } from '../../src/schema/world';
 import { Region } from '../../src/schema/region';
-import { Encounter } from '../../src/schema/encounter';
+import { Encounter, EncounterMapBackgroundSchema, type EncounterMapBackground } from '../../src/schema/encounter';
 import { FIXED_TIMESTAMP } from '../fixtures';
 
 const TEST_DB_PATH = 'test-encounter-repo.db';
@@ -183,6 +183,97 @@ describe('EncounterRepository', () => {
         expect(repo.loadState('enc-ruleset-fallback').ruleset).toBe('legacy');
     });
 
+    // BM-A1: the battle-map background identity persists with the encounter
+    // row (encounters.map_background) through create -> findByRegionId and
+    // saveState -> loadState, and pre-BM-A1 rows keep loading unchanged.
+    describe('BM-A1 mapBackground persistence', () => {
+        const baseEncounter = (id: string, mapBackground?: Encounter['mapBackground']): Encounter => ({
+            id,
+            regionId: 'region-1',
+            tokens: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            round: 1,
+            activeTokenId: 't1',
+            status: 'active',
+            mapBackground,
+            createdAt: FIXED_TIMESTAMP,
+            updatedAt: FIXED_TIMESTAMP,
+        });
+        const engineState = {
+            participants: [
+                {
+                    id: 't1', name: 'Hero', initiativeBonus: 0,
+                    hp: 10, maxHp: 10, conditions: [],
+                    movementSpeed: 30, size: 'medium'
+                },
+            ],
+            turnOrder: ['t1'],
+            currentTurnIndex: 0,
+            round: 1,
+        };
+
+        it('persists mapBackground across create -> findByRegionId', () => {
+            repo.create(baseEncounter('enc-map-bg', {
+                source: 'module',
+                url: 'https://cdn.lyrian/maps/fort-caen.png',
+                assetId: 'asset-fort-caen',
+                version: 1,
+            }));
+
+            const retrieved = repo.findByRegionId('region-1')
+                .find((e) => e.id === 'enc-map-bg');
+            expect(retrieved?.mapBackground).toEqual({
+                source: 'module',
+                url: 'https://cdn.lyrian/maps/fort-caen.png',
+                assetId: 'asset-fort-caen',
+                version: 1,
+            });
+        });
+
+        it('defaults mapBackground.version to 1 when the caller omits it', () => {
+            // Schema level: the default materializes on parse ...
+            expect(EncounterMapBackgroundSchema.parse({ source: 'generated' }))
+                .toEqual({ source: 'generated', version: 1 });
+            // ... and create() parses through EncounterSchema, so the row
+            // persists the defaulted version.
+            repo.create({
+                ...baseEncounter('enc-map-bg-default'),
+                mapBackground: { source: 'generated', prompt: 'misty pine valley' } as EncounterMapBackground,
+            });
+            const retrieved = repo.findByRegionId('region-1')
+                .find((e) => e.id === 'enc-map-bg-default');
+            expect(retrieved?.mapBackground)
+                .toEqual({ source: 'generated', prompt: 'misty pine valley', version: 1 });
+        });
+
+        it('persists mapBackground across saveState -> loadState', () => {
+            repo.create(baseEncounter('enc-map-bg-save'));
+
+            repo.saveState('enc-map-bg-save', {
+                ...engineState,
+                mapBackground: { source: 'procedural', biome: 'boreal', seed: '42', version: 2 },
+            });
+
+            expect(repo.loadState('enc-map-bg-save').mapBackground).toEqual({
+                source: 'procedural', biome: 'boreal', seed: '42', version: 2,
+            });
+        });
+
+        it('leaves mapBackground undefined on rows that carry none (backward compat)', () => {
+            repo.create(baseEncounter('enc-map-bg-none'));
+
+            const retrieved = repo.findByRegionId('region-1')
+                .find((e) => e.id === 'enc-map-bg-none');
+            expect(retrieved?.mapBackground).toBeUndefined();
+            expect(repo.loadState('enc-map-bg-none').mapBackground).toBeUndefined();
+        });
+    });
+
     // AF-12: the ensureSchema guard is a module-level WeakSet keyed by the
     // Database INSTANCE, so PRAGMA table_info + the guarded ALTERs run once per
     // connection instead of on every EncounterRepository construction.
@@ -196,7 +287,7 @@ describe('EncounterRepository', () => {
             new EncounterRepository(db);
         }).not.toThrow();
         const cols = columnsOf(db).map(c => c.name);
-        for (const col of ['terrain', 'grid_bounds', 'props', 'ruleset']) {
+        for (const col of ['terrain', 'grid_bounds', 'props', 'ruleset', 'map_background']) {
             expect(cols).toContain(col);
         }
 

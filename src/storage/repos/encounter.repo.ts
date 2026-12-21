@@ -7,6 +7,7 @@ import {
     type LyrianParticipantState
 } from '../../schema/encounter.js';
 import { compareLyrianParticipants, detectPersistedLyrianRuleset } from '../../engine/combat/lyrian-initiative.js';
+import { onRollback } from '../unit-of-work.js';
 
 /**
  * EncounterRepository - Persistence layer for combat encounters
@@ -27,6 +28,7 @@ import { compareLyrianParticipants, detectPersistedLyrianRuleset } from '../../e
  * - tokens: JSON array of TokenSchema (includes position, movementSpeed, size)
  * - terrain: JSON object with obstacles and difficultTerrain arrays
  * - grid_bounds: JSON object with minX, maxX, minY, maxY, minZ?, maxZ?
+ * - map_background: JSON object — BM-A1 battle-map background identity
  */
 /**
  * AF-12: Database instances this module has already schema-ensured. Guarding
@@ -43,6 +45,13 @@ export class EncounterRepository {
         if (!schemaEnsuredDbs.has(db)) {
             this.ensureSchema();
             schemaEnsuredDbs.add(db);
+            // AF-12 + unit-of-work: the guarded ALTERs above are transactional
+            // DDL — a failing call that rolls back would leave the columns
+            // missing while the WeakSet still claims they are ensured.
+            // Un-mark on rollback so the next contact re-runs them (AF-12
+            // pattern, inventory.repo.ts; onRollback is a no-op outside a
+            // unit, where the ALTER already committed).
+            onRollback(() => schemaEnsuredDbs.delete(db));
         }
     }
 
@@ -71,13 +80,18 @@ export class EncounterRepository {
         if (!columnNames.includes('ruleset')) {
             this.db.prepare('ALTER TABLE encounters ADD COLUMN ruleset TEXT').run();
         }
+        // BM-A1: battle-map background identity persists with the encounter
+        // row (JSON). Nullable — NULL means "no background recorded".
+        if (!columnNames.includes('map_background')) {
+            this.db.prepare('ALTER TABLE encounters ADD COLUMN map_background TEXT').run();
+        }
     }
 
     create(encounter: Encounter): void {
         const validEncounter = EncounterSchema.parse(encounter);
         const stmt = this.db.prepare(`
-      INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, terrain, props, grid_bounds, ruleset, created_at, updated_at)
-      VALUES (@id, @regionId, @tokens, @round, @activeTokenId, @status, @terrain, @props, @gridBounds, @ruleset, @createdAt, @updatedAt)
+      INSERT INTO encounters (id, region_id, tokens, round, active_token_id, status, terrain, props, grid_bounds, ruleset, map_background, created_at, updated_at)
+      VALUES (@id, @regionId, @tokens, @round, @activeTokenId, @status, @terrain, @props, @gridBounds, @ruleset, @mapBackground, @createdAt, @updatedAt)
     `);
         stmt.run({
             id: validEncounter.id,
@@ -95,6 +109,8 @@ export class EncounterRepository {
             gridBounds: validEncounter.gridBounds ? JSON.stringify(validEncounter.gridBounds) : null,
             // Ponytail #3: persist the ruleset (P6.2) with the row.
             ruleset: validEncounter.ruleset ?? null,
+            // BM-A1: persist the battle-map background identity.
+            mapBackground: validEncounter.mapBackground ? JSON.stringify(validEncounter.mapBackground) : null,
             createdAt: validEncounter.createdAt,
             updatedAt: validEncounter.updatedAt,
         });
@@ -120,6 +136,8 @@ export class EncounterRepository {
                 ruleset: row.ruleset === 'lyrian' || row.ruleset === 'legacy'
                     ? row.ruleset
                     : undefined,
+                // BM-A1: restore the persisted battle-map background.
+                mapBackground: row.map_background ? JSON.parse(row.map_background) : undefined,
                 createdAt: row.created_at,
                 updatedAt: row.updated_at,
             })
@@ -135,7 +153,7 @@ export class EncounterRepository {
     saveState(encounterId: string, state: any): void {
         const stmt = this.db.prepare(`
             UPDATE encounters
-            SET tokens = ?, round = ?, active_token_id = ?, status = ?, terrain = ?, props = ?, grid_bounds = ?, ruleset = ?, updated_at = ?
+            SET tokens = ?, round = ?, active_token_id = ?, status = ?, terrain = ?, props = ?, grid_bounds = ?, ruleset = ?, map_background = ?, updated_at = ?
             WHERE id = ?
         `);
 
@@ -165,6 +183,8 @@ export class EncounterRepository {
             // Ponytail #3: persist the ruleset so loadState never re-infers
             // it (an AP/RP-only Lyrian encounter stays Lyrian).
             state.ruleset ?? null,
+            // BM-A1: persist the battle-map background identity.
+            state.mapBackground ? JSON.stringify(state.mapBackground) : null,
             new Date().toISOString(),
             encounterId
         );
@@ -265,6 +285,9 @@ export class EncounterRepository {
             props,
             // PHASE 2: Restore grid bounds
             gridBounds,
+            // BM-A1: restore the battle-map background (undefined when the
+            // row carries none — pre-BM-A1 rows keep loading unchanged).
+            mapBackground: row.map_background ? JSON.parse(row.map_background) : undefined,
             // LAIR action support
             hasLairActions: !!lairOwner,
             lairOwnerId: lairOwner?.id,
@@ -308,6 +331,8 @@ interface EncounterRow {
     grid_bounds: string | null;
     // Ponytail #3: persisted P6.2 ruleset ('lyrian' | 'legacy' | null).
     ruleset: string | null;
+    // BM-A1: persisted battle-map background identity (JSON | null).
+    map_background: string | null;
     created_at: string;
     updated_at: string;
 }

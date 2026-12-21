@@ -57,6 +57,7 @@ export class CharacterRepository {
                                starvation_level, has_eaten_for_mana, astra_corruption_level, burden_limit,
                                clim, creation_breakthrough_exp,
                                owner_discord_id, owner_discord_name,
+                               token_image_url, token_color, token_label,
                               created_at, updated_at)
       VALUES (@id, @name, @stats, @hp, @maxHp, @ac, @level, @xp, @factionId, @behavior, @characterType,
                @characterClass, @race, @spellSlots, @pactMagicSlots, @knownSpells, @preparedSpells,
@@ -75,6 +76,7 @@ export class CharacterRepository {
                @starvationLevel, @hasEatenForMana, @astraCorruptionLevel, @burdenLimit,
                @clim, @creationBreakthroughExp,
                @ownerDiscordId, @ownerDiscordName,
+               @tokenImageUrl, @tokenColor, @tokenLabel,
               @createdAt, @updatedAt)
     `);
 
@@ -159,6 +161,10 @@ export class CharacterRepository {
             creationBreakthroughExp: validChar.creationBreakthroughExp ?? 0,
             ownerDiscordId: validChar.ownerDiscordId ?? null,
             ownerDiscordName: validChar.ownerDiscordName ?? null,
+            // BM-A1: token visual identity (NULL = derive from sheet defaults).
+            tokenImageUrl: validChar.tokenImageUrl ?? null,
+            tokenColor: validChar.tokenColor ?? null,
+            tokenLabel: validChar.tokenLabel ?? null,
             createdAt: validChar.createdAt,
             updatedAt: validChar.updatedAt,
         });
@@ -229,6 +235,7 @@ export class CharacterRepository {
                  starvation_level = ?, has_eaten_for_mana = ?, astra_corruption_level = ?, burden_limit = ?,
                  clim = ?, creation_breakthrough_exp = ?,
                  owner_discord_id = ?, owner_discord_name = ?,
+                 token_image_url = ?, token_color = ?, token_label = ?,
                 updated_at = ?
             WHERE id = ?
         `);
@@ -311,6 +318,10 @@ export class CharacterRepository {
             validChar.creationBreakthroughExp ?? 0,
             validChar.ownerDiscordId ?? null,
             validChar.ownerDiscordName ?? null,
+            // BM-A1: token visual identity (NULL = derive from sheet defaults).
+            validChar.tokenImageUrl ?? null,
+            validChar.tokenColor ?? null,
+            validChar.tokenLabel ?? null,
             validChar.updatedAt,
             id
         );
@@ -419,6 +430,11 @@ export class CharacterRepository {
             creationBreakthroughExp: row.creation_breakthrough_exp ?? 0,
             ownerDiscordId: row.owner_discord_id || undefined,
             ownerDiscordName: row.owner_discord_name || undefined,
+            // BM-A1: token visual identity (NULL -> undefined; the schema
+            // treats an absent override as "derive from sheet defaults").
+            tokenImageUrl: row.token_image_url || undefined,
+            tokenColor: row.token_color || undefined,
+            tokenLabel: row.token_label || undefined,
             createdAt: row.created_at,
             updatedAt: row.updated_at,
         };
@@ -513,6 +529,10 @@ interface CharacterRow {
     creation_breakthrough_exp: number | null;
     owner_discord_id: string | null;
     owner_discord_name: string | null;
+    // BM-A1: token visual identity columns (src/storage/migrations.ts)
+    token_image_url: string | null;
+    token_color: string | null;
+    token_label: string | null;
     created_at: string;
     updated_at: string;
 }

@@ -195,6 +195,14 @@ const CreateSchema = z.object({
         .describe('Discord user ID (snowflake) of the player owning this character'),
     ownerDiscordName: z.string().nullable().optional()
         .describe('Discord display name / handle of the owning player (e.g. "Canin" or "@canin")'),
+
+    // BM-A1: token visual identity — carried onto the encounter token.
+    tokenImageUrl: z.string().nullable().optional()
+        .describe('Custom portrait/token image URL for this character'),
+    tokenColor: z.string().nullable().optional()
+        .describe('Token color override (hex #RRGGBB, e.g. #3b82f6)'),
+    tokenLabel: z.string().nullable().optional()
+        .describe('Short token label override (1-4 chars, e.g. "KI", "HF")'),
 });
 
 const GetSchema = z.object({
@@ -277,6 +285,14 @@ const UpdateSchema = z.object({
         .describe('Discord user ID (snowflake) of the player owning this character'),
     ownerDiscordName: z.string().nullable().optional()
         .describe('Discord display name / handle of the owning player (e.g. "Canin" or "@canin")'),
+
+    // BM-A1: token visual identity — carried onto the encounter token.
+    tokenImageUrl: z.string().nullable().optional()
+        .describe('Custom portrait/token image URL for this character'),
+    tokenColor: z.string().nullable().optional()
+        .describe('Token color override (hex #RRGGBB, e.g. #3b82f6)'),
+    tokenLabel: z.string().nullable().optional()
+        .describe('Short token label override (1-4 chars, e.g. "KI", "HF")'),
 });
 
 const ListSchema = z.object({
@@ -752,6 +768,10 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         // Discord player/owner tracking (multi-player games).
         ownerDiscordId: args.ownerDiscordId,
         ownerDiscordName: args.ownerDiscordName,
+        // BM-A1: token visual identity.
+        tokenImageUrl: args.tokenImageUrl,
+        tokenColor: args.tokenColor,
+        tokenLabel: args.tokenLabel,
         skills,
         expertises,
         languages: uniqueStrings(race.proficiencies, args.languages),
@@ -888,6 +908,10 @@ export async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<
         // Discord player/owner tracking (multi-player games).
         ownerDiscordId: args.ownerDiscordId,
         ownerDiscordName: args.ownerDiscordName,
+        // BM-A1: token visual identity.
+        tokenImageUrl: args.tokenImageUrl,
+        tokenColor: args.tokenColor,
+        tokenLabel: args.tokenLabel,
         createdAt: now,
         updatedAt: now
     };
@@ -947,6 +971,10 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
     // Discord player/owner tracking (multi-player games).
     if (args.ownerDiscordId !== undefined) updateData.ownerDiscordId = args.ownerDiscordId;
     if (args.ownerDiscordName !== undefined) updateData.ownerDiscordName = args.ownerDiscordName;
+    // BM-A1: token visual identity.
+    if (args.tokenImageUrl !== undefined) updateData.tokenImageUrl = args.tokenImageUrl;
+    if (args.tokenColor !== undefined) updateData.tokenColor = args.tokenColor;
+    if (args.tokenLabel !== undefined) updateData.tokenLabel = args.tokenLabel;
     if (args.stats !== undefined) updateData.stats = args.stats;
     if (args.cantripsKnown !== undefined) updateData.cantripsKnown = args.cantripsKnown;
     if (args.knownSpells !== undefined) updateData.knownSpells = args.knownSpells;
@@ -2504,6 +2532,11 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         // too for the same withSession stripping reason as the fields above.
         ownerDiscordId: z.string().nullable().optional(),
         ownerDiscordName: z.string().nullable().optional(),
+        // BM-A1: token visual identity — declared here too for the same
+        // withSession stripping reason as the fields above.
+        tokenImageUrl: z.string().nullable().optional(),
+        tokenColor: z.string().nullable().optional(),
+        tokenLabel: z.string().nullable().optional(),
         // Get/Update/Delete fields
         characterId: z.string().optional(),
         // Update condition fields

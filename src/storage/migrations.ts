@@ -1288,6 +1288,12 @@ function runMigrations(db: Database.Database) {
     // no default — NULL means unassigned.
     ['owner_discord_id', 'TEXT'],
     ['owner_discord_name', 'TEXT'],
+    // BM-A1: token visual identity (custom portrait URL / color / short
+    // label override) — nullable, NULL means "derive from the sheet
+    // defaults".
+    ['token_image_url', 'TEXT'],
+    ['token_color', 'TEXT'],
+    ['token_label', 'TEXT'],
   ];
   const existingLyrianColumns = new Set(
     (db.prepare('PRAGMA table_info(characters)').all() as { name: string }[]).map(c => c.name)

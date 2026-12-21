@@ -3,6 +3,7 @@ import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } fr
 
 import {
     SizeCategory, GridBounds, lyrianParticipantDefaults,
+    type EncounterMapBackground,
     type LyrianEncounterPhase, type LyrianParticipantState, type LyrianUpkeep
 } from '../../schema/encounter.js';
 import {
@@ -234,6 +235,13 @@ export interface CombatState {
         description?: string;
     }>;
     gridBounds?: GridBounds;   // Phase 2: Spatial boundary validation (BUG-001 fix)
+    /**
+     * BM-A1: battle-map background identity for this encounter. Persisted
+     * with the encounter row (encounters.map_background, EncounterRepository)
+     * and part of the engine state — snapshot()/restore() clone the whole
+     * state, so a rolled-back call rewinds background changes cleanly.
+     */
+    mapBackground?: EncounterMapBackground;
     hasLairActions?: boolean;  // Whether any participant has lair actions
     lairOwnerId?: string;      // ID of the creature that owns the lair
     /**
