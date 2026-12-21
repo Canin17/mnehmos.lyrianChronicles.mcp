@@ -223,16 +223,36 @@ export function sealedEntryIds(scene: Scene): string[] {
     return ids;
 }
 
-/** Exact hidden contents behind a sealed entry id (authored entry or conventional key). */
-export function findSealedEntry(scene: Scene, secretId: string): { found: boolean; contents: unknown } {
+/**
+ * A sealed entry behind a secret id (authored sealed[] entry or conventional
+ * key): the exact `contents` PLUS the display `label` and spoiler-free
+ * `teaser` the prompt_secret card needs. Authored entries carry label/teaser;
+ * a missing one falls back to the id / the conventional sealed stub (the
+ * same strings maskEngineState renders).
+ */
+export function findSealedEntry(
+    scene: Scene,
+    secretId: string
+): { found: boolean; contents: unknown; label?: string; teaser?: string } {
     const sealed = scene.engineState.sealed;
     if (Array.isArray(sealed)) {
         for (const entry of sealed) {
             const e = (entry ?? {}) as Record<string, unknown>;
-            if (e.id === secretId) return { found: true, contents: e.contents };
+            if (e.id === secretId) {
+                return {
+                    found: true,
+                    contents: e.contents,
+                    label: typeof e.label === 'string' && e.label ? e.label : secretId,
+                    teaser: typeof e.teaser === 'string' && e.teaser
+                        ? e.teaser
+                        : `Sealed entry — reveal with reveal_secret("${secretId}").`
+                };
+            }
         }
     }
-    if (scene.engineState[secretId] !== undefined) return { found: true, contents: scene.engineState[secretId] };
+    if (scene.engineState[secretId] !== undefined) {
+        return { found: true, contents: scene.engineState[secretId], label: secretId, teaser: sealedTeaser(secretId) };
+    }
     return { found: false, contents: undefined };
 }
 

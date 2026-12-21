@@ -17,6 +17,8 @@
  *   outline  — 1-line roadmap for every scene in a world (Turn-0 safe)
  *   reveal_scene   — mark a scene revealed/entered; returns its full payload
  *   reveal_secret   — reveal a named sealed entry (chest/loot/reward/trap)
+ *   prompt_secret  — Discord teaser card for a sealed entry (SCENE_SECRET_JSON;
+ *                    amber teaser + 🔓 Open button until reveal_secret fires)
  *   list_assets    — spoiler-safe module asset listing for a scene/world
  *                    (context/trigger metadata; gm_only media never postable)
  *   show_asset     — post the player-safe discordAsset payload for an asset
@@ -43,12 +45,14 @@ import {
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ModuleAssetSchema, ModuleAssetKindSchema, type ModuleAsset } from '../../schema/module-asset.js';
 import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { RichFormatter } from '../utils/formatter.js';
+import { buildDiscordSecretPrompt } from '../utils/discord-secret-prompt.js';
 import { seedFortCaenIntoDb } from '../../../scripts/seed-fort-caen.js';
 import { seedAGraveMistakeIntoDb } from '../../../scripts/seed-a-grave-mistake.js';
 import { seedSkywreckedHeistIntoDb } from '../../../scripts/seed-skywrecked-heist.js';
 import { seedTheWebOfLiesIntoDb } from '../../../scripts/seed-the-web-of-lies.js';
 
-const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret', 'list_assets', 'show_asset', 'list_modules', 'seed_module'] as const;
+const ACTIONS = ['set', 'list', 'get', 'current', 'outline', 'reveal_scene', 'reveal_secret', 'prompt_secret', 'list_assets', 'show_asset', 'list_modules', 'seed_module'] as const;
 type SceneAction = typeof ACTIONS[number];
 
 function ensureDb() {
@@ -98,6 +102,16 @@ const RevealSceneSchema = z.object({
 
 const RevealSecretSchema = z.object({
     action: z.literal('reveal_secret'),
+    sceneId: z.string().describe('Scene carrying the sealed entry'),
+    secretId: z.string().describe('Sealed entry id (engineState.sealed[].id) or conventional key (combat/rewards/loot/dmNotes/...)')
+});
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CHUNK D2 — INTERACTIVE SECRET PROMPT (DISCORD TEASER CARD)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const PromptSecretSchema = z.object({
+    action: z.literal('prompt_secret'),
     sceneId: z.string().describe('Scene carrying the sealed entry'),
     secretId: z.string().describe('Sealed entry id (engineState.sealed[].id) or conventional key (combat/rewards/loot/dmNotes/...)')
 });
@@ -390,6 +404,72 @@ async function handleRevealSecret(args: z.infer<typeof RevealSecretSchema>): Pro
     };
 }
 
+/**
+ * Chunk D2 — the interactive Discord secret teaser card. READ-ONLY: builds
+ * the card from the CURRENT disclosure state (no mutation, no persistence —
+ * reveal_secret is the unlocking write). SEALED renders the amber teaser
+ * (label + teaser, NEVER the exact contents) with the 🔓 Open / Inspect
+ * button; already-revealed renders the green opened card with the exact
+ * contents. The rich response carries a compact LLM-safe summary + the
+ * SCENE_SECRET_JSON block the Discord consumer extracts.
+ */
+async function handlePromptSecret(args: z.infer<typeof PromptSecretSchema>): Promise<object> {
+    const repo = new SceneRepository(ensureDb());
+    const scene = repo.findById(args.sceneId);
+    if (!scene) {
+        return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
+    }
+    const entry = findSealedEntry(scene, args.secretId);
+    if (!entry.found) {
+        const known = sealedEntryIds(scene);
+        return {
+            error: true,
+            code: 'SECRET_NOT_FOUND',
+            message: `Sealed entry "${args.secretId}" not found on scene "${scene.id}".`,
+            suggestion: known.length > 0
+                ? `Sealed entries on this scene: ${known.join(', ')}`
+                : 'No sealed entries on this scene yet (author engineState.sealed: [{ id, label, teaser, contents }]).'
+        };
+    }
+    const { revealedSecrets } = getDisclosure(scene);
+    const revealed = revealedSecrets.includes(args.secretId);
+    const label = entry.label ?? args.secretId;
+    const discordSecretPrompt = buildDiscordSecretPrompt({
+        sceneId: scene.id,
+        secretId: args.secretId,
+        label,
+        teaser: entry.teaser,
+        contents: entry.contents,
+        revealed
+    });
+    const result = {
+        actionType: 'prompt_secret',
+        success: true,
+        sceneId: scene.id,
+        secretId: args.secretId,
+        revealed,
+        label,
+        message: revealed
+            ? `Sealed entry "${label}" is already revealed — the discordSecretPrompt card in the SCENE_SECRET_JSON block shows its exact contents (no Open button).`
+            : `Sealed entry "${label}" — teaser: ${discordSecretPrompt.teaser}. Post the discordSecretPrompt card in the SCENE_SECRET_JSON block (🔓 Open / Inspect button); reveal_secret unlocks the exact contents.`,
+        discordSecretPrompt
+    };
+    // Compact LLM-safe summary: the SEALED state must never leak the exact
+    // contents (teaser only — the embed + payload already carry them).
+    let output = RichFormatter.header(revealed ? 'Scene Secret — Opened' : 'Scene Secret — Sealed', revealed ? '🔓' : '🔒');
+    output += RichFormatter.keyValue({
+        'Scene': `\`${scene.id}\``,
+        'Secret': `\`${args.secretId}\``,
+        'Label': label,
+        'State': revealed ? 'Opened' : 'Sealed (teaser only)'
+    });
+    output += revealed
+        ? RichFormatter.alert(`Contents: ${discordSecretPrompt.contents}`, 'success')
+        : RichFormatter.alert(`Teaser: ${discordSecretPrompt.teaser}`, 'info');
+    output += RichFormatter.embedJson(result, 'SCENE_SECRET');
+    return { content: [{ type: 'text', text: output }] };
+}
+
 async function handleListAssets(args: z.infer<typeof ListAssetsSchema>): Promise<object> {
     const repo = new SceneRepository(ensureDb());
     let scenes: Scene[];
@@ -638,6 +718,12 @@ const definitions: Record<SceneAction, ActionDefinition> = {
         aliases: ['reveal_container', 'reveal_item', 'open_chest', 'open', 'unseal'],
         description: 'Reveal a named sealed entry (chest, loot cache, hidden reward, trap, bonus objective) on a scene — returns exact contents; persists.'
     },
+    prompt_secret: {
+        schema: PromptSecretSchema,
+        handler: handlePromptSecret,
+        aliases: ['chest_prompt', 'secret_card'],
+        description: 'Build the Discord secret teaser card for a sealed entry (SCENE_SECRET_JSON discordSecretPrompt): SEALED → amber embed with the label + spoiler-free teaser (NEVER the exact contents) + 🔓 Open / Inspect button (lyrian_secret:<sceneId>:<secretId>:open); already-revealed → green opened card with the exact contents and no button. READ-ONLY.'
+    },
     list_assets: {
         schema: ListAssetsSchema,
         handler: handleListAssets,
@@ -688,6 +774,11 @@ export const SceneManageTool = {
     or DM notes for unvisited scenes. Safe for Turn-0 context.
   - 'current' → the LIVE (latest revealed) scene in full; sealed
     loot/chests/rewards show spoiler-free teaser stubs until opened.
+  - 'prompt_secret' → sceneId + secretId: the Discord secret teaser card
+    (SCENE_SECRET_JSON discordSecretPrompt). Sealed entries render an
+    amber teaser (label + teaser ONLY — never the exact contents) with a
+    🔓 Open / Inspect button; already-revealed entries render the green
+    opened card with the exact contents and no button. READ-ONLY.
 
 🎭 UNLOCKING (call only when players trigger the event):
   - 'reveal_scene' → party entered/reached a scene: marks it revealed and
@@ -729,11 +820,11 @@ export const SceneManageTool = {
     (e.g., Fort Caen), call seed_module FIRST — do NOT spawn combat presets
     directly.
 
-Actions: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset, list_modules, seed_module
-Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret, assets/media→list_assets, post_asset/show_image→show_asset, modules/premades→list_modules, load_module/start_module/init_module→seed_module`,
+Actions: set, list, get, current, outline, reveal_scene, reveal_secret, prompt_secret, list_assets, show_asset, list_modules, seed_module
+Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret, chest_prompt/secret_card→prompt_secret, assets/media→list_assets, post_asset/show_image→show_asset, modules/premades→list_modules, load_module/start_module/init_module→seed_module`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
-        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret, list_assets, show_asset, list_modules, seed_module'),
+        action: z.string().describe('Action: set, list, get, current, outline, reveal_scene, reveal_secret, prompt_secret, list_assets, show_asset, list_modules, seed_module'),
         worldId: z.string().optional(),
         sceneId: z.string().optional(),
         characterId: z.string().optional(),
