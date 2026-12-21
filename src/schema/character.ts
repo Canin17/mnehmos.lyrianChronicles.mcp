@@ -9,6 +9,7 @@ import {
 import { ClimCurrencySchema } from './base-schemas.js';
 import { LyrianExpertiseSchema, LyrianSkillsRecordSchema } from './skills.js';
 import { findLyrianAncestry, findLyrianPrimaryRace, normalizedLookup } from '../content/lyrian-catalog.js';
+import type { LyrianPrimaryRace } from '../content/lyrian-catalog.schema.js';
 
 export const SkillProficiencySchema = z.enum([
     'acrobatics', 'animal_handling', 'arcana', 'athletics', 'deception',
@@ -178,14 +179,42 @@ export type LyrianInjury = z.infer<typeof LyrianInjurySchema>;
 export interface LyrianRaceAncestryValidation {
     valid: boolean;
     reason?: string;
+    /** Set when the ancestry resolved to a canon Demon CLAN (race.clans)
+     *  instead of an ancestry record — carries the canonical clan slug to
+     *  persist (CW-A1: clans are sub-races for their primary race). */
+    clan?: { slug: string; name: string };
+}
+
+/** Canonical slug for a Demon clan display name ('Aerial Mages' ->
+ *  'aerial-mages'): the catalog slug convention — lowercase, non-alphanumeric
+ *  runs collapsed to single hyphens, edges trimmed. */
+export function lyrianClanSlug(clanName: string): string {
+    return clanName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+}
+
+/** Resolve a race.clans entry by case/slug-insensitive name — 'saboteurs',
+ *  'Saboteurs' and 'aerial-mages' all match their canon clan (CW-A1). */
+export function findLyrianClan(
+    race: LyrianPrimaryRace,
+    query: string,
+): { slug: string; name: string } | undefined {
+    const normalized = normalizedLookup(query);
+    if (!normalized) return undefined;
+    for (const clan of race.clans ?? []) {
+        if (normalizedLookup(clan) === normalized) {
+            return { slug: lyrianClanSlug(clan), name: clan };
+        }
+    }
+    return undefined;
 }
 
 /**
  * Validate an ancestry against the selected primary race using the runtime
  * catalog (rulebook: "Each subrace belongs to a primary race and you can
- * only pick a subrace that matches your primary race"). Human and Demon
- * have no ancestries in the catalog (Demons pick a clan on the race record
- * instead), so any ancestry pairing fails for them.
+ * only pick a subrace that matches your primary race"). Human has no
+ * ancestries at all; Demons have no ancestry RECORDS — their sub-races are
+ * the canon clans on the race record (race.clans: Aerial Mages, Magical
+ * Artillery, Saboteurs), matched case/slug-insensitively (CW-A1).
  */
 export function validateRaceAncestryPairing(primaryRace: string, ancestry?: string): LyrianRaceAncestryValidation {
     const raceQuery = (primaryRace ?? '').trim();
@@ -206,6 +235,12 @@ export function validateRaceAncestryPairing(primaryRace: string, ancestry?: stri
     }
     const record = findLyrianAncestry(ancestryQuery);
     if (!record) {
+        // Demon clans ride the race record (race.clans), not the ancestry
+        // collection: 'saboteurs' / 'Aerial Mages' resolve on the Demon row.
+        const clan = findLyrianClan(race, ancestryQuery);
+        if (clan) {
+            return { valid: true, clan };
+        }
         return { valid: false, reason: `'${ancestry}' is not a canon ancestry` };
     }
     if (normalizedLookup(record.primaryRace) !== normalizedLookup(race.name)) {

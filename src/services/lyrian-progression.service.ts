@@ -988,6 +988,25 @@ function formatChoiceLabel(choice: unknown): string {
     }
 }
 
+/**
+ * CW-A1: the Heart/Soul passive picks a class's ladder steps 4/6 offer — the
+ * SAME parse unlockClassAbility validates against (step 4 raises SUB stats,
+ * step 6 raises MAIN stats; the v0.13.3 corpus never mixes the two). A forced
+ * single-option step yields an EMPTY list: resolveStatPick applies it without
+ * asking, so the Discord creation wizard skips the pick for that step.
+ */
+export function lyrianClassStepStatOptions(klass: LyrianClass): {
+    heartOptions: string[];
+    soulOptions: string[];
+} {
+    const heart = parseStatChoices(klass.progression.step4HeartText ?? '', LYRIAN_SUB_STAT_NAMES);
+    const soul = parseStatChoices(klass.progression.step6SoulText ?? '', LYRIAN_MAIN_STAT_NAMES);
+    return {
+        heartOptions: heart.length > 1 ? heart : [],
+        soulOptions: soul.length > 1 ? soul : [],
+    };
+}
+
 // ----------------------------------------------------------------------------
 // KEY-ABILITY SKILL GRANTS (V2-05 — the Cavalier "Mounted Basics" pattern)
 // ----------------------------------------------------------------------------

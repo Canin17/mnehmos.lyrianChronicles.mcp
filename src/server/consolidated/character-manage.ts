@@ -20,7 +20,7 @@ import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
-import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
+import { ClassProgressionRepo, EXP_PER_CLASS_TIER } from '../../storage/repos/class-progression.repo.js';
 import { resolveCombatEngine } from '../handlers/combat-handlers.js';
 import type Database from 'better-sqlite3';
 import {
@@ -34,6 +34,7 @@ import {
     LyrianInjurySchema,
     LYRIAN_MAIN_STAT_ARRAY,
     LYRIAN_SUB_STAT_ARRAY,
+    lyrianClanSlug,
     validateCreationMainStats,
     validateCreationSubStats,
     validateRaceAncestryPairing,
@@ -52,6 +53,10 @@ import { ItemRepository } from '../../storage/repos/item.repo.js';
 import {
     LyrianSkillsRecordSchema,
     LyrianExpertiseSchema,
+    LYRIAN_MAIN_SKILLS,
+    LYRIAN_MAIN_SKILL_SUBSTAT,
+    LYRIAN_SUB_STATS,
+    type LyrianSubStat,
 } from '../../schema/skills.js';
 import {
     getLyrianCatalog,
@@ -62,6 +67,7 @@ import {
     findLyrianBreakthrough,
     findLyrianClass,
     findLyrianKeyAbility,
+    normalizedLookup,
 } from '../../content/lyrian-catalog.js';
 import {
     type LyrianPrimaryRace as LyrianPrimaryRaceRecord,
@@ -79,6 +85,9 @@ import {
     LyrianBreakthroughNotFoundError,
     LyrianClassNotFoundError,
     LYRIAN_SPIRIT_CORE_EXP_CAP,
+    LYRIAN_CLASS_STEP_EXP_COST,
+    lyrianClassLadderLength,
+    lyrianClassStepStatOptions,
 } from '../../services/lyrian-progression.service.js';
 import {
     buildDiscordSheetPayload,
@@ -96,7 +105,7 @@ import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'export_character', 'import_character', 'set_token', 'clear_token'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'wizard_options', 'discord_wizard', 'wizard_submit', 'export_character', 'import_character', 'set_token', 'clear_token'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -168,7 +177,9 @@ const CreateSchema = z.object({
     primaryRace: z.string().optional()
         .describe('Lyrian primary race (human, demon, chimera, fae, youkai); catalog-validated, case-insensitive. Defaults to human'),
     ancestry: z.string().optional()
-        .describe('Lyrian ancestry (subrace); must belong to primaryRace (Human/Demon have none)'),
+        .describe('Lyrian ancestry (subrace); must belong to primaryRace (Demon: a canon clan — Aerial Mages / Magical Artillery / Saboteurs; Human: none). Alias: subrace'),
+    subrace: z.string().optional()
+        .describe('Alias of ancestry (Discord creation wizard); same validation + canonical slug persistence'),
     mainStats: LyrianMainStatsSchema.optional()
         .describe('Lyrian main stats — base assignment from the canon array [5,4,4,3], any order'),
     subStats: LyrianSubStatsSchema.optional()
@@ -258,7 +269,9 @@ const UpdateSchema = z.object({
     primaryRace: z.string().optional()
         .describe('Lyrian primary race (human, demon, chimera, fae, youkai); ancestry pairing is validated'),
     ancestry: z.string().optional()
-        .describe('Lyrian ancestry; must belong to the effective primary race'),
+        .describe('Lyrian ancestry; must belong to the effective primary race (Demon: a canon clan). Alias: subrace'),
+    subrace: z.string().optional()
+        .describe('Alias of ancestry (Discord creation wizard); same validation + canonical slug persistence'),
     unitTier: LyrianUnitTierSchema.optional(),
     spiritCore: z.number().int().min(0).optional(),
     exp: z.number().int().min(0).optional(),
@@ -672,12 +685,17 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
 
     // ── RB Step 1: Primary race + ancestry ─────────────────────────────────
     const primaryRaceQuery = args.primaryRace ?? 'human';
-    const pairing = validateRaceAncestryPairing(primaryRaceQuery, args.ancestry);
+    // subrace is the Discord creation wizard's alias for ancestry (CW-A1).
+    const ancestryQuery = args.subrace ?? args.ancestry;
+    const pairing = validateRaceAncestryPairing(primaryRaceQuery, ancestryQuery);
     if (!pairing.valid) {
         throw new Error(pairing.reason ?? 'Invalid primary race / ancestry pairing');
     }
     const race = findLyrianPrimaryRace(primaryRaceQuery)!;
-    const ancestry = args.ancestry ? findLyrianAncestry(args.ancestry) : undefined;
+    const ancestry = ancestryQuery ? findLyrianAncestry(ancestryQuery) : undefined;
+    // Demon clans resolve through the race record (pairing.clan) — no
+    // ancestry row exists, and the catalog carries no clan-level bonuses.
+    const clan = pairing.clan;
 
     // ── RB Step 2: Stat arrays ─────────────────────────────────────────────
     const unitTier: LyrianUnitTier = args.unitTier ?? 'pc';
@@ -756,7 +774,7 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
         mainStats,
         subStats,
         primaryRace: race.slug,
-        ancestry: ancestry?.slug,
+        ancestry: ancestry?.slug ?? clan?.slug,
         unitTier,
         spiritCore: 0,
         exp,
@@ -809,7 +827,9 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
             },
             ancestry: ancestry
                 ? { slug: ancestry.slug, name: ancestry.name, primaryRace: ancestry.primaryRace, traits: ancestry.traits }
-                : null,
+                : clan
+                    ? { slug: clan.slug, name: clan.name, primaryRace: race.name, traits: [] }
+                    : null,
             statArrays: {
                 main: [...LYRIAN_MAIN_STAT_ARRAY],
                 sub: [...LYRIAN_SUB_STAT_ARRAY],
@@ -834,7 +854,7 @@ async function handleLyrianCreate(args: z.infer<typeof CreateSchema>): Promise<o
                 },
             },
         },
-        message: `Created Lyrian character: ${args.name} (${race.name}${ancestry ? ` / ${ancestry.name}` : ''})`,
+        message: `Created Lyrian character: ${args.name} (${race.name}${ancestry ? ` / ${ancestry.name}` : clan ? ` / ${clan.name}` : ''})`,
     };
 }
 
@@ -1017,10 +1037,12 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
     }
 
     // Race/ancestry: validate the effective pairing, then store catalog slugs
-    // (same normalization character_manage:create applies).
-    if (args.primaryRace !== undefined || args.ancestry !== undefined) {
+    // (same normalization character_manage:create applies). `subrace` is the
+    // Discord creation wizard's alias for `ancestry` (CW-A1).
+    const ancestryArg = args.subrace ?? args.ancestry;
+    if (args.primaryRace !== undefined || ancestryArg !== undefined) {
         const raceQuery = args.primaryRace ?? character.primaryRace ?? '';
-        const ancestryQuery = args.ancestry ?? character.ancestry;
+        const ancestryQuery = ancestryArg ?? character.ancestry;
         const pairing = validateRaceAncestryPairing(raceQuery, ancestryQuery);
         if (!pairing.valid) {
             throw new Error(pairing.reason ?? 'Invalid primary race / ancestry pairing');
@@ -1033,13 +1055,17 @@ async function handleUpdate(args: z.infer<typeof UpdateSchema>): Promise<object>
             updateData.primaryRace = race.slug;
             updateData.race = race.name;
         }
-        if (args.ancestry !== undefined && ancestryQuery?.trim()) {
+        if (ancestryArg !== undefined && ancestryQuery?.trim()) {
             const ancestry = findLyrianAncestry(ancestryQuery);
-            if (!ancestry) {
+            if (ancestry) {
+                updateData.ancestry = ancestry.slug;
+            } else if (pairing.clan) {
+                // Demon clans persist under their canonical slug (CW-A1).
+                updateData.ancestry = pairing.clan.slug;
+            } else {
                 throw new Error(`'${ancestryQuery}' is not a canon ancestry`);
             }
-            updateData.ancestry = ancestry.slug;
-        } else if (args.ancestry !== undefined) {
+        } else if (ancestryArg !== undefined) {
             updateData.ancestry = undefined; // empty ancestry clears the column
         }
     }
@@ -2064,19 +2090,18 @@ function summarizeDiscordSheet(payload: DiscordSheetPayload): string {
     return lines.join('\n');
 }
 
-async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Promise<object> {
-    const { db, characterRepo } = ensureDb();
-    const character = resolveDiscordSheetCharacter(characterRepo, args);
-
-    // Omitted view: combat when the character rides an active encounter
-    // (read-only token scan), otherwise the builder default (overview).
-    const inActiveEncounter = findActiveEncounterIdsForCharacter(db, character.id).length > 0;
-    const view: DiscordSheetView =
-        args.view ?? (inActiveEncounter ? 'combat' : DISCORD_SHEET_DEFAULT_VIEW);
-    const showAllSkills = args.showAllSkills ?? false;
-
-    // Lyrian rows recompute derived stats on read (P3.2/P3.8 pattern);
-    // legacy 5e rows fall back to the builder's em-dash placeholders.
+/**
+ * Build the LIVE Discord sheet for a persisted character — the shared build
+ * path both the discord_sheet action and wizard_submit (CW-A1) use: derived
+ * stats recomputed on read (P3.2/P3.8 pattern; legacy 5e rows fall back to
+ * the builder's em-dash placeholders), class tracks + unlocked abilities +
+ * gear resolved from the DB.
+ */
+function buildCharacterDiscordSheet(
+    db: Database.Database,
+    character: Character | NPC,
+    options: { view: DiscordSheetView; showAllSkills?: boolean },
+): { discordSheet: DiscordSheetPayload; derivedStats: ReturnType<typeof computeLyrianSheetDerivedStats> | Record<string, never> } {
     const derivedStats = character.mainStats ? computeLyrianSheetDerivedStats(character) : {};
     const classRepo = new ClassProgressionRepo(db);
     const classProgress = classRepo.getClasses(character.id);
@@ -2113,9 +2138,24 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
         },
         derivedStats,
         classProgress,
-        { view, showAll: showAllSkills },
+        { view: options.view, showAll: options.showAllSkills ?? false },
         resolveDiscordSheetAbilities(classRepo, character),
     );
+    return { discordSheet, derivedStats };
+}
+
+async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const character = resolveDiscordSheetCharacter(characterRepo, args);
+
+    // Omitted view: combat when the character rides an active encounter
+    // (read-only token scan), otherwise the builder default (overview).
+    const inActiveEncounter = findActiveEncounterIdsForCharacter(db, character.id).length > 0;
+    const view: DiscordSheetView =
+        args.view ?? (inActiveEncounter ? 'combat' : DISCORD_SHEET_DEFAULT_VIEW);
+    const showAllSkills = args.showAllSkills ?? false;
+
+    const { discordSheet } = buildCharacterDiscordSheet(db, character, { view, showAllSkills });
 
     return {
         success: true,
@@ -2127,6 +2167,285 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
         summary: summarizeDiscordSheet(discordSheet),
         discordSheet,
         message: `Discord sheet built for ${character.name} (${view} tab)`,
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// DISCORD CREATION WIZARD (CW-A1) — wizard_options / discord_wizard / wizard_submit
+// ═══════════════════════════════════════════════════════════════════════════
+// The Discord creation wizard (TomoriBot) drives character creation through
+// three actions on this tool:
+//  - wizard_options (READ-ONLY): the compact ZERO-description options catalog
+//    — races, sub-races (Demon carries its 3 canon clans), the canon stat
+//    arrays + the wizard stat codes, the 21 main skills grouped by sub stat,
+//    the 28 Tier-1 classes with their unlock costs + parsed Heart/Soul step
+//    picks, and the starting budget. No flavor text anywhere, so it never
+//    bloats Discord or LLM context.
+//  - discord_wizard (READ-ONLY): opens the wizard — the options payload +
+//    owner/initial-name passthrough as the CHARACTER_WIZARD_JSON block.
+//  - wizard_submit: runs the finished wizard in ONE all-or-nothing unit of
+//    work (Lyrian creation + class unlocks + ladder steps) and returns the
+//    live 9-tab sheet as the CHARACTER_SHEET_JSON block, so the bot can flip
+//    the wizard message straight into the live Discord Character Sheet.
+
+/** The wizard's stat display codes (the sheet's sub-stat labels, lowercased;
+ *  the main-stat codes are the wizard vocabulary pinned by the CW-A1 task). */
+const WIZARD_MAIN_STAT_CODES = ['pow', 'foc', 'agi', 'tou'] as const;
+const WIZARD_SUB_STAT_CODES = ['fit', 'cun', 'rsn', 'awr', 'prs'] as const;
+
+export interface LyrianWizardOptions {
+    version: 1;
+    races: Array<{ slug: string; name: string; hasSubraces: boolean; needsHumanBonuses: boolean }>;
+    subracesByRace: Record<string, Array<{ slug: string; name: string }>>;
+    mainStats: string[];
+    mainStatArray: number[];
+    subStats: string[];
+    subStatArray: number[];
+    skills: Array<{ id: string; name: string; subStat: LyrianSubStat }>;
+    startingSkillPoints: number;
+    tier1Classes: Array<{
+        slug: string;
+        name: string;
+        tier: 1;
+        unlockExp: number;
+        unlockIp: number;
+        stepExp: number;
+        ladderLength: number;
+        heartOptions: string[];
+        soulOptions: string[];
+    }>;
+    startingBudget: { exp: number; ip: number; clim: number; breakthroughExp: number };
+}
+
+/**
+ * The creation-wizard options catalog — every number the wizard needs and
+ * NOTHING else (zero description/flavor text): the creation-flow numbers
+ * (starting budget, 10-point skill pool, canon stat arrays), the unlock
+ * costs LyrianProgressionService charges (tier x 100 EXP + 1 IP; 100 EXP per
+ * ladder step), and the Heart/Soul step picks parsed by the SAME parser
+ * unlockClassAbility validates against (lyrianClassStepStatOptions).
+ */
+export function buildWizardOptions(): LyrianWizardOptions {
+    const catalog = getLyrianCatalog();
+    const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
+    const races = catalog.primaryRaces
+        .map((race) => ({
+            slug: race.slug,
+            name: race.name,
+            hasSubraces:
+                (race.clans?.length ?? 0) > 0
+                || catalog.ancestries.some(
+                    (ancestry) => normalizedLookup(ancestry.primaryRace) === normalizedLookup(race.name),
+                ),
+            // Choice-form stat bonuses (Human: 2 picks) need humanStatBonuses.
+            needsHumanBonuses: !Array.isArray(race.statBonuses),
+        }))
+        .sort(byName);
+
+    const subracesByRace: Record<string, Array<{ slug: string; name: string }>> = {};
+    for (const race of catalog.primaryRaces) {
+        const subraces: Array<{ slug: string; name: string }> = [];
+        for (const ancestry of catalog.ancestries) {
+            if (normalizedLookup(ancestry.primaryRace) === normalizedLookup(race.name)) {
+                subraces.push({ slug: ancestry.slug, name: ancestry.name });
+            }
+        }
+        // Demon clans are sub-races (CW-A1): they ride the race record.
+        for (const clan of race.clans ?? []) {
+            subraces.push({ slug: lyrianClanSlug(clan), name: clan });
+        }
+        subracesByRace[race.slug] = subraces.sort(byName);
+    }
+
+    // The 21 main skills, grouped by governing sub stat in rulebook order
+    // (FIT->CUN->RSN->AWR->PRS), A-Z within each group.
+    const skills: Array<{ id: string; name: string; subStat: LyrianSubStat }> = [];
+    for (const subStat of LYRIAN_SUB_STATS) {
+        const group = LYRIAN_MAIN_SKILLS
+            .filter((skillId) => LYRIAN_MAIN_SKILL_SUBSTAT[skillId] === subStat)
+            .map((id) => ({ id, name: prettifyLyrianToken(id), subStat }));
+        group.sort(byName);
+        skills.push(...group);
+    }
+
+    const tier1Classes = catalog.classes
+        .filter((klass) => klass.tier === 1)
+        .map((klass) => {
+            const { heartOptions, soulOptions } = lyrianClassStepStatOptions(klass);
+            return {
+                slug: klass.slug,
+                name: klass.name,
+                tier: 1 as const,
+                unlockExp: klass.tier * EXP_PER_CLASS_TIER,
+                unlockIp: 1,
+                stepExp: LYRIAN_CLASS_STEP_EXP_COST,
+                ladderLength: lyrianClassLadderLength(klass),
+                heartOptions,
+                soulOptions,
+            };
+        })
+        .sort(byName);
+
+    return {
+        version: 1,
+        races,
+        subracesByRace,
+        mainStats: [...WIZARD_MAIN_STAT_CODES],
+        mainStatArray: [...LYRIAN_MAIN_STAT_ARRAY],
+        subStats: [...WIZARD_SUB_STAT_CODES],
+        subStatArray: [...LYRIAN_SUB_STAT_ARRAY],
+        skills,
+        startingSkillPoints: LYRIAN_STARTING_SKILL_POINTS,
+        tier1Classes,
+        startingBudget: {
+            exp: LYRIAN_CREATION_CLASS_EXP,
+            ip: LYRIAN_CREATION_INTERLUDE_POINTS,
+            clim: LYRIAN_CREATION_CLIM,
+            breakthroughExp: LYRIAN_CREATION_BREAKTHROUGH_EXP,
+        },
+    };
+}
+
+const WizardOptionsSchema = z.object({
+    action: z.literal('wizard_options'),
+});
+
+const DiscordWizardSchema = z.object({
+    action: z.literal('discord_wizard'),
+    initialName: z.string().optional()
+        .describe('Preset character name for the wizard UI'),
+    ownerDiscordId: z.string().optional()
+        .describe('Discord user ID (snowflake) of the player opening the wizard'),
+    ownerDiscordName: z.string().optional()
+        .describe('Discord display name / handle of the player opening the wizard'),
+});
+
+/** One wizard class pick: unlock the class + advance its ladder to
+ *  targetLevel (internal level 0 = unlock only, 7 = Mastered). */
+const WizardSubmitClassSchema = z.object({
+    class: z.string().describe('Lyrian class to unlock (name, slug, or id; catalog-resolved)'),
+    targetLevel: z.number().int().min(0).max(7)
+        .describe('Internal class level to reach (0 = unlock only, 7 = Mastered)'),
+    heartChoice: z.string().optional()
+        .describe('Step 4 (Heart) sub-stat pick (validated against the class step text)'),
+    soulChoice: z.string().optional()
+        .describe('Step 6 (Soul) main-stat pick (validated against the class step text)'),
+    skillChoice: z.any().optional()
+        .describe('Step 2 (skills) "+5 skill points" allocation (required to pass step 2)'),
+});
+
+const WizardSubmitSchema = z.object({
+    action: z.literal('wizard_submit'),
+    name: z.string().min(1).describe('Character name'),
+    primaryRace: z.string().describe('Lyrian primary race (human, demon, chimera, fae, youkai)'),
+    subrace: z.string().optional()
+        .describe('Sub-race (alias of ancestry; Demon clans accepted)'),
+    ancestry: z.string().optional()
+        .describe('Ancestry/sub-race (subrace wins when both are passed)'),
+    humanStatBonuses: z.array(z.string()).optional()
+        .describe('Stat picks for choice-form racial bonuses (Human: exactly 2)'),
+    mainStats: LyrianMainStatsSchema
+        .describe('Lyrian main stats — canon array [5,4,4,3], any order'),
+    subStats: LyrianSubStatsSchema
+        .describe('Lyrian sub stats — canon array [5,4,3,2,1], any order'),
+    skills: LyrianSkillsRecordSchema.optional()
+        .describe('Starting skill points by skill id (10-point creation pool)'),
+    classes: z.array(WizardSubmitClassSchema).optional()
+        .describe('Classes to unlock + ladder to internal level 0-7 (0 = unlock only, 7 = Mastered)'),
+    background: z.string().optional(),
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Discord user ID (snowflake) of the player owning this character'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Discord display name / handle of the owning player'),
+});
+
+async function handleWizardOptions(): Promise<object> {
+    return {
+        success: true,
+        actionType: 'wizard_options',
+        options: buildWizardOptions(),
+    };
+}
+
+async function handleDiscordWizard(args: z.infer<typeof DiscordWizardSchema>): Promise<object> {
+    return {
+        success: true,
+        actionType: 'discord_wizard',
+        discordWizard: {
+            version: 1,
+            ...(args.ownerDiscordId !== undefined ? { ownerDiscordId: args.ownerDiscordId } : {}),
+            ...(args.ownerDiscordName !== undefined ? { ownerDiscordName: args.ownerDiscordName } : {}),
+            ...(args.initialName !== undefined ? { initialName: args.initialName } : {}),
+            options: buildWizardOptions(),
+        },
+        message: 'Opened the interactive Lyrian character creation wizard.',
+    };
+}
+
+async function handleWizardSubmit(args: z.infer<typeof WizardSubmitSchema>): Promise<object> {
+    const { db } = ensureDb();
+
+    // 1. The 6-step Lyrian creation flow (subrace is the wizard's alias for
+    //    ancestry; Demon clans resolve through the pairing validation).
+    const createArgs = CreateSchema.parse({
+        action: 'create',
+        name: args.name,
+        primaryRace: args.primaryRace,
+        ancestry: args.subrace ?? args.ancestry,
+        humanStatBonuses: args.humanStatBonuses,
+        mainStats: args.mainStats,
+        subStats: args.subStats,
+        skills: args.skills,
+        background: args.background,
+        ownerDiscordId: args.ownerDiscordId,
+        ownerDiscordName: args.ownerDiscordName,
+    });
+    const created = await handleLyrianCreate(createArgs) as { id: string; name: string };
+    const characterId = created.id;
+
+    // 2. Class unlocks + ladder steps. Every failure (requirements, EXP,
+    //    a missing Heart/Soul pick) THROWS, so the enclosing withSession
+    //    Unit-of-Work rolls the whole call back — zero partial rows.
+    const service = new LyrianProgressionService(db);
+    const classesApplied: Array<{ class: string; targetLevel: number }> = [];
+    for (const item of args.classes ?? []) {
+        service.unlockClass(characterId, item.class);
+        for (let step = 1; step <= item.targetLevel; step += 1) {
+            service.unlockClassAbility(characterId, item.class, {
+                skillChoice: item.skillChoice,
+                heartChoice: item.heartChoice,
+                soulChoice: item.soulChoice,
+            });
+        }
+        classesApplied.push({ class: item.class, targetLevel: item.targetLevel });
+    }
+
+    // 3. The live 9-tab sheet — the same build path discord_sheet uses.
+    const character = new CharacterRepository(db).findById(characterId);
+    if (!character) {
+        throw new Error(`Wizard character ${characterId} vanished mid-transaction`);
+    }
+    const { discordSheet, derivedStats } = buildCharacterDiscordSheet(db, character, {
+        view: DISCORD_SHEET_DEFAULT_VIEW,
+    });
+
+    const appliedNote = classesApplied.length > 0
+        ? ' with ' + classesApplied.map(
+            (entry) => `${entry.class} -> internal level ${entry.targetLevel}`,
+        ).join(', ')
+        : '';
+    return {
+        success: true,
+        actionType: 'wizard_submit',
+        characterId,
+        character,
+        derivedStats,
+        classesApplied,
+        discordSheet,
+        message: `Created ${created.name} via the creation wizard${appliedNote} — `
+            + `${character.exp ?? 0} EXP / Spirit Core ${character.spiritCore ?? 0} remain. `
+            + 'Post or edit the discordSheet payload in the CHARACTER_SHEET_JSON block as the live sheet.',
     };
 }
 
@@ -2385,6 +2704,24 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         aliases: ['discord', 'sheet'],
         description: 'Build the Discord character-sheet payload (embeds + components + structured data) for any tab, read-only — the display path for "show my sheet in Discord" requests, not get'
     },
+    wizard_options: {
+        schema: WizardOptionsSchema,
+        handler: handleWizardOptions,
+        aliases: ['creation_wizard_options', 'char_wizard_options'],
+        description: 'Read the compact ZERO-description Discord creation-wizard options catalog: races, sub-races (Demon carries the 3 canon clans), canon stat arrays + wizard stat codes, the 21 main skills grouped by sub stat, the 28 Tier-1 classes with unlock costs + parsed Heart/Soul step picks, starting budget. READ-ONLY'
+    },
+    discord_wizard: {
+        schema: DiscordWizardSchema,
+        handler: handleDiscordWizard,
+        aliases: ['create_wizard', 'char_wizard', 'new_character_wizard'],
+        description: 'Open the interactive Discord character creation wizard: the CHARACTER_WIZARD_JSON payload (version 1 + the options catalog + ownerDiscordId/ownerDiscordName/initialName passthrough) for the bot wizard UI. READ-ONLY'
+    },
+    wizard_submit: {
+        schema: WizardSubmitSchema,
+        handler: handleWizardSubmit,
+        aliases: ['submit_wizard', 'create_from_wizard'],
+        description: 'Run the finished creation wizard in ONE all-or-nothing unit of work: Lyrian creation (primaryRace + subrace/ancestry + stat arrays + skills) then every classes entry (unlock + ladder steps to internal level 0-7) — returns the live 9-tab CHARACTER_SHEET_JSON sheet payload (discordSheet, characterId, character, derivedStats, classesApplied, message); any failure rolls back to zero rows'
+    },
     export_character: {
         schema: ExportCharacterSchema,
         handler: handleExportCharacter,
@@ -2417,6 +2754,10 @@ export const CharacterManageTool = {
 
 🧭 GM ONBOARDING: When the campaign has no PCs yet (session_manage flags needsCharacterCreation), ask the player for their choices and walk them through the 6-step Lyrian v0.13.3 creation flow below — do NOT invent or auto-generate PCs.
 
+🧙 DISCORD CREATION WIZARD (CW-A1): When a player wants to create a new character interactively in Discord, call action: 'discord_wizard' (aliases: create_wizard, char_wizard, new_character_wizard) — READ-ONLY; returns the CHARACTER_WIZARD_JSON payload (version 1 + the options catalog + ownerDiscordId/ownerDiscordName/initialName passthrough) for the bot's wizard UI.
+- wizard_options (aliases: creation_wizard_options, char_wizard_options) — the same compact ZERO-description options catalog standalone: races, sub-races (Demon carries the 3 canon clans — Aerial Mages / Magical Artillery / Saboteurs), canon stat arrays + wizard stat codes, the 21 main skills grouped by sub stat, the 28 Tier-1 classes with unlock costs + their Heart/Soul step picks, starting budget.
+- wizard_submit (aliases: submit_wizard, create_from_wizard) — run the finished wizard in ONE all-or-nothing unit of work: Lyrian creation (primaryRace + subrace/ancestry + stat arrays + humanStatBonuses + skills) then every classes entry (unlock_class + unlock_class_ability ladder steps to targetLevel 0-7; heartChoice/soulChoice/skillChoice per the wizard's step picks) — returns the live 9-tab sheet (CHARACTER_SHEET_JSON: discordSheet, characterId, character, derivedStats, classesApplied, message). Any failure rolls the whole thing back (zero partial rows).
+
 👤 CHARACTER LIFECYCLE:
 1. create - Define character with class/race/stats (legacy path; pass mainStats for Lyrian creation)
 2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types
@@ -2447,7 +2788,9 @@ export const CharacterManageTool = {
 🧬 LYRIAN CREATION (v0.13.3 — 6 steps):
 - Pass mainStats/subStats to run the Lyrian creation flow instead of the legacy 5e path
   (phases tagged with the rulebook "Character Creation" step each implements):
-  1. [RB step 1] primaryRace (human|demon|chimera|fae|youkai) + optional ancestry — catalog-validated;
+  1. [RB step 1] primaryRace (human|demon|chimera|fae|youkai) + optional ancestry/subrace — catalog-validated;
+     Demon clans (Aerial Mages / Magical Artillery / Saboteurs) are sub-races — the canonical slug persists
+     and the sheet renders "Demon (Saboteurs)"; Human has no sub-race;
      racial stat bonuses & proficiencies apply automatically (Human: 2 picks via humanStatBonuses)
   2. [RB step 2] mainStats must match the canon array [5,4,4,3], subStats [5,4,3,2,1] (values in any order);
      allowCustomStats: true or unitTier != pc skips array enforcement (NPCs/bosses)
@@ -2577,7 +2920,7 @@ export const CharacterManageTool = {
   cured / GM override) and clears the marker.
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, export/backup->export_character, import/restore->import_character, update_token/token_set->set_token, delete_token/remove_token->clear_token`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, creation_wizard_options/char_wizard_options->wizard_options, create_wizard/char_wizard/new_character_wizard->discord_wizard, submit_wizard/create_from_wizard->wizard_submit, export/backup->export_character, import/restore->import_character, update_token/token_set->set_token, delete_token/remove_token->clear_token`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -2674,6 +3017,20 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
             .describe('Discord sheet tab (discord_sheet action; default: overview — or combat in an active encounter)'),
         showAllSkills: z.boolean().optional()
             .describe('Include untrained (0-point) skills in the discord_sheet skills tab (default false)'),
+        // Discord creation wizard fields (CW-A1) — declared here too for the
+        // same withSession stripping reason as the fields above.
+        subrace: z.string().optional()
+            .describe('Sub-race (alias of ancestry; Discord creation wizard; Demon clans accepted)'),
+        classes: z.array(z.object({
+            class: z.string(),
+            targetLevel: z.number().int().min(0).max(7),
+            heartChoice: z.string().optional(),
+            soulChoice: z.string().optional(),
+            skillChoice: z.any().optional(),
+        })).optional()
+            .describe('Classes to unlock + ladder to internal level 0-7 (wizard_submit; 0 = unlock only, 7 = Mastered)'),
+        initialName: z.string().optional()
+            .describe('Preset character name for the Discord creation wizard (discord_wizard action)'),
         // Portable export/import action fields — declared here too for the
         // same withSession stripping reason as the fields above.
         snapshot: PortableCharacterSnapshotSchema.optional()
@@ -3089,6 +3446,52 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                 output += data.summary + '\n';
             }
             output += RichFormatter.alert(data.message || 'Discord sheet built', 'success');
+        } else if (action === 'wizard_options' || action === 'creation_wizard_options' || action === 'char_wizard_options') {
+            // CW-A1: the compact ZERO-description creation-wizard catalog —
+            // the full payload rides the embedded JSON below.
+            const options = data.options ?? {};
+            const subraceCount = Object.values((options.subracesByRace ?? {}) as Record<string, unknown[]>)
+                .reduce((sum, list) => sum + list.length, 0);
+            output = RichFormatter.header('Character Creation Wizard Options', '🧙');
+            output += RichFormatter.keyValue({
+                'Options version': options.version,
+                'Primary races': options.races?.length ?? 0,
+                'Sub-races (incl. Demon clans)': subraceCount,
+                'Tier-1 classes': options.tier1Classes?.length ?? 0,
+                'Main skills': options.skills?.length ?? 0,
+                'Starting skill points': options.startingSkillPoints,
+            });
+            output += RichFormatter.alert('Compact creation catalog — zero flavor text. The full payload rides the embedded JSON.', 'info');
+        } else if (action === 'discord_wizard' || action === 'create_wizard' || action === 'char_wizard' || action === 'new_character_wizard') {
+            // CW-A1: the wizard-open payload — the bot's wizard UI consumes
+            // the CHARACTER_WIZARD_JSON block.
+            const wizard = data.discordWizard ?? {};
+            const options = wizard.options ?? {};
+            output = RichFormatter.header('Character Creation Wizard', '🧙');
+            output += RichFormatter.keyValue({
+                'Wizard version': wizard.version,
+                'Initial name': wizard.initialName ?? '—',
+                'Owner': wizard.ownerDiscordName ?? wizard.ownerDiscordId ?? '—',
+                'Primary races': options.races?.length ?? 0,
+                'Tier-1 classes': options.tier1Classes?.length ?? 0,
+            });
+            output += RichFormatter.alert(data.message || 'Creation wizard opened', 'success');
+        } else if (action === 'wizard_submit' || action === 'submit_wizard' || action === 'create_from_wizard') {
+            // CW-A1: the finished wizard — the live sheet rides the
+            // CHARACTER_SHEET_JSON block for the bot to post/edit.
+            output = RichFormatter.header(`Creation Wizard: ${data.character?.name ?? 'Character'}`, '🧙');
+            output += RichFormatter.keyValue({
+                'Character': data.character?.name,
+                'ID': data.characterId,
+                'Race': data.character?.race,
+                'Classes applied': (data.classesApplied ?? [])
+                    .map((c: { class: string; targetLevel: number }) => `${c.class} -> L${c.targetLevel}`)
+                    .join(', ') || 'none',
+                'EXP': data.character?.exp,
+                'Spirit Core': data.character?.spiritCore,
+                'Owner': data.character?.ownerDiscordName ?? data.character?.ownerDiscordId ?? '—',
+            });
+            output += RichFormatter.alert(data.message || 'Character created', 'success');
         } else if (action === 'export_character' || action === 'export' || action === 'backup') {
             // Portable export: the full snapshot rides the embedded
             // CHARACTER_MANAGE JSON below; render the digest here.
@@ -3117,8 +3520,14 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
             output += JSON.stringify(data, null, 2) + '\n';
         }
 
-        // Embed JSON for programmatic access
-        output += RichFormatter.embedJson(data, 'CHARACTER_MANAGE');
+        // Embed JSON for programmatic access. CW-A1: the creation-wizard
+        // actions carry their OWN block tags so the Discord consumer extracts
+        // them (the combat-manage COMBAT_TRACKER / combat_map COMBAT_MAP
+        // pattern); every other action keeps CHARACTER_MANAGE.
+        const embedTag = data.actionType === 'discord_wizard' ? 'CHARACTER_WIZARD'
+            : data.actionType === 'wizard_submit' ? 'CHARACTER_SHEET'
+                : 'CHARACTER_MANAGE';
+        output += RichFormatter.embedJson(data, embedTag);
 
         return { content: [{ type: 'text', text: output }] };
     } catch {

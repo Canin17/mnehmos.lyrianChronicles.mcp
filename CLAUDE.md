@@ -4,7 +4,7 @@
 
 The reference backend game engine. **42 MCP tools** (37 consolidated action-routed + 5 meta/event) for complete RPG mechanics, including LLM-driven NPCs via `agent_manage` and the Operator's constraint-perception lens via `perception_manage`.
 **Philosophy:** "LLM describes, engine validates" - Database is source of truth.
-**Status:** Alpha - 5536 tests passing (6 skipped), 269 test files, MCP Protocol fully integrated
+**Status:** Alpha - 5779 tests passing (6 skipped), 282 test files, MCP Protocol fully integrated
 **Migration:** the D&D 5e SRD → **Lyrian Chronicles v0.13.3** migration is **complete** (finalized in P12.4) — a clean break per `docs/ADR-006-lyrian-chronicles-ruleset.md`: the Open5e SRD catalog artifacts and the Bastion seeder are deleted, and `scripts/seed-fort-caen.ts` replaces Bastion as the scenario seeder. Engine-only modules (`worldgen`, `spatial`, `strategy`, `agent`, `perception`, `secret`, `quest`, `narrative`) stay intact.
 
 ## Who consumes this engine
