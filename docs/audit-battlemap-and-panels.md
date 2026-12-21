@@ -146,6 +146,8 @@ Changed surfaces covered: engine `discord-battlemap.ts`, `discord-combat-tracker
 
 TDD discipline: every fix landed RED-first (verified failing pins before the src edit) and GREEN after. Gates: MCP `npm test` 5754 passed / 6 skipped (281 files) + `npm run build` exit 0; TomoriBot 202/202 Lyrian+contract suites, `bun run check`, biome, `audit-comments` (0 errors/0 warnings), `knip`, `check-locales`, `panelButtonColour` all green. Locked `tests/contracts/` untouched (MCP 4-file suite; bot `lyrian-discord.contract.test.ts` 22/22).
 
+**Full-suite baseline comparison (TomoriBot):** `bun run test` unit (673 files) + unit-isolated (38 files) lanes green. The **db regression lane is red on baseline too**: 65 failing tests, and a full-wrapper run on `main` (7937ce85c, tokenizers provisioned) fails the IDENTICAL 65-test set (0 delta either way) — pre-existing shared-temp-DB leakage across the 93-file lane (vector/decay/re-embed tests sensitive to row state from preceding files), NOT a Stream B or fix defect. The 23-file subset run on `main` reproduces 58/65; the remaining 7 appear only when the full lane shares one temp database.
+
 ## Remaining nice-to-haves (no fix committed)
 
 1. **W3** — engine LLM guidance still lists the dropped Next Turn button (`combat-manage.ts:1163`, `:1168`, `:1213`); renumber when convenient (§7).
@@ -154,3 +156,4 @@ TDD discipline: every fix landed RED-first (verified failing pins before the src
 4. `lyrianTokenImageTool` clear path deletes the local file before the engine sync — a sync failure leaves `tokenImageUrl` set with no file; both states are reported in `data`, acceptable.
 5. `run_9a0d1d836ec7` resolves in neither repo — future audit tasks should cite branch ranges (as here), not run labels.
 6. The MCP audit worktree needed the primary tree's `better-sqlite3` build copied in (`node_modules/better-sqlite3/build`) — Orca worktree installs skip the native binding.
+7. **TomoriBot db regression lane red on baseline** — 65 tests fail identically on `main` and on the audited state (full-wrapper comparison, 0 delta); the primary checkout also needed `tokenizers/` provisioned (copied from the worktree, 32M) before the wrapper would run at all. Pre-existing; worth a follow-up isolation pass in the db lane, not a Stream B blocker.
