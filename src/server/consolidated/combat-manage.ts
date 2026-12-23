@@ -1160,12 +1160,12 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                 encounterId: params.encounterId,
                 round: state.round,
                 activeParticipant: active?.name,
-                message: `Combat tracker ready for encounter ${params.encounterId} — round ${state.round}, ${discordTracker.combatants.length} visible combatant(s), active: ${active ? active.name : 'none'}. Post/edit the discordTracker payload in the COMBAT_TRACKER_JSON block as ONE updating embed (🔄 Refresh / ⏭ Next Turn / 🗺️ Map buttons).`,
+                message: `Combat tracker ready for encounter ${params.encounterId} — round ${state.round}, ${discordTracker.combatants.length} visible combatant(s), active: ${active ? active.name : 'none'}. Post/edit the discordTracker payload in the COMBAT_TRACKER_JSON block as ONE updating embed (🔄 Refresh / 🗺️ Map (turns advance via combat_manage advance)).`,
                 discordTracker
             };
         },
         aliases: ['tracker', 'initiative_panel'],
-        description: 'Build/update the live Discord combat tracker panel: the COMBAT_TRACKER_JSON discordTracker payload (spoiler-safe initiative order with the ▶ active-turn marker, HP bars / qualitative health bands under hideNpcInfo, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / ⏭ Next Turn / 🗺️ Map buttons. hideNpcInfo defaults true (enemies/NPCs show qualitative bands instead of exact HP). READ-ONLY. Aliases: tracker, initiative_panel.'
+        description: 'Build/update the live Discord combat tracker panel: the COMBAT_TRACKER_JSON discordTracker payload (spoiler-safe initiative order with the ▶ active-turn marker, HP bars / qualitative health bands under hideNpcInfo, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / 🗺️ Map (turns advance via combat_manage advance). hideNpcInfo defaults true (enemies/NPCs show qualitative bands instead of exact HP). READ-ONLY. Aliases: tracker, initiative_panel.'
     }
 };
 
@@ -1212,10 +1212,10 @@ Aliases: start/begin→create, state/status→get, finish/stop→end, restore/re
 - discord_tracker - build/update the ONE live initiative panel in Discord: the
   COMBAT_TRACKER_JSON discordTracker payload carries the spoiler-safe initiative
   order (▶ active-turn marker, HP bars / qualitative health bands for hidden
-  enemies/NPCs, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / ⏭ Next
-  Turn / 🗺️ Map buttons. hideNpcInfo defaults true (enemies/NPCs show qualitative
-  bands instead of exact HP). READ-ONLY — re-invoke on every state change to
-  update the same embed. Aliases: tracker, initiative_panel.
+  enemies/NPCs, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / 🗺️ Map
+  (turns advance via combat_manage advance). hideNpcInfo defaults true (enemies/NPCs
+  show qualitative bands instead of exact HP). READ-ONLY — re-invoke on every
+  state change to update the same embed. Aliases: tracker, initiative_panel.
   Example: { action: "discord_tracker", encounterId, hideNpcInfo: true }
 
 For combat ACTIONS (attack, move, cast), use combat_action tool instead.
