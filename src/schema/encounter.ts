@@ -420,7 +420,7 @@ export const TokenSchema = z.object({
     conditions: z.array(ConditionSchema),
     position: PositionSchema.optional(), // CRIT-003: Spatial position for movement
     // Phase 4: Movement economy
-    movementSpeed: z.number().default(30), // Base speed in feet (6 squares at 5ft/square)
+    movementSpeed: z.number().default(20), // Base speed in feet — Lyrian canon 20ft (4 squares at 5ft/square); 5e legacy 30ft (6 squares)
     movementRemaining: z.number().optional(), // Remaining movement this turn
     size: SizeCategorySchema.default('medium'), // Creature size for footprint
     abilityScores: z.object({

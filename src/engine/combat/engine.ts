@@ -94,7 +94,7 @@ function lyrianAwareMovementSeed(
  *
  * Spatial combat properties (Phase 1-4):
  * - position: Current grid position
- * - movementSpeed: Base speed in feet (default 30)
+ * - movementSpeed: Base speed in feet (default 20, Lyrian canon; 5e legacy 30)
  * - movementRemaining: Remaining movement this turn
  * - size: Creature size category (affects footprint)
  *
@@ -145,7 +145,7 @@ export interface CombatParticipant extends LyrianParticipantState {
     lyrianConditions?: ActiveLyrianCondition[];
     position?: { x: number; y: number; z?: number };  // CRIT-003: Spatial position
     // Phase 4: Movement economy
-    movementSpeed?: number;       // Base speed in feet (default 30)
+    movementSpeed?: number;       // Base speed in feet (default 20, Lyrian canon; 5e legacy 30)
     movementRemaining?: number;   // Remaining movement this turn (in feet)
     size?: SizeCategory;          // Creature size for footprint calculation
     hasDashed?: boolean;          // Whether dash action was used this turn
