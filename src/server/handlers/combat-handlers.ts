@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { CombatEngine, CombatParticipant, CombatState, CombatActionResult } from '../../engine/combat/engine.js';
+import { CombatEngine, CombatParticipant, CombatState, CombatActionResult, lyrianAwareMovementSeed } from '../../engine/combat/engine.js';
 import { SpatialEngine } from '../../engine/spatial/engine.js';
 
 import { PubSub } from '../../engine/pubsub.js';
@@ -132,8 +132,9 @@ function buildStateJson(state: CombatState, encounterId: string, sessionId?: str
             // Spatial visualization data
             position: p.position ?? null,
             size: p.size ?? 'medium',
-            movementSpeed: p.movementSpeed ?? 30,
-            movementRemaining: p.movementRemaining ?? (p.movementSpeed ?? 30),
+            // AUDIT P0-1 seed helper: Lyrian reports canon speed (20), legacy keeps 5e 30.
+            movementSpeed: lyrianAwareMovementSeed(p, state.ruleset === 'lyrian'),
+            movementRemaining: p.movementRemaining ?? lyrianAwareMovementSeed(p, state.ruleset === 'lyrian'),
             // Combat stats for frontend/auto-calc
             ac: p.ac,
             attackDamage: p.attackDamage,
@@ -1205,7 +1206,8 @@ export async function handleCreateEncounter(args: unknown, ctx: SessionContext) 
             // doesn't declare (actionUsed, movementRemaining, ...).
             ...p,
             // Spatial normalization (PR #57/#59 contract).
-            movementSpeed: p.movementSpeed ?? 30,
+            // AUDIT P0-1 seed helper: Lyrian persists canon speed (20), legacy keeps 5e 30.
+            movementSpeed: lyrianAwareMovementSeed(p, state.ruleset === 'lyrian'),
             size: p.size ?? 'medium'
         })),
         round: state.round,

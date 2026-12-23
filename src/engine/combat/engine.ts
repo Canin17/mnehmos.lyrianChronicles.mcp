@@ -73,7 +73,7 @@ import { findLyrianAbility } from '../../content/lyrian-catalog.js';
  * `movementSpeed`. Legacy encounters keep `movementSpeed ?? 30` so the 5e
  * tests stay green.
  */
-function lyrianAwareMovementSeed(
+export function lyrianAwareMovementSeed(
     p: { speed?: number; movementSpeed?: number },
     lyrian: boolean | undefined
 ): number {
