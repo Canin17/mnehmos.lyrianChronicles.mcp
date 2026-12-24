@@ -380,7 +380,7 @@ export const CharacterSchema = z.object({
     skillProficiencies: z.array(SkillProficiencySchema).optional().default([])
         .describe('Skills the character is proficient in'),
     /**
-     * @deprecated 5e saving throw proficiencies — Lyrian uses the Toughness save bonus. Kept at P12.4: character-manage.ts create/update input schemas wire it.
+     * @deprecated 5e saving throw proficiencies — Lyrian uses the Toughness save bonus (RB L92/L172: save = 2d10+Toughness). Kept at P12.4: character-manage.ts create/update input schemas wire it.
      */
     saveProficiencies: z.array(SaveProficiencySchema).optional().default([])
         .describe('Saving throws the character is proficient in'),
