@@ -75,7 +75,7 @@ The original 195 tools were consolidated into **37 action-based tools** plus 5 s
 | Metric | Before | After | Change |
 |--------|--------|-------|--------|
 | MCP Tools | 195 | 42 | **78% reduction** |
-| Tests | 1,242 | 4,895 | +294% coverage |
+| Tests | 1,242 | 5,837 | +370% coverage |
 | Token overhead | ~50K | ~6-8K | **85% reduction** |
 
 ### Meta-Tools for Discovery
