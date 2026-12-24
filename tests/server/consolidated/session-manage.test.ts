@@ -1,6 +1,7 @@
 /**
  * Tests for consolidated session_manage tool
- * Validates all 2 actions: initialize, get_context
+ * Validates 2 of the 3 actions: initialize, get_context
+ * (reset_campaign lives in session-manage-reset.test.ts)
  */
 
 import { handleSessionManage, SessionManageTool } from '../../../src/server/consolidated/session-manage.js';

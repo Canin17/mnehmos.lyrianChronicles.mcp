@@ -39,7 +39,7 @@ const TOOL_DESCRIPTORS: Readonly<Record<string, ToolDescriptor>> = {
     strategy_manage: { category: 'strategy', keywords: ['nation', 'alliance', 'territory', 'strategy', 'diplomacy'], capabilities: ['Nation management', 'Diplomacy', 'Territory'] },
     turn_manage: { category: 'turn-management', keywords: ['turn', 'phase', 'ready', 'poll', 'results', 'async'], capabilities: ['Turn phases', 'Action submission', 'Result polling'] },
     spawn_manage: { category: 'world', keywords: ['spawn', 'create', 'encounter', 'location', 'tactical'], capabilities: ['Spawn characters', 'Create locations', 'Generate encounters'] },
-    session_manage: { category: 'meta', keywords: ['session', 'initialize', 'context', 'start', 'resume'], capabilities: ['Session initialization', 'Context loading'] },
+    session_manage: { category: 'meta', keywords: ['session', 'initialize', 'context', 'start', 'resume', 'wipe', 'reset', 'restart', 'purge', 'clear', 'campaign'], capabilities: ['Session initialization', 'Context loading', 'Campaign wipe (confirm-gated preview → delete)', 'Campaign restart after wipe'] },
     travel_manage: { category: 'party', keywords: ['travel', 'move', 'rest', 'loot', 'journey', 'party'], capabilities: ['Party travel', 'Encounter looting', 'Camp/rest'] },
     batch_manage: { category: 'meta', keywords: ['batch', 'bulk', 'create', 'workflow', 'template'], capabilities: ['Bulk character creation', 'Workflows', 'Templates'] },
     agent_manage: { category: 'agent', keywords: ['agent', 'llm', 'npc', 'ai', 'persona', 'invoke', 'prompt', 'memory', 'autonomous'], capabilities: ['LLM-driven NPC minds', 'Modular prompt slices', 'Plain-text intent declarations', 'Auto-invoke on initiative'] },

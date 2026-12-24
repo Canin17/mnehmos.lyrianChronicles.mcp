@@ -4,7 +4,7 @@
 [![License: ISC](https://img.shields.io/badge/license-ISC-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)]()
 [![MCP](https://img.shields.io/badge/MCP-Compatible-green.svg)]()
-[![Tests](https://img.shields.io/badge/tests-5810%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-5815%20passing-brightgreen.svg)]()
 [![Tools](https://img.shields.io/badge/MCP%20tools-42-blue.svg)]()
 
 **A rules-enforced RPG backend that turns any LLM into a game master who can't cheat.**
@@ -211,7 +211,7 @@ This engine implements the **Event-Driven Agentic AI Architecture**:
 | `strategy_manage` | create_nation, get_state, propose_alliance, claim_region, resolve_turn, list_nations | Grand strategy simulation |
 | `turn_manage` | init, get_status, submit_actions, mark_ready, poll_results | Async turn management |
 | `spawn_manage` | spawn_character, spawn_location, spawn_encounter, spawn_preset_location, spawn_tactical, spawn_lyrian_enemy, spawn_lyrian_encounter, list_presets, budget_check | Entity and encounter spawning (legacy + Lyrian) |
-| `session_manage` | initialize, get_context | Session state management |
+| `session_manage` | initialize, get_context, reset_campaign | Session state management; confirm-gated campaign wipe + restart |
 | `travel_manage` | travel, loot, rest, travel_stealthily | Party movement and field actions |
 | `batch_manage` | create_characters, create_npcs, distribute_items, execute_workflow, list_templates, get_template, execute_sequence | Bulk operations |
 | `scene_manage` | set, list, get, current, outline, reveal_scene, reveal_secret, prompt_secret, list_assets, show_asset, list_modules, seed_module | DM-committed shared scenes — the engine-side "what is happening now"; scene outlines/reveals, secret prompts, asset browsing, and module seeding |
@@ -257,7 +257,7 @@ git clone https://github.com/Canin17/mnehmos.lyrianChronicles.mcp.git
 cd mnehmos.lyrianChronicles.mcp
 npm install
 npm run build
-npm test  # 5810 tests should pass
+npm test  # 5815 tests should pass
 ```
 
 **Try the Lyrian newbie module** — `scripts/seed-fort-caen.ts` seeds *Trouble At Fort Caen* from `docs/fort-caen/` (module text, bootstrap JSON, seed SPEC):
@@ -388,7 +388,7 @@ src/
     ├── fuzzy-enum.ts      # Action matching with typo tolerance
     └── schema-shorthand.ts # Token-efficient parsing
 
-tests/                # 5810 tests mirroring src/ structure
+tests/                # 5815 tests mirroring src/ structure
 docs/                 # White paper, ADRs, fort-caen scenario bundle, audit docs
 scripts/              # seed-fort-caen.ts, Lyrian catalog sync
 config/               # lyrian-v0.13.3-runtime.json (pinned rules catalog)
@@ -437,8 +437,8 @@ the consolidated contracts, and the adapter matrix is enforced by
 
 ```bash
 npm test
-# 5810 tests passing, 6 skipped
-# 285 test files
+# 5815 tests passing, 6 skipped
+# 286 test files
 # Coverage across all 42 tools (37 consolidated + 5 meta/event)
 ```
 

@@ -1,14 +1,17 @@
 /**
  * Consolidated session_manage tool
  * Replaces: initialize_session, get_narrative_context
- * 2 tools → 1 tool with 2 actions
+ * 2 tools → 1 tool with 2 actions (+ reset_campaign: campaign lifecycle wipe)
  */
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
+import type Database from 'better-sqlite3';
 import { matchAction, isGuidingError } from '../../utils/fuzzy-enum.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
+import { getTenant } from '../../storage/tenant-context.js';
+import { getCombatManager } from '../state/combat-manager.js';
 import { PartyRepository } from '../../storage/repos/party.repo.js';
 import { QuestRepository } from '../../storage/repos/quest.repo.js';
 import { WorldRepository } from '../../storage/repos/world.repo.js';
@@ -19,7 +22,7 @@ export interface McpResponse {
     content: Array<{ type: 'text'; text: string }>;
 }
 
-const ACTIONS = ['initialize', 'get_context'] as const;
+const ACTIONS = ['initialize', 'get_context', 'reset_campaign'] as const;
 
 type SessionAction = typeof ACTIONS[number];
 
@@ -34,7 +37,17 @@ const ALIASES: Record<string, SessionAction> = {
     'narrative': 'get_context',
     'narrative_context': 'get_context',
     'get_narrative': 'get_context',
-    'summary': 'get_context'
+    'summary': 'get_context',
+    'wipe': 'reset_campaign',
+    'wipe_campaign': 'reset_campaign',
+    'reset': 'reset_campaign',
+    'restart': 'reset_campaign',
+    'restart_campaign': 'reset_campaign',
+    'purge': 'reset_campaign',
+    'clear': 'reset_campaign',
+    'clear_campaign': 'reset_campaign',
+    'new_campaign': 'reset_campaign',
+    'start_fresh': 'reset_campaign'
 };
 
 // ── GM character creation onboarding gate ─────────────────────────────
@@ -103,7 +116,10 @@ const SessionManageInputSchema = z.object({
     includeWorld: z.boolean().optional().default(true).describe('Include world state'),
     includeNarrative: z.boolean().optional().default(true).describe('Include recent narrative'),
     includeCombat: z.boolean().optional().default(true).describe('Include active combat'),
-    narrativeLimit: z.number().int().min(1).max(50).optional().default(10).describe('Max narrative entries')
+    narrativeLimit: z.number().int().min(1).max(50).optional().default(10).describe('Max narrative entries'),
+
+    // reset_campaign fields
+    confirm: z.boolean().optional().describe('Must be true to actually wipe; without it the action only previews the row counts per table')
 });
 
 type SessionManageInput = z.infer<typeof SessionManageInputSchema>;
@@ -118,8 +134,137 @@ const SessionManageActionSchemas = {
         schema: SessionManageInputSchema.extend({ action: z.literal('get_context') }),
         aliases: ['context', 'narrative', 'narrative_context', 'get_narrative', 'summary'],
         description: 'Get narrative context for AI game mastering'
+    },
+    reset_campaign: {
+        schema: SessionManageInputSchema.extend({ action: z.literal('reset_campaign') }),
+        aliases: ['wipe', 'wipe_campaign', 'reset', 'restart', 'restart_campaign', 'purge', 'clear', 'clear_campaign', 'new_campaign', 'start_fresh'],
+        description: 'Wipe the active campaign (confirm-gated): preview row counts, then delete every row on confirm: true; the campaign restarts empty'
     }
 };
+
+// ── Campaign wipe (reset_campaign) ─────────────────────────────────────
+// The campaign database file IS the campaign: emptying every table leaves
+// the campaign id, file, and schema intact, so initialize/seed_module
+// restart it. Deletion rides the call's unit of work, so a failed wipe
+// rolls back to the pre-wipe state.
+
+/** Every user table in the campaign database, ordered so each table is
+ *  emptied AFTER every table that references it. Foreign keys are ON and
+ *  cannot be toggled inside the call's open transaction, so delete order
+ *  is the only thing between a clean wipe and an FK violation. */
+function campaignTablesInDeleteOrder(db: Database.Database): string[] {
+    const tables = (db.prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).all() as Array<{ name: string }>).map(row => row.name);
+
+    const referencedBy = new Map<string, string[]>();
+    for (const table of tables) referencedBy.set(table, []);
+    for (const table of tables) {
+        const fks = db.pragma(`foreign_key_list(${table})`) as Array<{ table: string }>;
+        for (const fk of fks) {
+            if (referencedBy.has(fk.table)) referencedBy.get(fk.table)!.push(table);
+        }
+    }
+
+    const order: string[] = [];
+    const done = new Set<string>();
+    const visit = (table: string): void => {
+        if (done.has(table)) return;
+        done.add(table);
+        for (const child of referencedBy.get(table)!) visit(child);
+        order.push(table);
+    };
+    for (const table of tables) visit(table);
+    return order;
+}
+
+/** Non-zero row counts per table — the preview and the wipe's deletion ledger. */
+function campaignRowCounts(db: Database.Database, tables: string[]): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const table of tables) {
+        const row = db.prepare(`SELECT COUNT(*) AS n FROM "${table}"`).get() as { n: number };
+        if (row.n > 0) counts[table] = row.n;
+    }
+    return counts;
+}
+
+const CAMPAIGN_RESTART_GUIDANCE = [
+    'Restart this campaign with:',
+    '- session_manage action "initialize" (createNew: true) — a fresh world + party, or',
+    '- scene_manage action "seed_module" (e.g. module "fort-caen") — re-seed a premade module into the empty campaign.'
+].join('\n');
+
+async function handleResetCampaign(input: SessionManageInput, _ctx: SessionContext): Promise<McpResponse> {
+    const { db } = ensureDb();
+    const tables = campaignTablesInDeleteOrder(db);
+    const counts = campaignRowCounts(db, tables);
+    const totalRows = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    const campaignId = getTenant()?.campaignId;
+    const campaignLabel = campaignId ?? 'local database';
+
+    if (!input.confirm) {
+        let output = RichFormatter.header('Campaign Reset — Preview', '🧹');
+        output += RichFormatter.keyValue({
+            'Campaign': campaignLabel,
+            'Tables with data': Object.keys(counts).length,
+            'Rows to delete': totalRows
+        });
+        if (totalRows > 0) {
+            output += RichFormatter.section('Rows that would be deleted');
+            output += RichFormatter.table(
+                ['Table', 'Rows'],
+                Object.entries(counts).sort(([a], [b]) => a.localeCompare(b))
+            );
+        } else {
+            output += '\n*This campaign is already empty.*\n';
+        }
+        output += `\n${CAMPAIGN_RESTART_GUIDANCE}\n`;
+        output += '\n> Nothing was deleted. Call again with `confirm: true` to wipe.\n';
+
+        const result = {
+            success: true,
+            actionType: 'reset_campaign',
+            confirmed: false,
+            campaignId,
+            rowCountByTable: counts,
+            totalRows,
+            message: 'Preview only — nothing deleted. Call again with confirm: true to wipe the campaign.',
+            restart: CAMPAIGN_RESTART_GUIDANCE
+        };
+        output += RichFormatter.embedJson(result, 'SESSION_MANAGE');
+        return { content: [{ type: 'text', text: output }] };
+    }
+
+    for (const table of tables) {
+        db.exec(`DELETE FROM "${table}"`);
+    }
+    // In-memory combat engines cache wiped encounters; they rebuild from the
+    // (empty) encounters table on next access, and a rolled-back wipe
+    // restores the rows they would rebuild from.
+    getCombatManager().clear();
+
+    let output = RichFormatter.header('Campaign Wiped', '🧹');
+    output += RichFormatter.keyValue({
+        'Campaign': campaignLabel,
+        'Tables cleared': tables.length,
+        'Rows deleted': totalRows
+    });
+    output += `\n${CAMPAIGN_RESTART_GUIDANCE}\n`;
+
+    const result = {
+        success: true,
+        actionType: 'reset_campaign',
+        confirmed: true,
+        campaignId,
+        tablesCleared: tables.length,
+        deletedRowCountByTable: counts,
+        totalRowsDeleted: totalRows,
+        message: 'Campaign wiped: every row deleted, schema and campaign id intact. Restart with initialize or seed_module.',
+        restart: CAMPAIGN_RESTART_GUIDANCE
+    };
+    output += RichFormatter.embedJson(result, 'SESSION_MANAGE');
+    return { content: [{ type: 'text', text: output }] };
+}
 
 // Action handlers
 async function handleInitialize(input: SessionManageInput, ctx: SessionContext): Promise<McpResponse> {
@@ -442,6 +587,8 @@ export async function handleSessionManage(args: unknown, ctx: SessionContext): P
             return handleInitialize(input, ctx);
         case 'get_context':
             return handleGetContext(input, ctx);
+        case 'reset_campaign':
+            return handleResetCampaign(input, ctx);
         default:
             return {
                 content: [{
@@ -461,6 +608,10 @@ export const SessionManageTool = {
 🎮 SESSION WORKFLOW:
 1. initialize - Start/resume session (loads or creates world + party)
 2. get_context - Get comprehensive context for AI decision-making
+3. reset_campaign - WIPE the active campaign (confirm-gated). Call once to
+   preview row counts per table, then call with confirm: true to delete every
+   row. Schema + campaign id survive; restart with initialize or
+   scene_manage seed_module.
 
 📋 CONTEXT INCLUDES:
 - Party members with HP, level, class
@@ -472,9 +623,11 @@ export const SessionManageTool = {
 💡 AI USAGE:
 Call get_context at conversation start to understand game state.
 Inject context into system prompt for informed storytelling.
+Use reset_campaign to clear test debris (stray NPCs, half-built characters)
+and start the campaign fresh — never wipe without showing the preview first.
 
-Actions: initialize, get_context
-Aliases: init/start→initialize, context/narrative→get_context`,
+Actions: initialize, get_context, reset_campaign
+Aliases: init/start→initialize, context/narrative→get_context, wipe/reset/restart/purge/clear→reset_campaign`,
     actionSchemas: SessionManageActionSchemas,
     inputSchema: SessionManageInputSchema
 };

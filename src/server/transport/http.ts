@@ -153,10 +153,11 @@ export async function startHttpServerTransport(
 
         // Campaign erasure.
         //
-        // Deliberately an HTTP route rather than an MCP tool: session_manage is
-        // exposed to the model, and a prompt injection that could wipe a
-        // campaign is not a capability worth handing over. Only the web host,
-        // holding the service token and a signed tenant context, can reach this.
+        // Host-level erasure: only the web host, holding the service token and
+        // a signed tenant context, can reach this, and it deletes the campaign
+        // file outright — no confirm. The model-facing side is session_manage's
+        // confirm-gated reset_campaign, which empties the tables inside its own
+        // unit of work so the campaign stays restartable.
         if (url.pathname === '/campaign') {
             if (!isAuthorized(req, authToken)) {
                 res.writeHead(401, { 'content-type': 'application/json' });
