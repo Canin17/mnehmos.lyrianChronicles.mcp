@@ -4,7 +4,7 @@
 [![License: ISC](https://img.shields.io/badge/license-ISC-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)]()
 [![MCP](https://img.shields.io/badge/MCP-Compatible-green.svg)]()
-[![Tests](https://img.shields.io/badge/tests-5785%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-5791%20passing-brightgreen.svg)]()
 [![Tools](https://img.shields.io/badge/MCP%20tools-42-blue.svg)]()
 
 **A rules-enforced RPG backend that turns any LLM into a game master who can't cheat.**
@@ -257,7 +257,7 @@ git clone https://github.com/Canin17/mnehmos.lyrianChronicles.mcp.git
 cd mnehmos.lyrianChronicles.mcp
 npm install
 npm run build
-npm test  # 5785 tests should pass
+npm test  # 5791 tests should pass
 ```
 
 **Try the Lyrian newbie module** — `scripts/seed-fort-caen.ts` seeds *Trouble At Fort Caen* from `docs/fort-caen/` (module text, bootstrap JSON, seed SPEC):
@@ -388,7 +388,7 @@ src/
     ├── fuzzy-enum.ts      # Action matching with typo tolerance
     └── schema-shorthand.ts # Token-efficient parsing
 
-tests/                # 5785 tests mirroring src/ structure
+tests/                # 5791 tests mirroring src/ structure
 docs/                 # White paper, ADRs, fort-caen scenario bundle, audit docs
 scripts/              # seed-fort-caen.ts, Lyrian catalog sync
 config/               # lyrian-v0.13.3-runtime.json (pinned rules catalog)
@@ -437,8 +437,8 @@ the consolidated contracts, and the adapter matrix is enforced by
 
 ```bash
 npm test
-# 5785 tests passing, 6 skipped
-# 282 test files
+# 5791 tests passing, 6 skipped
+# 284 test files
 # Coverage across all 42 tools (37 consolidated + 5 meta/event)
 ```
 

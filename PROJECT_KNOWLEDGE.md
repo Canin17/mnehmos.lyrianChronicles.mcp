@@ -9,7 +9,7 @@
 | **Project Type** | MCP Server |
 | **Status** | Active (Alpha) |
 | **Tool Count** | 42 (37 consolidated + 5 meta/event) |
-| **Tests** | 5785 passing, 6 skipped |
+| **Tests** | 5791 passing, 6 skipped |
 | **Last Updated** | 2026-12-23 |
 
 ## Overview
@@ -322,7 +322,7 @@ const encounter = await spawn_manage({
 | Package | Version | Purpose |
 |---------|---------|---------|
 | typescript | ^5.9.3 | TypeScript compiler with strict mode enabled |
-| vitest | ^1.6.1 | Test framework (5785 passing tests, 6 skipped) |
+| vitest | ^1.6.1 | Test framework (5791 passing tests, 6 skipped) |
 | @types/node | ^24.10.1 | Node.js type definitions |
 | @types/better-sqlite3 | ^7.6.13 | SQLite type definitions |
 | @types/ws | ^8.5.10 | WebSocket type definitions |
@@ -367,7 +367,7 @@ npm install
 # Build TypeScript
 npm run build
 
-# Run tests (5785 tests should pass)
+# Run tests (5791 tests should pass)
 npm test
 ```
 
@@ -460,26 +460,25 @@ Or using standalone binary:
 
 | Location | Severity | Description |
 |----------|----------|-------------|
-| `src/engine/magic/spell-resolver.ts:170` | high | Add target's save modifier to spell saves |
-| `src/engine/magic/spell-resolver.ts:282` | high | Implement summoning spell effects |
-| `src/engine/magic/scroll.ts:97` | medium | Add proficiency tracking to character schema |
-| `src/engine/combat/engine.ts:585` | medium | Implement proper crit rules (double dice) |
-| `src/engine/strategy/diplomacy-engine.ts:107` | low | Get turn from TurnProcessor instead of hardcoded |
-| `src/engine/strategy/turn-processor.ts:32` | low | Persist GDP update to database |
+| `src/engine/magic/spell-resolver.ts:187` | high (deferred) | Save modifiers in generic `resolveSpell` — unimplementable there (no target character in scope); the live save path is the cast_spell handler re-resolving per target (d20 + abilityMod vs spellSaveDC). Lyrian saves (2d10+Toughness, RB L92/L172) already live via ability-resolver `resolveLyrianSave` (P7.3). Upgrade when a spell-like surface needs per-target saves. |
+| `src/engine/magic/spell-resolver.ts:305` | high (deferred) | `case 'summon'` — zero summon-effect spells in the 5e spell DB; Lyrian summoning lives at the ABILITY layer ('summon' exclusivity keyword + ability-validator `SUMMON_LIMIT` P7.2, riding 34 true abilities). Upgrade only if a spell-like surface ever needs summon effects. |
+| `src/engine/magic/scroll.ts:118` | medium (deferred) | Proficiency tracking in `rollArcanaCheck` — no scalar proficiency bonus in Lyrian (skills/expertise taxonomy; PB computed on the fly where needed); whole function `@deprecated` — Lyrian Talismans (P7.5) need no check. |
+
+Implemented 2026-12-23 (audit backlog): crit dice-doubling via `rollDamageDetailed` on the seeded stream (engine.ts executeAttack + executeOpportunityAttack), diplomacy `turnNumber` stamped from the resolved turn, nation GDP persisted via `NationRepository.updateGdp`.
 
 ### Skipped Tests
 
 | Location | Severity | Reason |
 |----------|----------|--------|
-| `tests/server/consolidated/batch-manage.test.ts:230,245` | medium | distribute_items needs items in items table first |
-| `tests/mcp/streaming.test.ts:21` | low | Windows process spawn timeout at MCP init |
-| `tests/server/spellcasting.test.ts:1262` | high | Needs save modifier implementation (TODO above) |
-| `tests/server/spellcasting.test.ts:1408,1422` | high | Counterspell not yet implemented |
+| `tests/server/consolidated/batch-manage.test.ts:230,246` | medium | distribute_items needs items in items table first |
+| `tests/mcp/streaming.test.ts:16` | low | Windows process spawn timeout at MCP init |
+| `tests/server/spellcasting.test.ts:1261` | high | Needs save modifier implementation (TODO above) |
+| `tests/server/spellcasting.test.ts:1427,1441` | high | Counterspell not yet implemented |
 
 ### Future Considerations
 
-1. Implement save modifiers for spell saves (high priority TODO)
-2. Implement summoning spell type (high priority TODO)
+1. Spell-like per-target save surface (generic resolver has no target in scope; Lyrian saves already live via resolveLyrianSave, P7.3)
+2. Spell-like summon effects (Lyrian summoning is ability-layer: 'summon' keyword + SUMMON_LIMIT, P7.2)
 3. Add cover mechanics to tactical combat (half cover, three-quarters cover)
 4. Add authentication layer for networked transports (TCP/WebSocket)
 5. Build visual debugger / world inspector UI for development
@@ -489,7 +488,7 @@ Or using standalone binary:
 
 | Metric | Status |
 |--------|--------|
-| Tests | 5785 passing, 6 skipped across 282 test files |
+| Tests | 5791 passing, 6 skipped across 284 test files |
 | Type Safety | TypeScript strict mode, near-zero `any` in consolidated tools |
 | Validation | Zod runtime validation on all tool inputs |
 | Documentation | JSDoc on public APIs, white paper, ADR docs |
@@ -609,7 +608,7 @@ mnehmos.rpg.mcp/
 │       ├── fuzzy-enum.ts             # Levenshtein distance fuzzy matching
 │       ├── schema-shorthand.ts       # Zod schema construction helpers
 │       └── logger.ts                 # Logging utility
-├── tests/                            # 282 test files, 5785 tests
+├── tests/                            # 284 test files, 5791 tests
 │   ├── setup.ts                      # Test setup (crypto polyfill)
 │   ├── helpers/                      # Test utilities and legacy wrappers
 │   ├── combat/                       # Combat engine tests
