@@ -38,7 +38,3 @@ export function getConsolidatedToolCategories(): ToolCategory[] {
         'turn-management', 'meta', 'narrative', 'agent'
     ];
 }
-
-export function getConsolidatedToolByName(name: string) {
-    return buildConsolidatedRegistry()[name] || null;
-}

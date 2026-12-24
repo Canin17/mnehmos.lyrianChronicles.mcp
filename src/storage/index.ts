@@ -16,7 +16,6 @@ import { isDatabaseBusy, withDatabaseLock } from './db-locks.js';
  * from the no-argument getDb() they use in production.
  */
 let overrideDb: Database.Database | null = null;
-let configuredDbPath: string | null = null;
 /** Set only by useSingleUserDatabase(): the local transports, not tests' setDb(). */
 let singleUserMode = false;
 
@@ -111,7 +110,7 @@ function getDefaultDbPath(): string {
  * Resolve database path, ensuring it's absolute.
  */
 function resolveDbPath(path?: string): string {
-    const dbPath = path || configuredDbPath || getDefaultDbPath();
+    const dbPath = path || getDefaultDbPath();
 
     // Special case: SQLite in-memory database
     if (dbPath === ':memory:') {
@@ -130,24 +129,6 @@ function resolveDbPath(path?: string): string {
 
     // Make relative paths absolute based on CWD
     return join(process.cwd(), dbPath);
-}
-
-/**
- * Configure the database path before initialization.
- * Call this before getDb() to set a custom path.
- */
-export function configureDbPath(path: string): void {
-    if (overrideDb) {
-        throw new Error('Cannot configure database path after database has been initialized');
-    }
-    configuredDbPath = isAbsolute(path) ? path : join(process.cwd(), path);
-}
-
-/**
- * Get the configured or default database path (for logging/debugging).
- */
-export function getDbPath(): string {
-    return resolveDbPath();
 }
 
 /**

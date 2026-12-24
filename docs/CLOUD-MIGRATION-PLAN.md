@@ -118,7 +118,7 @@ Implements ADR-005 items 3 and 4, plus identity tables.
 5. **Domain facades** for combat, world, character, party, inventory, quest, agent.
    Handlers orchestrate I/O only.
 6. **Delete the 19 `ensureDb()` copies.** They are not merely duplicated — they diverge:
-   `ensureDb()` reads `RPG_DATA_DIR` while `getDbPath()` reads `RPG_MCP_DB_PATH`, and
+   `ensureDb()` reads `RPG_DATA_DIR` while `getDefaultDbPath()` reads `RPG_MCP_DB_PATH`, and
    which one wins depends on call order because `getDb()` memoizes on first call. Replace
    with a db handle injected through `RequestContext`.
 
