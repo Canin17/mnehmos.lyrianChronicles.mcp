@@ -538,6 +538,127 @@ describe('narrative_manage consolidated tool', () => {
         });
     });
 
+    describe('action: get_context (default world)', () => {
+        // The outer beforeEach seeds exactly one world into a fresh
+        // in-memory DB. These tests need other DB states (no worlds at all,
+        // or several worlds), so each opens its own DB first; the handlers
+        // resolve through ensureDb() -> getDb(), which returns whatever
+        // overrideDb is current.
+
+        it('returns an empty context when the campaign has no worlds at all', async () => {
+            closeDb();
+            getDb(':memory:');
+
+            const result = await handleNarrativeManage({
+                action: 'get_context'
+            }, ctx) as any;
+
+            const parsed = JSON.parse(result.content[0].text);
+            expect(parsed).toEqual({ sectionCount: 0, noteCount: 0, context: '' });
+        });
+
+        it('resolves the most recently updated world when worldId is omitted', async () => {
+            closeDb();
+            const freshDb = getDb(':memory:');
+            const worldRepo = new WorldRepository(freshDb);
+            const stale = '2020-01-01T00:00:00.000Z';
+            const now = new Date().toISOString();
+            worldRepo.create({
+                id: 'stale-world',
+                name: 'Stale World',
+                seed: '11111',
+                width: 100,
+                height: 100,
+                tileData: '{}',
+                createdAt: stale,
+                updatedAt: stale
+            });
+            worldRepo.create({
+                id: 'active-world',
+                name: 'Active World',
+                seed: '22222',
+                width: 100,
+                height: 100,
+                tileData: '{}',
+                createdAt: now,
+                updatedAt: now
+            });
+
+            await handleNarrativeManage({
+                action: 'add',
+                worldId: 'stale-world',
+                type: 'plot_thread',
+                content: 'STALE-NOTE'
+            }, ctx);
+            await handleNarrativeManage({
+                action: 'add',
+                worldId: 'active-world',
+                type: 'plot_thread',
+                content: 'ACTIVE-NOTE'
+            }, ctx);
+
+            const result = await handleNarrativeManage({
+                action: 'get_context'
+            }, ctx) as any;
+
+            const parsed = JSON.parse(result.content[0].text);
+            expect(parsed.noteCount).toBe(1);
+            expect(parsed.context).toContain('ACTIVE-NOTE');
+            expect(parsed.context).not.toContain('STALE-NOTE');
+        });
+
+        it('still honors an explicit worldId over the default resolution', async () => {
+            closeDb();
+            const freshDb = getDb(':memory:');
+            const worldRepo = new WorldRepository(freshDb);
+            const stale = '2020-01-01T00:00:00.000Z';
+            const now = new Date().toISOString();
+            worldRepo.create({
+                id: 'older-world',
+                name: 'Older World',
+                seed: '33333',
+                width: 100,
+                height: 100,
+                tileData: '{}',
+                createdAt: stale,
+                updatedAt: stale
+            });
+            worldRepo.create({
+                id: 'newer-world',
+                name: 'Newer World',
+                seed: '44444',
+                width: 100,
+                height: 100,
+                tileData: '{}',
+                createdAt: now,
+                updatedAt: now
+            });
+
+            await handleNarrativeManage({
+                action: 'add',
+                worldId: 'newer-world',
+                type: 'plot_thread',
+                content: 'NEWER-NOTE'
+            }, ctx);
+            await handleNarrativeManage({
+                action: 'add',
+                worldId: 'older-world',
+                type: 'plot_thread',
+                content: 'OLDER-NOTE'
+            }, ctx);
+
+            const result = await handleNarrativeManage({
+                action: 'get_context',
+                worldId: 'older-world'
+            }, ctx) as any;
+
+            const parsed = JSON.parse(result.content[0].text);
+            expect(parsed.noteCount).toBe(1);
+            expect(parsed.context).toContain('OLDER-NOTE');
+            expect(parsed.context).not.toContain('NEWER-NOTE');
+        });
+    });
+
     describe('fuzzy matching', () => {
         it('should match typo "serch" to "search"', async () => {
             const result = await handleNarrativeManage({

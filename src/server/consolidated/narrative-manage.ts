@@ -156,7 +156,7 @@ const DeleteSchema = z.object({
 
 const GetContextSchema = z.object({
     action: z.literal('get_context'),
-    worldId: z.string().describe('World/campaign ID'),
+    worldId: z.string().optional().describe('World/campaign ID (defaults to the campaign world when omitted)'),
     includeTypes: z.array(noteTypeSchema()).optional().default(['plot_thread', 'canonical_moment', 'npc_voice', 'foreshadowing']),
     maxPerType: z.number().optional().default(5).describe('Max notes per type'),
     statusFilter: z.array(noteStatusSchema()).optional().default(['active']).describe('Only notes with these statuses'),
@@ -457,6 +457,21 @@ async function handleDelete(args: z.infer<typeof DeleteSchema>): Promise<object>
 async function handleGetContext(args: z.infer<typeof GetContextSchema>): Promise<object> {
     const db = ensureDb();
 
+    // Default-world resolution: an omitted worldId means "this campaign's
+    // world" — the only world, or the most recently updated one when a
+    // campaign holds several. A brand-new campaign DB has no world yet; that
+    // is a valid empty state (the host injects nothing), not an error.
+    let worldId = args.worldId;
+    if (worldId === undefined) {
+        const world = db
+            .prepare('SELECT id FROM worlds ORDER BY updated_at DESC LIMIT 1')
+            .get() as { id: string } | undefined;
+        if (!world) {
+            return { sectionCount: 0, noteCount: 0, context: '' };
+        }
+        worldId = world.id;
+    }
+
     const typePriority: Record<string, number> = {
         'foreshadowing': 100,
         'plot_thread': 90,
@@ -477,7 +492,7 @@ async function handleGetContext(args: z.infer<typeof GetContextSchema>): Promise
 
     for (const noteType of args.includeTypes) {
         let sql = `SELECT * FROM narrative_notes WHERE world_id = ? AND type = ?`;
-        const params: unknown[] = [args.worldId, noteType];
+        const params: unknown[] = [worldId, noteType];
 
         if (args.statusFilter.length > 0) {
             sql += ` AND status IN (${args.statusFilter.map(() => '?').join(',')})`;
@@ -642,7 +657,7 @@ Aliases: add_many/bulk_add/log_session→batch_add, create→add, find→search,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe('Action: add, batch_add, search, update, get, delete, get_context'),
-        worldId: z.string().optional().describe('World ID (required for add, search, get_context)'),
+        worldId: z.string().optional().describe('World ID (required for add, search; get_context defaults to the campaign world)'),
         noteId: z.string().optional().describe('Note ID (required for get, update, delete)'),
         type: noteTypeSchema().optional().describe('Note type: plot_thread, canonical_moment, npc_voice, foreshadowing, session_log'),
         content: z.string().optional().describe('Note content (required for add)'),
