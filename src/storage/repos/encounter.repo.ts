@@ -1,6 +1,6 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import {
-    Encounter,
+    type Encounter,
     EncounterSchema,
     DEFAULT_GRID_BOUNDS,
     lyrianParticipantDefaults,

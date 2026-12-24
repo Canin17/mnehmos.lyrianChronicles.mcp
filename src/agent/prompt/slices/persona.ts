@@ -3,7 +3,7 @@
  * Reads from agent_prompt_slices kind='persona'.
  */
 
-import { AgentRepository } from '../../../storage/repos/agent.repo.js';
+import type { AgentRepository } from '../../../storage/repos/agent.repo.js';
 
 const HEADER = '--- YOU ---';
 

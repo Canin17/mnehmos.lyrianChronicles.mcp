@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { AuraState, AuraStateSchema } from '../../schema/aura.js';
+import type Database from 'better-sqlite3';
+import { type AuraState, AuraStateSchema } from '../../schema/aura.js';
 
 export class AuraRepository {
     constructor(private db: Database.Database) { }

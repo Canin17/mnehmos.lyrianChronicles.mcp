@@ -1,4 +1,4 @@
-import { placeStructures, StructureGenerationOptions } from '../../src/engine/worldgen/structures';
+import { placeStructures, type StructureGenerationOptions } from '../../src/engine/worldgen/structures';
 import { BiomeType } from '../../src/schema/biome';
 import { StructureType } from '../../src/schema/structure';
 

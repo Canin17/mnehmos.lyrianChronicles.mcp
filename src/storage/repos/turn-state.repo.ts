@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { TurnState, TurnStateSchema } from '../../schema/turn-state.js';
+import type Database from 'better-sqlite3';
+import { type TurnState, TurnStateSchema } from '../../schema/turn-state.js';
 
 interface TurnStateRow {
     world_id: string;

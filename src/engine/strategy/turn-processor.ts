@@ -1,8 +1,8 @@
-import { NationRepository } from '../../storage/repos/nation.repo.js';
-import { RegionRepository } from '../../storage/repos/region.repo.js';
-import { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
-import { ConflictResolver } from './conflict-resolver.js';
-import { Nation } from '../../schema/nation.js';
+import type { NationRepository } from '../../storage/repos/nation.repo.js';
+import type { RegionRepository } from '../../storage/repos/region.repo.js';
+import type { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
+import type { ConflictResolver } from './conflict-resolver.js';
+import type { Nation } from '../../schema/nation.js';
 import { roundDown } from '../lyrian/rules-math.js';
 
 export class TurnProcessor {

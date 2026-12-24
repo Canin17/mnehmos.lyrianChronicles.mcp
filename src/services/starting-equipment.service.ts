@@ -17,7 +17,7 @@
  * with the Open5e SRD catalog — Lyrian options are the only route.
  */
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { ItemRepository } from '../storage/repos/item.repo.js';
 import { InventoryRepository } from '../storage/repos/inventory.repo.js';
 import { CharacterRepository } from '../storage/repos/character.repo.js';

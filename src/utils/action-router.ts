@@ -14,12 +14,12 @@
  *   const result = await router(args);
  */
 
-import { z } from 'zod';
+import type { z } from 'zod';
 import {
     matchAction,
     isGuidingError,
     formatGuidingError,
-    MatchResult
+    type MatchResult
 } from './fuzzy-enum.js';
 import type { SessionContext } from '../server/types.js';
 

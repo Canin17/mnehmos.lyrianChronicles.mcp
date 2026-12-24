@@ -1,14 +1,14 @@
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { CombatEngine, CombatParticipant, CombatState, CombatActionResult, lyrianAwareMovementSeed } from '../../engine/combat/engine.js';
+import { CombatEngine, type CombatParticipant, type CombatState, type CombatActionResult, lyrianAwareMovementSeed } from '../../engine/combat/engine.js';
 import { SpatialEngine } from '../../engine/spatial/engine.js';
 
-import { PubSub } from '../../engine/pubsub.js';
+import type { PubSub } from '../../engine/pubsub.js';
 
 import { getCombatManager } from '../state/combat-manager.js';
 import { getDb } from '../../storage/index.js';
 import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 
 // CRIT-006: Import spellcasting validation and resolution
 import { validateSpellCast, consumeSpellSlot, calculateSpellSaveDC } from '../../engine/magic/spell-validator.js';
@@ -3173,7 +3173,7 @@ export async function handleUpdateTerrain(args: unknown, ctx: SessionContext) {
     // Expand ranges into tiles if provided
     const gridWidth = parsed.gridWidth ?? 100;
     const gridHeight = parsed.gridHeight ?? 100;
-    let allTiles: string[] = parsed.tiles ? [...parsed.tiles] : [];
+    const allTiles: string[] = parsed.tiles ? [...parsed.tiles] : [];
 
     if (parsed.ranges) {
         for (const range of parsed.ranges) {

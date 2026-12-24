@@ -16,7 +16,7 @@ import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ItemRepository } from '../../storage/repos/item.repo.js';
 import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { PoiRepository } from '../../storage/repos/poi.repo.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { restoreAllSpellSlots, getSpellcastingConfig } from '../../engine/magic/spell-validator.js';
 // P9.4: Lyrian stealthy travel (rulebook §Traveling Stealthily, L1486-1494)
 import {

@@ -6,9 +6,9 @@
  */
 
 import {
-    LLMProvider,
-    ProviderCallOpts,
-    ProviderCallResult,
+    type LLMProvider,
+    type ProviderCallOpts,
+    type ProviderCallResult,
     ProviderError,
     classifyFetchError,
     classifyHttpStatus

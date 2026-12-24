@@ -29,7 +29,7 @@ import {
   resolveSocialSkillCheck,
   rollStealthVsPerception,
 } from '../../../src/engine/social/stealth-perception';
-import { Character } from '../../../src/schema/character';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 /** Lyrian sub stats used across the checks (Cunning 4, Awareness 3). */

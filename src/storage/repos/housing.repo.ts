@@ -1,12 +1,12 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
-import {
-    type AnimalRaisingStage,
-    type LyrianAnimalRaisingState,
-    type LyrianHouseFacilitiesState,
-    type LyrianHouseProjectState,
-    type PlotLocation,
-    type PlotSize,
+import type {
+    AnimalRaisingStage,
+    LyrianAnimalRaisingState,
+    LyrianHouseFacilitiesState,
+    LyrianHouseProjectState,
+    PlotLocation,
+    PlotSize,
 } from '../../engine/lyrian/housing.js';
 
 /**

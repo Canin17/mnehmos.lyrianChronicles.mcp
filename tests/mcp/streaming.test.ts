@@ -1,4 +1,4 @@
-import { spawn, ChildProcess } from 'child_process';
+import { spawn, type ChildProcess } from 'child_process';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
@@ -16,7 +16,7 @@ describe('Event Streaming Integration', () => {
     it.skip('should receive combat events via MCP notifications', { timeout: 30000 }, async () => {
         return new Promise<void>((resolve, reject) => {
             let step = 0;
-            let receivedEvents: any[] = [];
+            const receivedEvents: any[] = [];
 
             console.log('[TEST] Spawning server process...');
             const serverProcess: ChildProcess = spawn(npx, ['tsx', serverPath], {

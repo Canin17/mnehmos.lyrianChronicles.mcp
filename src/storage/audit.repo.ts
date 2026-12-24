@@ -1,5 +1,5 @@
-import { Database } from 'better-sqlite3';
-import { AuditLog, AuditLogSchema } from '../schema/audit.js';
+import type { Database } from 'better-sqlite3';
+import { type AuditLog, AuditLogSchema } from '../schema/audit.js';
 
 const DEFAULT_MAX_AUDIT_ROWS = 5000;
 /** Prune once per this many inserts, so the cost is not paid on every call. */

@@ -5,10 +5,10 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { ItemRepository } from '../../storage/repos/item.repo.js';
 import { getDb } from '../../storage/index.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { findLyrianItem } from '../../content/lyrian-catalog.js';
 import {

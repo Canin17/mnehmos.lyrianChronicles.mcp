@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { Quest, QuestSchema, QuestLog, QuestLogSchema } from '../../schema/quest.js';
+import type Database from 'better-sqlite3';
+import { type Quest, QuestSchema, type QuestLog, QuestLogSchema } from '../../schema/quest.js';
 
 // Extended types for full quest log
 export interface QuestWithStatus extends Quest {

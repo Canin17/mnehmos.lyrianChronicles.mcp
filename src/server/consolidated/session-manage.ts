@@ -13,7 +13,7 @@ import { PartyRepository } from '../../storage/repos/party.repo.js';
 import { QuestRepository } from '../../storage/repos/quest.repo.js';
 import { WorldRepository } from '../../storage/repos/world.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 
 export interface McpResponse {
     content: Array<{ type: 'text'; text: string }>;

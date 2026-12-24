@@ -50,11 +50,11 @@
  */
 
 import { z } from 'zod';
-import {
+import type {
     CombatEngine,
-    type CombatActionResult,
-    type CombatParticipant,
-    type CombatState
+    CombatActionResult,
+    CombatParticipant,
+    CombatState
 } from '../../engine/combat/engine.js';
 import { ConditionType, DurationType } from '../../engine/combat/conditions.js';
 import {

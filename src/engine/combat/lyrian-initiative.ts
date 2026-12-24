@@ -51,7 +51,7 @@
  * (src/engine/lyrian/skill-encounter.ts, P5.3) mirrors this canon for skill
  * encounters (no LAIR slots, no Delay/Unsheathe, Event participants).
  */
-import { type LyrianUnitTier, type LyrianMainStats } from '../../schema/character.js';
+import type { LyrianUnitTier, LyrianMainStats } from '../../schema/character.js';
 import { LYRIAN_PARTICIPANT_STATE_KEYS } from '../../schema/encounter.js';
 import { computeLyrianDerivedStats } from '../lyrian/derived-stats.js';
 

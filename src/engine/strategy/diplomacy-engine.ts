@@ -1,5 +1,5 @@
-import { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
-import { NationRepository } from '../../storage/repos/nation.repo.js';
+import type { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
+import type { NationRepository } from '../../storage/repos/nation.repo.js';
 
 export class DiplomacyEngine {
     constructor(

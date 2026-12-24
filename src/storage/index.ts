@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { join, isAbsolute, dirname } from 'path';
 import { existsSync, mkdirSync, readdirSync, rmSync } from 'fs';
 import { homedir } from 'os';

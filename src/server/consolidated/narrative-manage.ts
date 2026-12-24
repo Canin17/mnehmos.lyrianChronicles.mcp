@@ -12,9 +12,9 @@
 
 import { z } from 'zod';
 import { v4 as uuidv4 } from 'uuid';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS & ENUMS

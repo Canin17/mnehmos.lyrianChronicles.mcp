@@ -5,7 +5,7 @@
  * consolidated/index.ts.  It does not maintain a second metadata map.
  */
 
-import { ToolMetadata, ToolCategory, ToolRegistry } from './tool-metadata.js';
+import type { ToolMetadata, ToolCategory, ToolRegistry } from './tool-metadata.js';
 import { ConsolidatedTools } from './consolidated/index.js';
 
 let cachedRegistry: ToolRegistry | null = null;

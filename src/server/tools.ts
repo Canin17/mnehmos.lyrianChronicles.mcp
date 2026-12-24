@@ -2,15 +2,15 @@ import { z } from 'zod';
 import { generateWorld } from '../engine/worldgen/index.js';
 import { BIOME_HABITABILITY, WATER_BIOMES, validateStructurePlacement, getSuggestedBiomesForStructure } from '../engine/worldgen/validation.js';
 
-import { PubSub } from '../engine/pubsub.js';
+import type { PubSub } from '../engine/pubsub.js';
 
 import { randomUUID } from 'crypto';
 import { getWorldManager } from './state/world-manager.js';
-import { SessionContext } from './types.js';
+import type { SessionContext } from './types.js';
 import { WorldRepository } from '../storage/repos/world.repo.js';
 import { getDb } from '../storage/index.js';
 import { StructureType } from '../schema/structure.js';
-import { BiomeType } from '../schema/biome.js';
+import type { BiomeType } from '../schema/biome.js';
 import { WorldSnapshotRepository } from '../storage/repos/world-snapshot.repo.js';
 import { persistGeneratedWorldEntities } from '../services/generated-world-persistence.service.js';
 export { LEGACY_SURFACE_POLICY } from './legacy-surface-policy.js';

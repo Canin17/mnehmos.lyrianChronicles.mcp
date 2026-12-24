@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import { initDB } from '../../src/storage/db';
 import { migrate } from '../../src/storage/migrations';
 import { WorldRepository } from '../../src/storage/repos/world.repo';
-import { World } from '../../src/schema/world';
+import type { World } from '../../src/schema/world';
 import { FIXED_TIMESTAMP } from '../fixtures';
 
 const TEST_DB_PATH = 'test-world-repo.db';

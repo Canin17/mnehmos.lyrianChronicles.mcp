@@ -1,4 +1,4 @@
-import { ToolContract, ToolCategory, ToolMetadata } from '../tool-metadata.js';
+import type { ToolContract, ToolCategory, ToolMetadata } from '../tool-metadata.js';
 
 interface ToolDescriptor {
     category: ToolCategory;

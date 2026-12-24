@@ -1,5 +1,5 @@
 import { generateHeightmap } from '../../src/engine/worldgen/heightmap';
-import { generateClimateMap, ClimateMap } from '../../src/engine/worldgen/climate';
+import { generateClimateMap, type ClimateMap } from '../../src/engine/worldgen/climate';
 
 /**
  * Climate Quality Gates

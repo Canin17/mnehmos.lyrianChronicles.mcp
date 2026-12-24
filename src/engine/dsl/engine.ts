@@ -1,7 +1,7 @@
-import { GeneratedWorld } from '../worldgen/index.js';
-import { PatchCommand, CommandType } from './schema.js';
+import type { GeneratedWorld } from '../worldgen/index.js';
+import { type PatchCommand, CommandType } from './schema.js';
 import { validateStructurePlacement, getSuggestedBiomesForStructure } from '../worldgen/validation.js';
-import { StructureType } from '../../schema/structure.js';
+import type { StructureType } from '../../schema/structure.js';
 
 export interface PatchResult {
     success: boolean;

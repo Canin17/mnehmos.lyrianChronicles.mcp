@@ -3,10 +3,10 @@ import { initDB } from '../../../src/storage/db';
 import { migrate } from '../../../src/storage/migrations';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo';
 import { ProviderFactory } from '../../../src/agent/provider/factory';
-import { LLMProvider, ProviderCallResult, ProviderError } from '../../../src/agent/provider/types';
+import { type LLMProvider, type ProviderCallResult, ProviderError } from '../../../src/agent/provider/types';
 import { invokeAgent } from '../../../src/agent/runtime/invoke';
 import { buildAgentRuntime } from '../../../src/agent/runtime/deps';
-import { Character } from '../../../src/schema/character';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 const TEST_DB = 'test-invoke.db';

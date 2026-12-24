@@ -18,8 +18,8 @@ import { randomUUID } from 'crypto';
 import { SecretRepository } from '../../storage/repos/secret.repo.js';
 import { RevealConditionSchema, GameEventSchema } from '../../schema/secret.js';
 import { getDb } from '../../storage/index.js';
-import { SessionContext } from '../types.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS

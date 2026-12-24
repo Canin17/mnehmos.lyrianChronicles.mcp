@@ -28,13 +28,13 @@
 
 import { z } from 'zod';
 import type Database from 'better-sqlite3';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { getCombatManager } from '../state/combat-manager.js';
 import { restoreAllSpellSlots, restorePactSlots, getSpellcastingConfig } from '../../engine/magic/spell-validator.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import {
     LYRIAN_FOOD_MANA_RECOVERY,
     LYRIAN_DAILY_FOOD_UNITS,
@@ -451,7 +451,7 @@ async function handleLongRest(args: z.infer<typeof LongRestSchema>): Promise<obj
     const charClass = character.characterClass || 'fighter';
     const spellConfig = getSpellcastingConfig(charClass);
 
-    let spellSlotsRestored: { type: string; slotsRestored?: number; slotLevel?: number; level1?: number; level2?: number; level3?: number; level4?: number; level5?: number } | undefined = undefined;
+    let spellSlotsRestored: { type: string; slotsRestored?: number; slotLevel?: number; level1?: number; level2?: number; level3?: number; level4?: number; level5?: number } | undefined ;
     let updatedChar = { ...character, hp: newHp };
 
     if (spellConfig.canCast && (character.level ?? 1) >= spellConfig.startLevel) {
@@ -528,7 +528,7 @@ async function handleShortRest(args: z.infer<typeof ShortRestSchema>): Promise<o
     const charClass = character.characterClass || 'fighter';
     const spellConfig = getSpellcastingConfig(charClass);
 
-    let pactSlotsRestored: { slotsRestored: number; slotLevel: number } | undefined = undefined;
+    let pactSlotsRestored: { slotsRestored: number; slotLevel: number } | undefined ;
     let updatedChar: Record<string, unknown> = { hp: newHp };
 
     if (spellConfig.pactMagic && spellConfig.canCast && (character.level ?? 1) >= spellConfig.startLevel) {

@@ -3,7 +3,7 @@ import { DiplomacyRepository } from '../../src/storage/repos/diplomacy.repo.js';
 import { NationRepository } from '../../src/storage/repos/nation.repo.js';
 import { RegionRepository } from '../../src/storage/repos/region.repo.js';
 import { migrate } from '../../src/storage/migrations.js';
-import { Nation } from '../../src/schema/nation.js';
+import type { Nation } from '../../src/schema/nation.js';
 
 describe('DiplomacyRepository', () => {
     let db: Database.Database;

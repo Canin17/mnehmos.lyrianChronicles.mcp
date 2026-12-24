@@ -7,7 +7,7 @@ import { ConcentrationRepository } from '../../../src/storage/repos/concentratio
 import { InventoryRepository } from '../../../src/storage/repos/inventory.repo';
 import { ClassProgressionRepo } from '../../../src/storage/repos/class-progression.repo';
 import { buildCharacterStateSlice } from '../../../src/agent/prompt/slices/character_state';
-import { Character } from '../../../src/schema/character';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 // P12.1 — the Lyrian Chronicles v0.13.3 character sheet branch of

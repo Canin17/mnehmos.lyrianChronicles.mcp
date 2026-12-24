@@ -12,7 +12,7 @@ import { handleAgentManage } from '../../../src/server/consolidated/agent-manage
 import { closeDb, getDb } from '../../../src/storage/index.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
 import { ProviderFactory } from '../../../src/agent/provider/factory.js';
-import { LLMProvider, ProviderCallResult, ProviderError } from '../../../src/agent/provider/types.js';
+import { type LLMProvider, type ProviderCallResult, ProviderError } from '../../../src/agent/provider/types.js';
 import { buildAgentRuntime, setAgentRuntime, clearAgentRuntime } from '../../../src/agent/runtime/deps.js';
 import { randomUUID } from 'crypto';
 

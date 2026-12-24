@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import { initDB } from '../../src/storage/db.js';
 import { migrate } from '../../src/storage/migrations.js';
 import { EncounterRepository } from '../../src/storage/repos/encounter.repo.js';
-import { Encounter, GridBounds, DEFAULT_GRID_BOUNDS } from '../../src/schema/encounter.js';
+import { type Encounter, type GridBounds, DEFAULT_GRID_BOUNDS } from '../../src/schema/encounter.js';
 
 const TEST_DB_PATH = 'test-position-persistence.db';
 

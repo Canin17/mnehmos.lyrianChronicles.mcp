@@ -14,15 +14,15 @@
  * Never throws to the caller — always returns a structured result the DM/UI can display.
  */
 
-import { Agent, AgentCallStatus, effectiveTimeoutMs } from '../../schema/agent.js';
-import { Character, NPC } from '../../schema/character.js';
-import { AgentRuntimeDeps } from './deps.js';
+import { type Agent, type AgentCallStatus, effectiveTimeoutMs } from '../../schema/agent.js';
+import type { Character, NPC } from '../../schema/character.js';
+import type { AgentRuntimeDeps } from './deps.js';
 import { preflight } from './preflight.js';
 import { shouldTripCircuit } from './circuit.js';
-import { checkSceneScope, composeRemoteContactSituation, RemoteContact } from './scope.js';
+import { checkSceneScope, composeRemoteContactSituation, type RemoteContact } from './scope.js';
 import { composePrompt } from '../prompt/compose.js';
-import { ProviderError, ChatMessage } from '../provider/types.js';
-import { ResolvedCompetency, resolveCharacterCompetency } from './competency.js';
+import { ProviderError, type ChatMessage } from '../provider/types.js';
+import { type ResolvedCompetency, resolveCharacterCompetency } from './competency.js';
 
 export interface InvokeInput {
     agentId?: string;

@@ -17,7 +17,7 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ItemRepository } from '../../storage/repos/item.repo.js';
@@ -32,7 +32,7 @@ import {
     inspectTalisman,
     activateTalisman,
 } from '../../engine/magic/scroll.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS & ENUMS

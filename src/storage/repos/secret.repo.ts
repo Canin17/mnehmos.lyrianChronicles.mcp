@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { Secret, SecretSchema, GameEvent, RevealCondition } from '../../schema/secret.js';
+import type Database from 'better-sqlite3';
+import { type Secret, SecretSchema, type GameEvent, type RevealCondition } from '../../schema/secret.js';
 
 export interface SecretFilter {
     worldId?: string;

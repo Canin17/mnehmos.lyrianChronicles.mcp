@@ -6,7 +6,7 @@
  * with. Filtered to a sensible importance floor by default.
  */
 
-import { NpcMemoryRepository, Importance } from '../../../storage/repos/npc-memory.repo.js';
+import type { NpcMemoryRepository, Importance } from '../../../storage/repos/npc-memory.repo.js';
 
 const HEADER = '--- YOUR RECENT MEMORIES ---';
 

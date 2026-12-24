@@ -4,8 +4,8 @@
  */
 
 import { z } from 'zod';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
 import { TurnStateRepository } from '../../storage/repos/turn-state.repo.js';
@@ -14,7 +14,7 @@ import { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
 import { RegionRepository } from '../../storage/repos/region.repo.js';
 import { TurnProcessor } from '../../engine/strategy/turn-processor.js';
 import { ConflictResolver } from '../../engine/strategy/conflict-resolver.js';
-import { TurnActionSchema, TurnAction as SubmittedTurnAction } from '../../schema/turn-state.js';
+import { TurnActionSchema, type TurnAction as SubmittedTurnAction } from '../../schema/turn-state.js';
 import { TurnActionRepository } from '../../storage/repos/turn-action.repo.js';
 import { DiplomacyEngine } from '../../engine/strategy/diplomacy-engine.js';
 import { randomUUID } from 'crypto';

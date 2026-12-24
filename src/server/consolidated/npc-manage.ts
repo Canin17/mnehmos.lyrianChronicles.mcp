@@ -6,18 +6,18 @@
  */
 
 import { z } from 'zod';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
-import { NpcMemoryRepository, Familiarity, Disposition, Importance } from '../../storage/repos/npc-memory.repo.js';
+import { NpcMemoryRepository, type Familiarity, type Disposition, type Importance } from '../../storage/repos/npc-memory.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { AgentRepository } from '../../storage/repos/agent.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
-import { calculateHearingRadius, VolumeLevel } from '../../engine/social/hearing.js';
+import { calculateHearingRadius, type VolumeLevel } from '../../engine/social/hearing.js';
 import { rollStealthVsPerception, isDeafened, getEnvironmentModifier } from '../../engine/social/stealth-perception.js';
 import { handleCreate as handleCharacterCreate } from './character-manage.js';
 import {

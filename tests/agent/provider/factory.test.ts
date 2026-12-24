@@ -1,5 +1,5 @@
 import { ProviderFactory } from '../../../src/agent/provider/factory.js';
-import { LLMProvider, ProviderCallOpts, ProviderCallResult } from '../../../src/agent/provider/types.js';
+import type { LLMProvider, ProviderCallOpts, ProviderCallResult } from '../../../src/agent/provider/types.js';
 
 const ORIGINAL_ENV = { ...process.env };
 

@@ -1,5 +1,5 @@
 import seedrandom from 'seedrandom';
-import { DiceExpression, CalculationResult } from './schemas.js';
+import type { DiceExpression, CalculationResult } from './schemas.js';
 import { assertDiceWithinLimits, MAX_EXPLOSIONS_PER_DIE } from './dice-limits.js';
 
 export class DiceEngine {
@@ -112,7 +112,7 @@ export class DiceEngine {
         const rolls: number[] = [];
 
         for (let i = 0; i < expr.count; i++) {
-            let roll = Math.floor(this.rng() * expr.sides) + 1;
+            const roll = Math.floor(this.rng() * expr.sides) + 1;
             rolls.push(roll);
 
             if (expr.explode && roll === expr.sides) {

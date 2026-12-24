@@ -27,7 +27,7 @@ import {
   getHearingQuality,
   resolveEavesdroppingCheck,
 } from '../../../src/engine/social/hearing';
-import { Character } from '../../../src/schema/character';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 /** Lyrian sub stats used across the checks (Awareness 3). */

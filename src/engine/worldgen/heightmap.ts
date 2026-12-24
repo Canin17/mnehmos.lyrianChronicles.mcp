@@ -92,8 +92,8 @@ function generateLayeredNoise(
 
   // Accumulate octaves
   for (let octave = 0; octave < octaves!; octave++) {
-    const frequency = Math.pow(lacunarity!, octave);
-    const amplitude = Math.pow(persistence!, octave);
+    const frequency = lacunarity! ** octave;
+    const amplitude = persistence! ** octave;
     maxAmplitude += amplitude;
 
     for (let y = 0; y < height; y++) {

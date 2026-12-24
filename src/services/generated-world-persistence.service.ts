@@ -1,8 +1,8 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { BiomeType } from '../schema/biome.js';
-import { Region } from '../schema/region.js';
+import type { Region } from '../schema/region.js';
 import { StructureType } from '../schema/structure.js';
-import { GeneratedWorld } from '../engine/worldgen/index.js';
+import type { GeneratedWorld } from '../engine/worldgen/index.js';
 import { RegionRepository } from '../storage/repos/region.repo.js';
 import { StructureRepository } from '../storage/repos/structure.repo.js';
 

@@ -170,7 +170,7 @@ describe('activateArtifice', () => {
 
 describe('toggleArtifice', () => {
   it('toggles on and off freely while fuel duration remains', () => {
-    let state = activateArtifice(loadedArtifice(1));
+    const state = activateArtifice(loadedArtifice(1));
     const off = toggleArtifice(state);
     expect(off.active).toBe(false);
     expect(off.durationRoundsRemaining).toBe(6); // toggle costs nothing

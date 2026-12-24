@@ -11,7 +11,7 @@
  * old scenes remain for transcript and audit.
  */
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 
 export interface SceneRow {
     id: string;

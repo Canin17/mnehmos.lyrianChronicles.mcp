@@ -7,11 +7,11 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import type { WorldRepository } from '../../storage/repos/world.repo.js';
-import { World, WorldEnvironmentSchema } from '../../schema/world.js';
+import { type World, WorldEnvironmentSchema } from '../../schema/world.js';
 import { generateWorld as generateWorldProc } from '../../engine/worldgen/index.js';
 import { getWorldManager } from '../state/world-manager.js';
 import { getDomainServices } from '../domain-services.js';

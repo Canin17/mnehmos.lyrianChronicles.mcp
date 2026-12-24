@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import {
     LYRIAN_MATERIAL_CARRY_LIMIT,

@@ -6,11 +6,11 @@
  * and have travel metadata for navigation.
  */
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { v4 as uuidv4 } from 'uuid';
 import { closeDb, getDb } from '../src/storage/index.js';
 import { SpatialRepository } from '../src/storage/repos/spatial.repo.js';
-import { RoomNode, NodeNetwork, TravelTerrain } from '../src/schema/spatial.js';
+import { type RoomNode, type NodeNetwork, TravelTerrain } from '../src/schema/spatial.js';
 
 const mockCtx = { sessionId: 'test-session' };
 

@@ -193,7 +193,7 @@ describe('applyLyrianCondition', () => {
     });
 
     it('enforces the general non-stacking rule: highest X wins, ties keep the first', () => {
-        let state = applyLyrianCondition([], { id: 'blinded', value: 3 }).conditions;
+        const state = applyLyrianCondition([], { id: 'blinded', value: 3 }).conditions;
         const higher = applyLyrianCondition(state, { id: 'blinded', value: 5 });
         expect(higher.applied).toBe(true);
         expect(higher.conditions).toHaveLength(1);

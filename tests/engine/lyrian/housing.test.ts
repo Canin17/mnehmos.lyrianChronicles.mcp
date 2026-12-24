@@ -934,7 +934,7 @@ describe('trainAnimal (L1038-1042)', () => {
   });
 
   it('"amount of training times will vary" — requiredTrainings gates completion (L1042)', () => {
-    let state = eggState('mature');
+    const state = eggState('mature');
     const first = trainAnimal(state, {
       hasStablesFacility: true,
       dc: 15,

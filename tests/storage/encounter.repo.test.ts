@@ -4,9 +4,9 @@ import { migrate } from '../../src/storage/migrations';
 import { EncounterRepository } from '../../src/storage/repos/encounter.repo';
 import { RegionRepository } from '../../src/storage/repos/region.repo';
 import { WorldRepository } from '../../src/storage/repos/world.repo';
-import { World } from '../../src/schema/world';
-import { Region } from '../../src/schema/region';
-import { Encounter, EncounterMapBackgroundSchema, type EncounterMapBackground } from '../../src/schema/encounter';
+import type { World } from '../../src/schema/world';
+import type { Region } from '../../src/schema/region';
+import { type Encounter, EncounterMapBackgroundSchema, type EncounterMapBackground } from '../../src/schema/encounter';
 import { BattleMapOverlaySchema, type BattleMapOverlay } from '../../src/schema/encounter';
 import { FIXED_TIMESTAMP } from '../fixtures';
 

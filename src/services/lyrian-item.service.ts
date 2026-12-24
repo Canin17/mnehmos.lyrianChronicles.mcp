@@ -1,5 +1,5 @@
-import { Item } from '../schema/inventory.js';
-import { ItemRepository } from '../storage/repos/item.repo.js';
+import type { Item } from '../schema/inventory.js';
+import type { ItemRepository } from '../storage/repos/item.repo.js';
 import {
     findLyrianItem,
     getLyrianCatalog,

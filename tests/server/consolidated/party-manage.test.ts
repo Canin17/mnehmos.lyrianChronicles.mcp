@@ -9,7 +9,7 @@
 import { handlePartyManage, PartyManageTool } from '../../../src/server/consolidated/party-manage.js';
 import { closeDb, getDb } from '../../../src/storage/index.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
-import { SessionContext } from '../../../src/server/types.js';
+import type { SessionContext } from '../../../src/server/types.js';
 import { randomUUID } from 'crypto';
 
 /**

@@ -1,6 +1,6 @@
 import { WebSocket } from 'ws';
 import { WebSocketServerTransport } from '../../src/server/transport/websocket';
-import { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
+import type { JSONRPCMessage } from '@modelcontextprotocol/sdk/types.js';
 
 describe('WebSocket Transport', () => {
     let transport: WebSocketServerTransport;

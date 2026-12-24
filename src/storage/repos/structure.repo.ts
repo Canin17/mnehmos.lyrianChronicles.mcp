@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { Structure, StructureSchema } from '../../schema/structure.js';
+import type Database from 'better-sqlite3';
+import { type Structure, StructureSchema } from '../../schema/structure.js';
 
 export class StructureRepository {
     public constructor(private readonly db: Database.Database) {}

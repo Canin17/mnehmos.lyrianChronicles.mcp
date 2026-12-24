@@ -4,9 +4,9 @@
  */
 
 import { randomUUID } from 'crypto';
-import { AuraState, AuraEffect, AuraEffectResult, CreateAuraRequest, AuraTrigger } from '../../schema/aura.js';
-import { Position, Token } from '../../schema/encounter.js';
-import { AuraRepository } from '../../storage/repos/aura.repo.js';
+import type { AuraState, AuraEffect, AuraEffectResult, CreateAuraRequest, AuraTrigger } from '../../schema/aura.js';
+import type { Position, Token } from '../../schema/encounter.js';
+import type { AuraRepository } from '../../storage/repos/aura.repo.js';
 import { assertDiceWithinLimits } from '../../math/dice-limits.js';
 
 /**

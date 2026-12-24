@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import { initDB } from '../../src/storage/db';
 import { migrate } from '../../src/storage/migrations';
 import { CharacterRepository } from '../../src/storage/repos/character.repo';
-import { Character, NPC } from '../../src/schema/character';
+import type { Character, NPC } from '../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../fixtures.js';
 
 const TEST_DB_PATH = 'test-character-repo.db';

@@ -15,7 +15,7 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { AgentRepository } from '../../storage/repos/agent.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
@@ -28,7 +28,7 @@ import {
     AgentTimeoutInputSchema,
     CompetencyOverrideSchema
 } from '../../schema/agent.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getAgentRuntime, buildAgentRuntime } from '../../agent/runtime/deps.js';
 import { invokeAgent } from '../../agent/runtime/invoke.js';

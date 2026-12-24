@@ -1,8 +1,8 @@
 import { closeDb, getDb } from '../../src/storage/index.js';
 import { SpatialRepository } from '../../src/storage/repos/spatial.repo.js';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
-import { RoomNode } from '../../src/schema/spatial.js';
-import { Character } from '../../src/schema/character.js';
+import type { RoomNode } from '../../src/schema/spatial.js';
+import type { Character } from '../../src/schema/character.js';
 
 const mockCtx = { sessionId: 'test-session' };
 

@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { Nation, NationSchema, NationResources } from '../../schema/nation.js';
+import type Database from 'better-sqlite3';
+import { type Nation, NationSchema, type NationResources } from '../../schema/nation.js';
 
 export class NationRepository {
     constructor(private db: Database.Database) { }

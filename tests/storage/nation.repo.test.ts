@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { NationRepository } from '../../src/storage/repos/nation.repo.js';
 import { migrate } from '../../src/storage/migrations.js';
-import { Nation } from '../../src/schema/nation.js';
+import type { Nation } from '../../src/schema/nation.js';
 
 describe('NationRepository', () => {
     let db: Database.Database;

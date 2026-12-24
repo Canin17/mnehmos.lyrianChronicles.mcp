@@ -1,8 +1,8 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import {
-    DiplomaticRelation, DiplomaticRelationSchema,
-    TerritorialClaim, TerritorialClaimSchema,
-    NationEvent, NationEventSchema
+    type DiplomaticRelation, DiplomaticRelationSchema,
+    type TerritorialClaim, TerritorialClaimSchema,
+    type NationEvent, NationEventSchema
 } from '../../schema/diplomacy.js';
 
 export class DiplomacyRepository {

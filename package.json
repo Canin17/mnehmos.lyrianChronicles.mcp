@@ -24,6 +24,8 @@
     "start": "node dist/src/server/index.js",
     "build:binaries": "npm run build && node esbuild.config.mjs",
     "lyrian:sync-runtime": "node scripts/generate-lyrian-runtime-catalog.mjs",
+    "lint": "biome lint",
+    "lint:fix": "biome lint --write",
     "dev": "ts-node src/index.ts"
   },
   "repository": {
@@ -52,6 +54,7 @@
   "homepage": "https://github.com/Canin17/mnehmos.lyrianChronicles.mcp#readme",
   "description": "Complete tabletop RPG game engine via MCP - Lyrian Chronicles (v0.13.3) rules, procedural worldgen, NPC memory, 42 tools (37 consolidated + 5 meta/event)",
   "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
     "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^24.10.1",
     "@types/seedrandom": "^3.0.8",

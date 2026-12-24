@@ -14,8 +14,8 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
@@ -23,13 +23,13 @@ import { PerceptionAssessmentRepository } from '../../storage/repos/perception-a
 import { EventLogRepository } from '../../storage/repos/event-log.repo.js';
 import {
     TargetRefSchema,
-    TargetRef,
-    Hazard,
-    Disposition,
+    type TargetRef,
+    type Hazard,
+    type Disposition,
 } from '../../schema/perception.js';
-import { scanHazards, targetExists, ScanDeps } from '../../engine/perception/hazard-detector.js';
+import { scanHazards, targetExists, type ScanDeps } from '../../engine/perception/hazard-detector.js';
 import { detectBlindSpots } from '../../engine/perception/blind-spot-detector.js';
-import { rankControls, CommittedState } from '../../engine/perception/hierarchy-of-controls.js';
+import { rankControls, type CommittedState } from '../../engine/perception/hierarchy-of-controls.js';
 import { debit, refill, read as readCap } from '../../engine/perception/attentional-capacity.js';
 
 // ─────────────────────────────────────────────────────────────────

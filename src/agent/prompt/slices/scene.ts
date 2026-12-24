@@ -7,9 +7,9 @@
  * job is to declare INTENT; the DM/engine adjudicates the next frame.
  */
 
-import { SceneRepository, Scene, maskEngineState } from '../../../storage/repos/scene.repo.js';
-import { CharacterRepository } from '../../../storage/repos/character.repo.js';
-import { Character, NPC } from '../../../schema/character.js';
+import { type SceneRepository, type Scene, maskEngineState } from '../../../storage/repos/scene.repo.js';
+import type { CharacterRepository } from '../../../storage/repos/character.repo.js';
+import type { Character, NPC } from '../../../schema/character.js';
 
 const HEADER = '--- CURRENT SCENE (DM-COMMITTED · SHARED ACROSS PARTY) ---';
 

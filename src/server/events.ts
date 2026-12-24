@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { PubSub } from '../engine/pubsub.js';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { PubSub } from '../engine/pubsub.js';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getDomainServices } from './domain-services.js';
 import { getTenant, runInTenant, type TenantContext } from '../storage/tenant-context.js';
 import type { EventPollOptions, EventType, SourceType } from '../storage/repos/event-inbox.repo.js';

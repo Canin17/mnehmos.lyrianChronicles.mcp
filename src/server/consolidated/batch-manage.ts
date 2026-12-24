@@ -12,7 +12,7 @@ import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ItemRepository } from '../../storage/repos/item.repo.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { atomic, savepoint } from '../../storage/unit-of-work.js';
 import { parseToolResponse, responseFailure } from '../../utils/tool-response.js';
 import { handleCreate as handleCharacterCreate } from './character-manage.js';

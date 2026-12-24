@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { Region, RegionSchema } from '../../schema/region.js';
+import type Database from 'better-sqlite3';
+import { type Region, RegionSchema } from '../../schema/region.js';
 
 export class RegionRepository {
     constructor(private db: Database.Database) { }

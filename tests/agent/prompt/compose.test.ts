@@ -6,8 +6,8 @@ import { AgentRepository } from '../../../src/storage/repos/agent.repo';
 import { ConcentrationRepository } from '../../../src/storage/repos/concentration.repo';
 import { InventoryRepository } from '../../../src/storage/repos/inventory.repo';
 import { NpcMemoryRepository } from '../../../src/storage/repos/npc-memory.repo';
-import { composePrompt, ComposeDeps } from '../../../src/agent/prompt/compose';
-import { Character } from '../../../src/schema/character';
+import { composePrompt, type ComposeDeps } from '../../../src/agent/prompt/compose';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 const TEST_DB = 'test-agent-compose.db';

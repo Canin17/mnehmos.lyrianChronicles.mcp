@@ -1,4 +1,4 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { migrateClassProgression } from './migrations.class-progression.js';
 import { migrateCraftingTables } from './repos/crafting.repo.js';
 import { migrateOutcropTables } from './repos/outcrop.repo.js';

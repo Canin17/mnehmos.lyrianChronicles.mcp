@@ -1,5 +1,5 @@
-import { Nation } from '../../schema/nation.js';
-import { Region } from '../../schema/region.js';
+import type { Nation } from '../../schema/nation.js';
+import type { Region } from '../../schema/region.js';
 import seedrandom from 'seedrandom';
 
 /** Control a nation holds over a region it has just taken. */

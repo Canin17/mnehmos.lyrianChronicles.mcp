@@ -1,4 +1,4 @@
-import { generateRegions, RegionGenerationOptions } from '../../src/engine/worldgen/regions';
+import { generateRegions, type RegionGenerationOptions } from '../../src/engine/worldgen/regions';
 import { BiomeType } from '../../src/schema/biome';
 
 describe('Region Generation', () => {

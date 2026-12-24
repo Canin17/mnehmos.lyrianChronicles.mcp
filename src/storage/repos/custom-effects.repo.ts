@@ -4,16 +4,16 @@
  * Handles CRUD operations for custom effects (divine boons, curses, transformations).
  */
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import {
-    CustomEffect,
+    type CustomEffect,
     CustomEffectSchema,
-    ApplyCustomEffectArgs,
-    EffectMechanic,
-    EffectTrigger,
-    RemovalCondition,
-    TriggerEvent,
-    ActorType
+    type ApplyCustomEffectArgs,
+    type EffectMechanic,
+    type EffectTrigger,
+    type RemovalCondition,
+    type TriggerEvent,
+    type ActorType
 } from '../../schema/improvisation.js';
 
 export interface CustomEffectRow {

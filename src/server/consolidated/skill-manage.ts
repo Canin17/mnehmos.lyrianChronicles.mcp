@@ -32,11 +32,11 @@
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { SkillEncounterRepository, type PressuredTaskRecord, type SkillEncounterRecord } from '../../storage/repos/skill-encounter.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import {
     resolveSkillCheck,
     type LyrianSkillCheckResult,

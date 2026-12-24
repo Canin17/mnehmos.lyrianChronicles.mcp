@@ -1,4 +1,4 @@
-import { SpatialEngine, Point } from '../../src/engine/spatial/engine';
+import { SpatialEngine, type Point } from '../../src/engine/spatial/engine';
 
 describe('SpatialEngine - Line of Sight', () => {
     const engine = new SpatialEngine();

@@ -5,11 +5,11 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { CorpseRepository } from '../../storage/repos/corpse.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { getDb } from '../../storage/index.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { resolveSkillCheck } from '../../engine/lyrian/skill-check.js';
 import { LYRIAN_CONCLUSION_ACTIONS } from '../../engine/combat/encounter-conclusion.js';
@@ -382,7 +382,7 @@ const definitions: Record<CorpseAction, ActionDefinition> = {
                     looted: c.looted,
                     position: c.position,
                     distance: c.position
-                        ? Math.sqrt(Math.pow(c.position.x - params.x, 2) + Math.pow(c.position.y - params.y, 2))
+                        ? Math.sqrt((c.position.x - params.x) ** 2 + (c.position.y - params.y) ** 2)
                         : null
                 }))
             };

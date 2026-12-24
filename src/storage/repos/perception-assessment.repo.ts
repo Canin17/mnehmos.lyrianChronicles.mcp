@@ -12,10 +12,10 @@
  * digest so the chain can be replayed and verified.
  */
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { createHash } from 'crypto';
 import {
-    PerceptionAssessment,
+    type PerceptionAssessment,
     PerceptionAssessmentSchema,
 } from '../../schema/perception.js';
 

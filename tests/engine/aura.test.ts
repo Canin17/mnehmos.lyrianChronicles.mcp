@@ -23,9 +23,9 @@ import {
     rollDice,
 } from '../../src/engine/magic/aura.js';
 import { startConcentration } from '../../src/engine/magic/concentration.js';
-import { AuraState, AuraEffect, CreateAuraRequest } from '../../src/schema/aura.js';
-import { Token, Position } from '../../src/schema/encounter.js';
-import { Character } from '../../src/schema/character.js';
+import type { AuraState, AuraEffect, CreateAuraRequest } from '../../src/schema/aura.js';
+import type { Token, Position } from '../../src/schema/encounter.js';
+import type { Character } from '../../src/schema/character.js';
 import seedrandom from 'seedrandom';
 
 describe('Aura System', () => {

@@ -83,7 +83,7 @@ describe('Terrain Quality Gates', () => {
             // Calculate standard deviation
             const mean = neighborhood.reduce((sum, val) => sum + val, 0) / neighborhood.length;
             const variance =
-              neighborhood.reduce((sum, val) => sum + Math.pow(val - mean, 2), 0) /
+              neighborhood.reduce((sum, val) => sum + (val - mean) ** 2, 0) /
               neighborhood.length;
             const stdDev = Math.sqrt(variance);
 

@@ -1,4 +1,4 @@
-import { GeneratedWorld } from '../../engine/worldgen/index.js';
+import type { GeneratedWorld } from '../../engine/worldgen/index.js';
 import { getTenant } from '../../storage/tenant-context.js';
 import { onRollback } from '../../storage/unit-of-work.js';
 

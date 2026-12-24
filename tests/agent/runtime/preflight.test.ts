@@ -1,6 +1,6 @@
 import { preflight } from '../../../src/agent/runtime/preflight';
-import { Agent } from '../../../src/schema/agent';
-import { Character } from '../../../src/schema/character';
+import type { Agent } from '../../../src/schema/agent';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 function makeAgent(overrides: Partial<Agent> = {}): Agent {

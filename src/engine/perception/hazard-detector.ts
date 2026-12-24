@@ -12,7 +12,7 @@
  */
 
 import type Database from 'better-sqlite3';
-import { Hazard, TargetRef } from '../../schema/perception.js';
+import type { Hazard, TargetRef } from '../../schema/perception.js';
 
 export interface ScanDeps {
     db: Database.Database;

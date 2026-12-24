@@ -4,7 +4,7 @@
  */
 
 import { z } from 'zod';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import type { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { CustomEffectsRepository } from '../../storage/repos/custom-effects.repo.js';
 import { INVENTORY_LIMITS, LyrianStorageZoneSchema } from '../../schema/inventory.js';
@@ -17,7 +17,7 @@ import {
 } from '../../engine/lyrian/burden.js';
 import { classifyLyrianArmorItem } from '../../engine/lyrian/armor.js';
 import { getDomainServices } from '../domain-services.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getLightSourceProfile } from '../../services/light-source.service.js';
 

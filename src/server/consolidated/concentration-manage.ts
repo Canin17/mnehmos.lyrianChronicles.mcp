@@ -10,7 +10,7 @@
  */
 
 import { z } from 'zod';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
@@ -21,7 +21,7 @@ import {
     checkConcentrationDuration,
     checkAutomaticConcentrationBreak,
 } from '../../engine/magic/concentration.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS

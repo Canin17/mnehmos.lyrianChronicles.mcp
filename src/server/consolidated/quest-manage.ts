@@ -7,8 +7,8 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
 import { QuestRepository } from '../../storage/repos/quest.repo.js';
@@ -379,7 +379,7 @@ async function handleComplete(args: z.infer<typeof CompleteSchema>): Promise<obj
         return { error: true, message: `Quest ${args.questId} not found` };
     }
 
-    let log = questRepo.getLog(args.characterId);
+    const log = questRepo.getLog(args.characterId);
     if (!log || !log.activeQuests.includes(args.questId)) {
         return { error: true, message: `Quest is not active for this character` };
     }

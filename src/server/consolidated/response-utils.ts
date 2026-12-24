@@ -24,7 +24,7 @@
  *    to parse in tools.ts).
  */
 
-import { McpResponse } from '../../utils/action-router.js';
+import type { McpResponse } from '../../utils/action-router.js';
 
 export function extractResultData(
     result: McpResponse,

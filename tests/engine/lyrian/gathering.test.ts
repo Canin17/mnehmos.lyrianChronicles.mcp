@@ -1063,7 +1063,7 @@ describe('endGatheringSession — yields', () => {
     expect(midResult.yields.luckyYieldIsNormalMaterial).toBe(true);
 
     // Last HP (remainingHp 1): rare yield is granted for the cleared values.
-    let last = clearNp(clearingSession({ variationId: 'deep', remainingHp: 1 }));
+    const last = clearNp(clearingSession({ variationId: 'deep', remainingHp: 1 }));
     const lastResult = endGatheringSession(last);
     expect(lastResult.yields.luckyYieldUnits).toBe(250);
     expect(lastResult.yields.luckyYieldIsNormalMaterial).toBe(false);

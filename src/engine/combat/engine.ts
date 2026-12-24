@@ -1,8 +1,8 @@
-import { CombatRNG, CheckResult, DamageResult } from './rng.js';
-import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } from './conditions.js';
+import { CombatRNG, type CheckResult, type DamageResult } from './rng.js';
+import { type Condition, ConditionType, DurationType, type Ability, CONDITION_EFFECTS } from './conditions.js';
 
 import {
-    SizeCategory, GridBounds, lyrianParticipantDefaults,
+    type SizeCategory, type GridBounds, lyrianParticipantDefaults,
     type EncounterMapBackground,
     type BattleMapOverlay,
     type LyrianEncounterPhase, type LyrianParticipantState, type LyrianUpkeep
@@ -697,7 +697,7 @@ export class CombatEngine {
         }
 
         // Build turn order
-        let turnOrder = participantsWithInitiative.map(r => r.id);
+        const turnOrder = participantsWithInitiative.map(r => r.id);
 
         // If there's a lair owner, insert 'LAIR' at initiative 20
         if (hasLairActions) {
@@ -748,7 +748,7 @@ export class CombatEngine {
     getEncounterStartOrder(): string[] {
         if (!this.state) return [];
         const declared = this.state.encounterStartDeclarations ?? {};
-        return this.state.turnOrder.filter(id => Object.prototype.hasOwnProperty.call(declared, id));
+        return this.state.turnOrder.filter(id => Object.hasOwn(declared, id));
     }
 
     /**

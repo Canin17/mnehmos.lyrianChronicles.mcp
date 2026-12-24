@@ -1,5 +1,5 @@
 import { ExportEngine } from '../../src/math/export';
-import { CalculationResult } from '../../src/math/schemas';
+import type { CalculationResult } from '../../src/math/schemas';
 
 describe('ExportEngine', () => {
     const engine = new ExportEngine();

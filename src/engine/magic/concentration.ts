@@ -3,10 +3,10 @@
  * Handles concentration checks, breaking concentration, and duration tracking
  */
 
-import { ConcentrationState, ConcentrationCheckResult, BreakConcentrationRequest } from '../../schema/concentration.js';
-import { Character, NPC } from '../../schema/character.js';
-import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
-import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import type { ConcentrationState, ConcentrationCheckResult, BreakConcentrationRequest } from '../../schema/concentration.js';
+import type { Character, NPC } from '../../schema/character.js';
+import type { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
+import type { CharacterRepository } from '../../storage/repos/character.repo.js';
 
 /**
  * Calculate the DC for a concentration save after taking damage

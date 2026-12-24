@@ -6,8 +6,8 @@
  * not in committed state).
  */
 
-import { rankControls, CommittedState } from '../../../src/engine/perception/hierarchy-of-controls.js';
-import { Hazard } from '../../../src/schema/perception.js';
+import { rankControls, type CommittedState } from '../../../src/engine/perception/hierarchy-of-controls.js';
+import type { Hazard } from '../../../src/schema/perception.js';
 
 function makeHazard(overrides: Partial<Hazard> = {}): Hazard {
     return {

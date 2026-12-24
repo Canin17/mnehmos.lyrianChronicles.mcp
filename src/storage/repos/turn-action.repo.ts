@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { TurnAction } from '../../schema/turn-state.js';
+import type Database from 'better-sqlite3';
+import type { TurnAction } from '../../schema/turn-state.js';
 
 export interface QueuedTurnActions {
     id: string;

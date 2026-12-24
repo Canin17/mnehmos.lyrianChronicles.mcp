@@ -12,23 +12,23 @@
  */
 
 import { randomUUID } from 'crypto';
-import { Character } from '../../schema/character.js';
-import { Item } from '../../schema/inventory.js';
+import type { Character } from '../../schema/character.js';
+import type { Item } from '../../schema/inventory.js';
 import { findLyrianItem } from '../../content/lyrian-catalog.js';
 import {
-    ScrollProperties,
-    ScrollUsageResult,
+    type ScrollProperties,
+    type ScrollUsageResult,
     calculateScrollDC,
     calculateScrollAttackBonus,
     calculateScrollValue,
     getScrollRarity,
-    LyrianTalisman,
-    LyrianTalismanActivationCost,
+    type LyrianTalisman,
+    type LyrianTalismanActivationCost,
     LyrianTalismanSchema
 } from '../../schema/scroll.js';
-import { SpellcastingClass } from '../../schema/spell.js';
+import type { SpellcastingClass } from '../../schema/spell.js';
 import { getAbility } from './ability-database.js';
-import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
+import type { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 
 /**
  * Validate if a character can use a spell scroll

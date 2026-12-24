@@ -31,7 +31,7 @@
  * mod + perceptionBonus — folded in as flat situational modifiers.
  */
 
-import { Character, NPC } from '../../schema/character.js';
+import type { Character, NPC } from '../../schema/character.js';
 import {
   resolveSkillCheck,
   type LyrianSkillCheckResult,

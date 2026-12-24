@@ -7,7 +7,7 @@
 
 import { z } from 'zod';
 import { buildConsolidatedRegistry, getAllConsolidatedToolMetadata, getConsolidatedToolCategories } from './consolidated-registry.js';
-import { ToolMetadata } from './tool-metadata.js';
+import type { ToolMetadata } from './tool-metadata.js';
 
 // === SEARCH_TOOLS ===
 
@@ -102,7 +102,7 @@ export async function handleSearchTools(args: SearchToolsArgs): Promise<{
   }));
   
   // Filter out zero-relevance if there's a query
-  let filtered = args.query 
+  const filtered = args.query 
     ? scored.filter(t => t.relevanceScore > 0)
     : scored;
   

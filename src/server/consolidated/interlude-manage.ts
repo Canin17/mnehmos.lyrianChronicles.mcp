@@ -67,7 +67,7 @@
 
 import { z } from 'zod';
 import type Database from 'better-sqlite3';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
@@ -76,7 +76,7 @@ import {
     type UnlockClassResult,
 } from '../../services/lyrian-progression.service.js';
 import { findLyrianClass } from '../../content/lyrian-catalog.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
 import {
     EP_PER_IP,

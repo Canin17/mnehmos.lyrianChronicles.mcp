@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { INVENTORY_LIMITS, Inventory, InventoryItem, InventorySchema, LyrianStorageZone } from '../../schema/inventory.js';
+import type Database from 'better-sqlite3';
+import { INVENTORY_LIMITS, type Inventory, type InventoryItem, InventorySchema, type LyrianStorageZone } from '../../schema/inventory.js';
 import { CharacterRepository } from './character.repo.js';
 import { onRollback } from '../unit-of-work.js';
 import {

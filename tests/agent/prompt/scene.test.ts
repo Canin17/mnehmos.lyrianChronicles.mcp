@@ -5,7 +5,7 @@ import { CharacterRepository } from '../../../src/storage/repos/character.repo';
 import { SceneRepository } from '../../../src/storage/repos/scene.repo';
 import { WorldRepository } from '../../../src/storage/repos/world.repo';
 import { buildSceneSlice } from '../../../src/agent/prompt/slices/scene';
-import { Character } from '../../../src/schema/character';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 // RL-08 — the scene roster formatter gates the 5e class / L<n> / AC suffixes

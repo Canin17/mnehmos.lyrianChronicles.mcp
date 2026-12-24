@@ -3,7 +3,7 @@
  * Tests for render_map and calculate_aoe tools
  */
 
-import { CombatEngine, CombatState, CombatParticipant } from '../../src/engine/combat/engine.js';
+import { CombatEngine, type CombatState, type CombatParticipant } from '../../src/engine/combat/engine.js';
 import { SpatialEngine } from '../../src/engine/spatial/engine.js';
 
 describe('Combat Visualization', () => {

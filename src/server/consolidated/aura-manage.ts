@@ -6,8 +6,8 @@
  */
 
 import { z } from 'zod';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
 import { AuraRepository } from '../../storage/repos/aura.repo.js';
@@ -27,7 +27,7 @@ import {
 } from '../../engine/magic/aura.js';
 import { startConcentration, breakConcentration } from '../../engine/magic/concentration.js';
 import { AuraTriggerSchema } from '../../schema/aura.js';
-import { Token } from '../../schema/encounter.js';
+import type { Token } from '../../schema/encounter.js';
 import { resolveCombatEngine } from '../handlers/combat-handlers.js';
 
 // ═══════════════════════════════════════════════════════════════════════════

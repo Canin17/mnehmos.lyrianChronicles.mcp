@@ -1,4 +1,4 @@
-import { z } from 'zod';
+import type { z } from 'zod';
 import { getTenant } from '../storage/tenant-context.js';
 import { atomic, serialized } from '../storage/unit-of-work.js';
 import { withErrorFlag } from '../utils/tool-response.js';

@@ -449,8 +449,8 @@ export function validateSpellRange(
             return { valid: true }; 
         }
         const distance = Math.sqrt(
-            Math.pow(targetPosition.x - casterPosition.x, 2) +
-            Math.pow(targetPosition.y - casterPosition.y, 2)
+            (targetPosition.x - casterPosition.x) ** 2 +
+            (targetPosition.y - casterPosition.y) ** 2
         );
         // Adjacent = within 1.5 squares (allows diagonals)
         if (distance > 1.5) {
@@ -465,8 +465,8 @@ export function validateSpellRange(
             return { valid: true }; // No target position to validate
         }
         const distanceInSquares = Math.sqrt(
-            Math.pow(targetPosition.x - casterPosition.x, 2) +
-            Math.pow(targetPosition.y - casterPosition.y, 2)
+            (targetPosition.x - casterPosition.x) ** 2 +
+            (targetPosition.y - casterPosition.y) ** 2
         );
         const distanceInFeet = distanceInSquares * 5; // 5 feet per square
 

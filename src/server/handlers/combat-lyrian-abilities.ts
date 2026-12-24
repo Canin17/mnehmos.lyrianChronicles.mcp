@@ -47,11 +47,11 @@
  *     upkeep (the effect is still tracked, the GM pays by hand).
  */
 
-import {
+import type {
     CombatEngine,
-    type CombatActionResult,
-    type CombatParticipant,
-    type CombatState
+    CombatActionResult,
+    CombatParticipant,
+    CombatState
 } from '../../engine/combat/engine.js';
 import { resolveLyrianAbility, detectAttackIntent } from '../../engine/magic/ability-resolver.js';
 import { getAbility, registerPresetEnemyAbilities } from '../../engine/magic/ability-database.js';

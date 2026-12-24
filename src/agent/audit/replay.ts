@@ -13,8 +13,8 @@
  * DM-initiated audit action, not a turn the agent is taking.
  */
 
-import { AgentRuntimeDeps } from '../runtime/deps.js';
-import { ChatMessage, ProviderError } from '../provider/types.js';
+import type { AgentRuntimeDeps } from '../runtime/deps.js';
+import { type ChatMessage, ProviderError } from '../provider/types.js';
 import { effectiveTimeoutMs, isProModel } from '../../schema/agent.js';
 
 export interface ReplayInput {

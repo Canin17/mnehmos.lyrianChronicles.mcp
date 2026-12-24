@@ -3,7 +3,7 @@ import { initDB } from '../../src/storage/db';
 import { migrate } from '../../src/storage/migrations';
 import { CharacterRepository } from '../../src/storage/repos/character.repo';
 import { AgentRepository } from '../../src/storage/repos/agent.repo';
-import { Character } from '../../src/schema/character';
+import type { Character } from '../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../fixtures.js';
 
 const TEST_DB_PATH = 'test-agent-repo.db';

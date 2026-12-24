@@ -6,7 +6,7 @@
  * (trim by count or token budget, whichever hits first).
  */
 
-import { AgentRepository } from '../../../storage/repos/agent.repo.js';
+import type { AgentRepository } from '../../../storage/repos/agent.repo.js';
 
 const HEADER = '--- RECENT OBSERVATIONS (TOLD TO YOU) ---';
 

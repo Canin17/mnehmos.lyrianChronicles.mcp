@@ -37,13 +37,13 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { HousingRepository, type HouseRecord } from '../../storage/repos/housing.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { getDb } from '../../storage/index.js';
 import { atomic } from '../../storage/unit-of-work.js';
 import { withErrorFlag } from '../../utils/tool-response.js';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import {
     PLOT_LOCATIONS,

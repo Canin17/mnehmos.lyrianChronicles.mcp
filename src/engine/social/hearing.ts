@@ -13,8 +13,8 @@
  * resolver (P5.1) with the legacy 5e WIS-mod fallback — kept at P12.4: subStats-less characters still resolve through it.
  */
 
-import { BiomeType, Atmospheric } from '../../schema/spatial.js';
-import { Character, NPC } from '../../schema/character.js';
+import type { BiomeType, Atmospheric } from '../../schema/spatial.js';
+import type { Character, NPC } from '../../schema/character.js';
 import { getEnvironmentModifier, resolveSocialSkillCheck } from './stealth-perception.js';
 import { LYRIAN_RANK_DC } from '../lyrian/skill-check.js';
 import type { LyrianSkillCheckResult } from '../lyrian/skill-check.js';

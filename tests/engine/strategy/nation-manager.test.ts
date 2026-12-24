@@ -1,5 +1,5 @@
 import { NationManager } from '../../../src/engine/strategy/nation-manager.js';
-import { NationRepository } from '../../../src/storage/repos/nation.repo.js';
+import type { NationRepository } from '../../../src/storage/repos/nation.repo.js';
 
 describe('NationManager', () => {
     let manager: NationManager;

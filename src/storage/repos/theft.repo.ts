@@ -1,9 +1,9 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { v4 as uuid } from 'uuid';
 import {
-    StolenItemRecord,
-    FenceNpc,
-    HeatLevel,
+    type StolenItemRecord,
+    type FenceNpc,
+    type HeatLevel,
     HEAT_VALUES,
     HEAT_DECAY_RULES,
     compareHeatLevels
@@ -253,7 +253,7 @@ export class TheftRepository {
             const heatUpdated = new Date(item.heatUpdatedAt);
             const daysSinceUpdate = Math.floor((now.getTime() - heatUpdated.getTime()) / (1000 * 60 * 60 * 24)) + daysAdvanced;
 
-            let currentHeat = item.heatLevel;
+            const currentHeat = item.heatLevel;
             let newHeat = currentHeat;
 
             // Apply decay based on time passed

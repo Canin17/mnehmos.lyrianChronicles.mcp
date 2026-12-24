@@ -1,6 +1,6 @@
-import Database from 'better-sqlite3';
-import { Character, CharacterSchema, NPC, NPCSchema } from '../../schema/character.js';
-import { CharacterType } from '../../schema/party.js';
+import type Database from 'better-sqlite3';
+import { type Character, CharacterSchema, type NPC, NPCSchema } from '../../schema/character.js';
+import type { CharacterType } from '../../schema/party.js';
 
 /**
  * SQL predicate for "is a player character": character_type='pc' OR

@@ -19,8 +19,8 @@ import { PartyRepository } from '../../storage/repos/party.repo.js';
 import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
 import { SpatialRepository } from '../../storage/repos/spatial.repo.js';
 import { PoiRepository } from '../../storage/repos/poi.repo.js';
-import { SessionContext } from '../types.js';
-import { CombatEngine, CombatParticipant } from '../../engine/combat/engine.js';
+import type { SessionContext } from '../types.js';
+import { CombatEngine, type CombatParticipant } from '../../engine/combat/engine.js';
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
 import { extractEquippedArmorLoadout } from '../../engine/lyrian/armor.js';
 import { getAstraCorruptionEffects } from '../../engine/lyrian/astra-corruption.js';
@@ -77,7 +77,7 @@ function generateEncounterMap(encounterData: { state: { tokens?: Array<{ positio
 }
 import { parsePosition } from '../../utils/schema-shorthand.js';
 import {
-    ENCOUNTER_PRESETS, EncounterPreset, getEncountersByTag, getEncountersForLevel,
+    ENCOUNTER_PRESETS, type EncounterPreset, getEncountersByTag, getEncountersForLevel,
     listEncounterPresets, scaleEncounter,
     // P11.2: Lyrian party-balance encounter presets
     calculateLyrianEncounterBudget,
@@ -89,7 +89,7 @@ import {
     type LyrianRosterEvaluation,
 } from '../../data/encounter-presets.js';
 import { lyrianParticipantStateFields } from '../../schema/encounter.js';
-import { Character } from '../../schema/character.js';
+import type { Character } from '../../schema/character.js';
 
 // Helper function to build a complete Character object
 function buildCharacter(data: {

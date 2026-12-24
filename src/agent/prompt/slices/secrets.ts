@@ -5,7 +5,7 @@
  * DM-reference notes; agent_secrets is what the LLM itself is told it knows).
  */
 
-import { AgentRepository } from '../../../storage/repos/agent.repo.js';
+import type { AgentRepository } from '../../../storage/repos/agent.repo.js';
 
 const HEADER = '--- YOUR PRIVATE KNOWLEDGE ---';
 

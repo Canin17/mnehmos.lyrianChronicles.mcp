@@ -297,7 +297,7 @@ export type LyrianMountId = keyof typeof LYRIAN_MOUNTS;
  * rulebook L810 list — unlisted creatures are GM discretion, L814).
  */
 export function getLyrianMountProfile(mountId: string): LyrianMountProfile {
-  if (!Object.prototype.hasOwnProperty.call(LYRIAN_MOUNTS, mountId)) {
+  if (!Object.hasOwn(LYRIAN_MOUNTS, mountId)) {
     throw new Error(
       `Unknown mount '${mountId}' (expected one of ${Object.keys(LYRIAN_MOUNTS).join(', ')}).`,
     );

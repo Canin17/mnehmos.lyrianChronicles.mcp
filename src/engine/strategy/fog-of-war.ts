@@ -1,6 +1,6 @@
-import { Nation } from '../../schema/nation.js';
-import { Region } from '../../schema/region.js';
-import { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
+import type { Nation } from '../../schema/nation.js';
+import type { Region } from '../../schema/region.js';
+import type { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
 
 export class FogOfWar {
     constructor(

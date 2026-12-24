@@ -7,7 +7,7 @@ import {
     provisionStartingEquipment,
     LYRIAN_STARTING_CLIM,
 } from '../../src/services/starting-equipment.service';
-import { Character } from '../../src/schema/character';
+import type { Character } from '../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../fixtures.js';
 
 const TEST_DB = 'test-starting-equipment.db';

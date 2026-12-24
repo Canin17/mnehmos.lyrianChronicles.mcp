@@ -6,10 +6,10 @@
  * runtime returns directly without calling the provider.
  */
 
-import { Agent } from '../../schema/agent.js';
-import { Character, NPC } from '../../schema/character.js';
-import { AgentCallStatus } from '../../schema/agent.js';
-import { ReasoningEffort } from '../../schema/agent.js';
+import type { Agent } from '../../schema/agent.js';
+import type { Character, NPC } from '../../schema/character.js';
+import type { AgentCallStatus } from '../../schema/agent.js';
+import type { ReasoningEffort } from '../../schema/agent.js';
 import { isReasoningModel, reasoningCompletionFloor } from '../provider/reasoning.js';
 
 /** Conditions that should prevent the agent from acting. */

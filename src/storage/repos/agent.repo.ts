@@ -1,27 +1,27 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
 import {
-    Agent,
+    type Agent,
     AgentSchema,
-    AgentCreateInput,
-    AgentUpdateInput,
-    AgentPromptSlice,
+    type AgentCreateInput,
+    type AgentUpdateInput,
+    type AgentPromptSlice,
     AgentPromptSliceSchema,
-    AgentSliceKind,
-    AgentSecret,
+    type AgentSliceKind,
+    type AgentSecret,
     AgentSecretSchema,
-    AgentSecretImportance,
-    AgentJournalEntry,
+    type AgentSecretImportance,
+    type AgentJournalEntry,
     AgentJournalEntrySchema,
-    AgentJournalKind,
-    AgentCall,
+    type AgentJournalKind,
+    type AgentCall,
     AgentCallSchema,
-    AgentCallStatus,
-    AgentProvider,
-    AgentCircuitState,
-    CompetencyOverride,
-    ReasoningEffort,
-    CompetencySource
+    type AgentCallStatus,
+    type AgentProvider,
+    type AgentCircuitState,
+    type CompetencyOverride,
+    type ReasoningEffort,
+    type CompetencySource
 } from '../../schema/agent.js';
 
 // ============================================================================

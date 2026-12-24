@@ -1,8 +1,8 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { randomUUID } from 'crypto';
-import {
-    type GatheringSessionState,
-    type OutcropState,
+import type {
+    GatheringSessionState,
+    OutcropState,
 } from '../../engine/lyrian/gathering.js';
 
 /**

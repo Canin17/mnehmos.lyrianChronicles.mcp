@@ -9,7 +9,7 @@
  * events are cleanup material, not history. See docs/ADR-007-internal-pubsub-listener-policy.md.
  */
 
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 
 export type EventType = 
   | 'npc_action' 

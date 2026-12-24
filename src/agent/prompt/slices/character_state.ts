@@ -21,11 +21,11 @@
  * what's stable across the turn.
  */
 
-import { CharacterRepository } from '../../../storage/repos/character.repo.js';
-import { CLASS_STEPS, ClassProgressionRepo } from '../../../storage/repos/class-progression.repo.js';
-import { ConcentrationRepository } from '../../../storage/repos/concentration.repo.js';
-import { InventoryRepository } from '../../../storage/repos/inventory.repo.js';
-import { Character, NPC, LyrianMainStats } from '../../../schema/character.js';
+import type { CharacterRepository } from '../../../storage/repos/character.repo.js';
+import { CLASS_STEPS, type ClassProgressionRepo } from '../../../storage/repos/class-progression.repo.js';
+import type { ConcentrationRepository } from '../../../storage/repos/concentration.repo.js';
+import type { InventoryRepository } from '../../../storage/repos/inventory.repo.js';
+import type { Character, NPC, LyrianMainStats } from '../../../schema/character.js';
 import { computeLyrianDerivedStats } from '../../../engine/lyrian/derived-stats.js';
 import {
     findLyrianAbility,

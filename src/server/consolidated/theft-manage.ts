@@ -7,12 +7,12 @@
  */
 
 import { z } from 'zod';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
 import { TheftRepository } from '../../storage/repos/theft.repo.js';
-import { HeatLevelSchema, HEAT_VALUES, compareHeatLevels, HeatLevel } from '../../schema/theft.js';
+import { HeatLevelSchema, HEAT_VALUES, compareHeatLevels, type HeatLevel } from '../../schema/theft.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS

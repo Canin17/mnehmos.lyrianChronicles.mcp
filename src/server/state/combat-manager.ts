@@ -1,4 +1,4 @@
-import { CombatEngine } from '../../engine/combat/engine.js';
+import type { CombatEngine } from '../../engine/combat/engine.js';
 import { onRollback } from '../../storage/unit-of-work.js';
 
 /**

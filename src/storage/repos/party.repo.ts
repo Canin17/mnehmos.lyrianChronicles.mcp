@@ -1,12 +1,12 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { 
-    Party, PartySchema, 
-    PartyMember, PartyMemberSchema,
-    PartyWithMembers,
-    PartyMemberWithCharacter,
-    MemberRole,
-    LyrianPartyRole,
-    PartyStatus
+    type Party, PartySchema, 
+    type PartyMember, PartyMemberSchema,
+    type PartyWithMembers,
+    type PartyMemberWithCharacter,
+    type MemberRole,
+    type LyrianPartyRole,
+    type PartyStatus
 } from '../../schema/party.js';
 
 interface PartyRow {

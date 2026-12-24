@@ -21,15 +21,15 @@
  * for budget enforcement; provider returns exact counts in the response.
  */
 
-import { ChatMessage } from '../provider/types.js';
-import Database from 'better-sqlite3';
-import { AgentRepository } from '../../storage/repos/agent.repo.js';
-import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import type { ChatMessage } from '../provider/types.js';
+import type Database from 'better-sqlite3';
+import type { AgentRepository } from '../../storage/repos/agent.repo.js';
+import type { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ClassProgressionRepo } from '../../storage/repos/class-progression.repo.js';
-import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
-import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
-import { NpcMemoryRepository } from '../../storage/repos/npc-memory.repo.js';
-import { SceneRepository } from '../../storage/repos/scene.repo.js';
+import type { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
+import type { InventoryRepository } from '../../storage/repos/inventory.repo.js';
+import type { NpcMemoryRepository } from '../../storage/repos/npc-memory.repo.js';
+import type { SceneRepository } from '../../storage/repos/scene.repo.js';
 
 import { buildPersonaSlice } from './slices/persona.js';
 import { buildDirectiveSlice } from './slices/directive.js';

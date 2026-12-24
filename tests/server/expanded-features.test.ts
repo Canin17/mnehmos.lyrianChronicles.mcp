@@ -13,7 +13,7 @@
 import { v4 as uuid } from 'uuid';
 import Database from 'better-sqlite3';
 import { migrate } from '../../src/storage/migrations.js';
-import { CombatEngine, CombatParticipant, DeathSaveResult } from '../../src/engine/combat/engine.js';
+import { CombatEngine, type CombatParticipant, type DeathSaveResult } from '../../src/engine/combat/engine.js';
 import { NpcMemoryRepository } from '../../src/storage/repos/npc-memory.repo.js';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
 import { EncounterRepository } from '../../src/storage/repos/encounter.repo.js';

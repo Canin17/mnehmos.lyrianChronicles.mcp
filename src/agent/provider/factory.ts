@@ -5,7 +5,7 @@
  * and selects by name. Single source of truth for provider configuration.
  */
 
-import { LLMProvider } from './types.js';
+import type { LLMProvider } from './types.js';
 import { OpenAIProvider } from './openai.js';
 import { OpenRouterProvider } from './openrouter.js';
 

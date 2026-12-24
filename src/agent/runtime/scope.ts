@@ -19,8 +19,8 @@
  * invoke must declare its scene.
  */
 
-import { Character, NPC } from '../../schema/character.js';
-import { AgentRuntimeDeps } from './deps.js';
+import type { Character, NPC } from '../../schema/character.js';
+import type { AgentRuntimeDeps } from './deps.js';
 
 export type RemoteContactMethod =
     | 'sending'

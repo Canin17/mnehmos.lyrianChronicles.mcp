@@ -1,6 +1,6 @@
 import { MinHeap } from './heap.js';
 import {
-    SizeCategory,
+    type SizeCategory,
     getSizeFootprint,
     getSqueezingMovementCost,
     MAX_TINY_PER_SQUARE
@@ -692,7 +692,6 @@ export class SpatialEngine {
                 if (blocked) {
                     if (obstacles.has(tileKey)) {
                         nextStartSlope = rSlope;
-                        continue;
                     } else {
                         blocked = false;
                         startSlope = nextStartSlope;

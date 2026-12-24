@@ -8,8 +8,8 @@
 import { z } from 'zod';
 import seedrandom from 'seedrandom';
 import { randomUUID } from 'crypto';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
-import { SessionContext } from '../types.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
+import type { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { assertDiceWithinLimits } from '../../math/dice-limits.js';
 import { getDb } from '../../storage/index.js';
@@ -20,9 +20,9 @@ import {
     WILD_SURGE_TABLE,
     SKILL_TO_ABILITY,
     MechanicTypeSchema,
-    SkillName,
-    TriggerEvent,
-    ActorType,
+    type SkillName,
+    type TriggerEvent,
+    type ActorType,
     LyrianStuntCostSchema,
     LyrianStuntSkillSchema
 } from '../../schema/improvisation.js';

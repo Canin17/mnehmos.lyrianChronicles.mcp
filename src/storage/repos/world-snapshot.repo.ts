@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { GeneratedWorld } from '../../engine/worldgen/index.js';
+import type Database from 'better-sqlite3';
+import type { GeneratedWorld } from '../../engine/worldgen/index.js';
 
 interface SerializedGeneratedWorld {
     seed: string;

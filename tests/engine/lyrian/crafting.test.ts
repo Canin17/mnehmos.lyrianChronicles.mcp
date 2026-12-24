@@ -352,7 +352,7 @@ describe('executeCraftingAction — beginners_luck', () => {
   });
 
   it('is once per craft (no Rapid keyword)', () => {
-    let session = executeCraftingAction(freshBow(), {
+    const session = executeCraftingAction(freshBow(), {
       action: 'beginners_luck',
       rollD10: scriptedRolls(5, 6),
     }).state;
@@ -396,7 +396,7 @@ describe('executeCraftingAction — steady_craft', () => {
   });
 
   it('is once per craft (no Rapid keyword)', () => {
-    let session = executeCraftingAction(freshBow(), {
+    const session = executeCraftingAction(freshBow(), {
       action: 'steady_craft',
     }).state;
     expect(() =>
@@ -447,7 +447,7 @@ describe('executeCraftingAction — standard_finish', () => {
   });
 
   it('fails (materials lost) when the doubled CP still misses the HP', () => {
-    let session = executeCraftingAction(freshBow(), {
+    const session = executeCraftingAction(freshBow(), {
       action: 'basic_craft',
       rollD10: scriptedRolls(7),
     }).state; // CP 12

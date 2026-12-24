@@ -3,7 +3,7 @@ import {
     getSizeFootprint,
     getSqueezingMovementCost,
     MAX_TINY_PER_SQUARE,
-    SizeCategory,
+    type SizeCategory,
 } from '../../src/schema/encounter';
 
 // Lyrian Chronicles v0.13.3 creature-size rules (rulebook-0.13.3.md, §Creature Sizes):

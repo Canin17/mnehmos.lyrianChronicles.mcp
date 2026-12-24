@@ -1,4 +1,4 @@
-import { CombatEngine, CombatParticipant } from '../../src/engine/combat/engine';
+import { CombatEngine, type CombatParticipant } from '../../src/engine/combat/engine';
 
 describe('CombatEngine', () => {
     let engine: CombatEngine;

@@ -2,7 +2,7 @@ import { applyPatch } from '../../src/engine/dsl/engine';
 import { CommandType } from '../../src/engine/dsl/schema';
 import { StructureType } from '../../src/schema/structure';
 import { BiomeType } from '../../src/schema/biome';
-import { GeneratedWorld } from '../../src/engine/worldgen/index';
+import type { GeneratedWorld } from '../../src/engine/worldgen/index';
 
 describe('Patch Engine', () => {
     let world: GeneratedWorld;

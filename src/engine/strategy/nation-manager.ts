@@ -1,5 +1,5 @@
-import { Nation } from '../../schema/nation.js';
-import { NationRepository } from '../../storage/repos/nation.repo.js';
+import type { Nation } from '../../schema/nation.js';
+import type { NationRepository } from '../../storage/repos/nation.repo.js';
 import { v4 as uuidv4 } from 'uuid';
 
 export class NationManager {

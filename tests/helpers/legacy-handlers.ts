@@ -9,7 +9,7 @@
 import { handleCharacterManage } from '../../src/server/consolidated/character-manage.js';
 import { handleRestManage } from '../../src/server/consolidated/rest-manage.js';
 import { closeDb } from '../../src/storage/index.js';
-import { SessionContext } from '../../src/server/types.js';
+import type { SessionContext } from '../../src/server/types.js';
 
 type McpResponse = { content: Array<{ type: string; text: string }> };
 

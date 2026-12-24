@@ -319,7 +319,7 @@ describe('combat_manage consolidated tool', () => {
             // Simulate persistence failure by stubbing saveState to throw.
             const repoMod = await import('../../../src/storage/repos/encounter.repo.js');
             const originalSave = repoMod.EncounterRepository.prototype.saveState;
-            repoMod.EncounterRepository.prototype.saveState = function () {
+            repoMod.EncounterRepository.prototype.saveState = () => {
                 throw new Error('disk full');
             };
 

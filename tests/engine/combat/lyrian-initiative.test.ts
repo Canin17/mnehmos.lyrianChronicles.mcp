@@ -44,8 +44,8 @@ import { migrate } from '../../../src/storage/migrations';
 import { EncounterRepository } from '../../../src/storage/repos/encounter.repo';
 import { WorldRepository } from '../../../src/storage/repos/world.repo';
 import { RegionRepository } from '../../../src/storage/repos/region.repo';
-import { World } from '../../../src/schema/world';
-import { Region } from '../../../src/schema/region';
+import type { World } from '../../../src/schema/world';
+import type { Region } from '../../../src/schema/region';
 import type { LyrianMainStats } from '../../../src/schema/character';
 import { CombatEngine, type CombatParticipant } from '../../../src/engine/combat/engine';
 import {

@@ -2,8 +2,8 @@ import { z } from "zod";
 import { getDb } from "../../storage/index.js";
 import { SpatialRepository } from "../../storage/repos/spatial.repo.js";
 import { CharacterRepository } from "../../storage/repos/character.repo.js";
-import { RoomNode, Exit, NodeNetwork } from "../../schema/spatial.js";
-import { SessionContext } from "../types.js";
+import type { RoomNode, Exit, NodeNetwork } from "../../schema/spatial.js";
+import type { SessionContext } from "../types.js";
 
 type LightEffectRow = {
   id: number;

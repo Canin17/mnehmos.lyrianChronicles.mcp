@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { ConcentrationState, ConcentrationStateSchema } from '../../schema/concentration.js';
+import type Database from 'better-sqlite3';
+import { type ConcentrationState, ConcentrationStateSchema } from '../../schema/concentration.js';
 
 export class ConcentrationRepository {
     constructor(private db: Database.Database) { }

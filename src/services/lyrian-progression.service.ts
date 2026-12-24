@@ -39,7 +39,7 @@
  * unlockedStep 0 — the 7-step ladder starts empty; steps cost 100 EXP each).
  * One writer per table; all writes land in the tool call's Unit-of-Work.
  */
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import {
     findLyrianAbility,
     findLyrianAncestry,

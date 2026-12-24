@@ -15,7 +15,7 @@
 
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { EncounterRepository } from '../../storage/repos/encounter.repo.js';
@@ -69,11 +69,11 @@ import {
     findLyrianKeyAbility,
     normalizedLookup,
 } from '../../content/lyrian-catalog.js';
-import {
-    type LyrianPrimaryRace as LyrianPrimaryRaceRecord,
-    type LyrianAncestry as LyrianAncestryRecord,
-    type LyrianStatBonuses,
-    type LyrianTrueAbility,
+import type {
+    LyrianPrimaryRace as LyrianPrimaryRaceRecord,
+    LyrianAncestry as LyrianAncestryRecord,
+    LyrianStatBonuses,
+    LyrianTrueAbility,
 } from '../../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats } from '../../engine/lyrian/derived-stats.js';
 import { extractEquippedArmorLoadout } from '../../engine/lyrian/armor.js';
@@ -98,7 +98,7 @@ import {
     type DiscordSheetPayload,
     type DiscordSheetView,
 } from '../utils/discord-sheet.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 
 // ═══════════════════════════════════════════════════════════════════════════

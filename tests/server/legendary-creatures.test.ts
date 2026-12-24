@@ -10,7 +10,7 @@
  * @see https://www.dndbeyond.com/sources/basic-rules/monsters#LegendaryCreatures
  */
 
-import { CombatEngine, CombatParticipant } from '../../src/engine/combat/engine.js';
+import { CombatEngine, type CombatParticipant } from '../../src/engine/combat/engine.js';
 
 describe('Legendary Creatures', () => {
     let engine: CombatEngine;

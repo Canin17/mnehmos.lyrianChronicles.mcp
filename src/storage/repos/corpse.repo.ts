@@ -1,10 +1,10 @@
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import { v4 as uuid } from 'uuid';
 import {
-    Corpse,
-    CorpseState,
-    LootTable,
-    LootTableEntry,
+    type Corpse,
+    type CorpseState,
+    type LootTable,
+    type LootTableEntry,
     CORPSE_DECAY_RULES,
     DEFAULT_LOOT_TABLES
 } from '../../schema/corpse.js';
@@ -726,7 +726,7 @@ export class CorpseRepository {
             const stateUpdated = new Date(row.state_updated_at);
             const hoursSinceUpdate = Math.floor((now.getTime() - stateUpdated.getTime()) / (1000 * 60 * 60)) + hoursAdvanced;
 
-            let currentState = row.state as CorpseState;
+            const currentState = row.state as CorpseState;
             let newState = currentState;
 
             if (currentState === 'fresh' && hoursSinceUpdate >= CORPSE_DECAY_RULES.fresh_to_decaying) {

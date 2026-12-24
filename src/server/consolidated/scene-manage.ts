@@ -31,7 +31,7 @@
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import type Database from 'better-sqlite3';
-import { SessionContext } from '../types.js';
+import type { SessionContext } from '../types.js';
 import { getDb } from '../../storage/index.js';
 import {
     SceneRepository,
@@ -44,7 +44,7 @@ import {
 } from '../../storage/repos/scene.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ModuleAssetSchema, ModuleAssetKindSchema, type ModuleAsset } from '../../schema/module-asset.js';
-import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/action-router.js';
+import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { buildDiscordSecretPrompt } from '../utils/discord-secret-prompt.js';
 import { seedFortCaenIntoDb } from '../../../scripts/seed-fort-caen.js';

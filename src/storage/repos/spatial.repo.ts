@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { RoomNode, RoomNodeSchema, Exit, NodeNetwork, NodeNetworkSchema } from '../../schema/spatial.js';
+import type Database from 'better-sqlite3';
+import { type RoomNode, RoomNodeSchema, type Exit, type NodeNetwork, NodeNetworkSchema } from '../../schema/spatial.js';
 
 export class SpatialRepository {
     constructor(private db: Database.Database) { }

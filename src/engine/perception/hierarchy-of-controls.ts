@@ -19,7 +19,7 @@
  *   5. PPE            — armor up; always available, the floor of the ranking.
  */
 
-import {
+import type {
     ApplicableControl,
     Hazard,
     HierarchyOfControlsLevel,

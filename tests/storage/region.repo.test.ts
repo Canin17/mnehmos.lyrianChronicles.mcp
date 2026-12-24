@@ -4,8 +4,8 @@ import { initDB } from '../../src/storage/db';
 import { migrate } from '../../src/storage/migrations';
 import { RegionRepository } from '../../src/storage/repos/region.repo';
 import { WorldRepository } from '../../src/storage/repos/world.repo';
-import { Region } from '../../src/schema/region';
-import { World } from '../../src/schema/world';
+import type { Region } from '../../src/schema/region';
+import type { World } from '../../src/schema/world';
 import { FIXED_TIMESTAMP } from '../fixtures';
 
 const TEST_DB_PATH = 'test-region-repo.db';

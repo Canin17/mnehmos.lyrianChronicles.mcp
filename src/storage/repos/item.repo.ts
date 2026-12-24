@@ -1,5 +1,5 @@
-import Database from 'better-sqlite3';
-import { Item, ItemSchema } from '../../schema/inventory.js';
+import type Database from 'better-sqlite3';
+import { type Item, ItemSchema } from '../../schema/inventory.js';
 
 /**
  * P8.3 (RB §Burden): item-level Lyrian fields are first-class on ItemSchema

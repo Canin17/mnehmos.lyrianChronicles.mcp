@@ -6,8 +6,8 @@
  * auto-invoke hook) read the singleton via getAgentRuntime().
  */
 
-import Database from 'better-sqlite3';
-import { ProviderFactory } from '../provider/factory.js';
+import type Database from 'better-sqlite3';
+import type { ProviderFactory } from '../provider/factory.js';
 import { AgentRepository } from '../../storage/repos/agent.repo.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';

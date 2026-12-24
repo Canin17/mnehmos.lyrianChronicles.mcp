@@ -94,7 +94,7 @@ describe('Quality Gate: Terrain Continuity', () => {
 
     // Calculate mean and standard deviation
     const mean = elevations.reduce((sum, e) => sum + e, 0) / elevations.length;
-    const variance = elevations.reduce((sum, e) => sum + Math.pow(e - mean, 2), 0) / elevations.length;
+    const variance = elevations.reduce((sum, e) => sum + (e - mean) ** 2, 0) / elevations.length;
     const stdDev = Math.sqrt(variance);
 
     // Count values beyond 3 standard deviations (outliers)

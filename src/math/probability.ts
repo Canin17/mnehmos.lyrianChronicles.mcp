@@ -1,4 +1,4 @@
-import { DiceExpression } from './schemas.js';
+import type { DiceExpression } from './schemas.js';
 import { DiceEngine } from './dice.js';
 import { assertDiceWithinLimits } from './dice-limits.js';
 

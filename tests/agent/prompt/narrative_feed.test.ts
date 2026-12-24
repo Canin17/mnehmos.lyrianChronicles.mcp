@@ -4,7 +4,7 @@ import { migrate } from '../../../src/storage/migrations';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo';
 import { AgentRepository } from '../../../src/storage/repos/agent.repo';
 import { buildNarrativeFeedSlice } from '../../../src/agent/prompt/slices/narrative_feed';
-import { Character } from '../../../src/schema/character';
+import type { Character } from '../../../src/schema/character';
 import { FIXED_TIMESTAMP } from '../../fixtures.js';
 
 const TEST_DB = 'test-narrative-feed-slice.db';

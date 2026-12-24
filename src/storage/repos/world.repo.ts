@@ -1,8 +1,8 @@
 import { gzipSync, gunzipSync } from 'zlib';
-import Database from 'better-sqlite3';
+import type Database from 'better-sqlite3';
 import {
     normalizeWorldEnvironment,
-    World,
+    type World,
     WorldEnvironmentSchema,
     WorldSchema,
 } from '../../schema/world.js';

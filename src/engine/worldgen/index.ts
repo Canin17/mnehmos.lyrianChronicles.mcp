@@ -18,9 +18,9 @@ import { generateHeightmap } from './heightmap.js';
 import { generateClimateMap } from './climate.js';
 import { generateBiomeMap } from './biome.js';
 import { generateRivers } from './river.js';
-import { generateLakes, LakeSpillway } from './lakes.js';
-import { generateRegions, Region } from './regions.js';
-import { placeStructures, StructureLocation } from './structures.js';
+import { generateLakes, type LakeSpillway } from './lakes.js';
+import { generateRegions, type Region } from './regions.js';
+import { placeStructures, type StructureLocation } from './structures.js';
 import { BiomeType } from '../../schema/biome.js';
 
 /**
