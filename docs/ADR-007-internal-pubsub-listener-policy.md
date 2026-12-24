@@ -8,7 +8,7 @@ Accepted
 
 ### Context
 
-The engine has three SQLite log tables that are easy to confuse, and one Pub/Sub system (`src/engine/pubsub.ts`) whose listener wiring looks "incomplete" against the white paper's Event System section ("Systems react — e.g., Quest System listens for `RAT_KILLED` to update objective"). Contributors have repeatedly asked: which table is the event log, why isn't anything listening to combat events, and should we wire listeners everywhere to match the paper?
+The engine has three SQLite log tables that are easy to confuse, and one Pub/Sub system (`src/engine/pubsub.ts`) whose listener wiring looks "incomplete" against the white paper's Event System section ("Systems react — e.g., Quest System would listen for `RAT_KILLED` to update objective"). Contributors have repeatedly asked: which table is the event log, why isn't anything listening to combat events, and should we wire listeners everywhere to match the paper?
 
 The three tables, verified against the code:
 
