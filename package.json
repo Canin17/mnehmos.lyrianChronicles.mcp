@@ -26,7 +26,7 @@
     "lyrian:sync-runtime": "node scripts/generate-lyrian-runtime-catalog.mjs",
     "lint": "biome lint",
     "lint:fix": "biome lint --write",
-    "dev": "ts-node src/index.ts"
+    "dev": "node --loader ts-node/esm src/index.ts"
   },
   "repository": {
     "type": "git",

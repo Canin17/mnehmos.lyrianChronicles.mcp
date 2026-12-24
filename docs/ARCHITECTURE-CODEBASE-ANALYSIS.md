@@ -90,7 +90,7 @@ Shutdown hooks are centralized in [`setupShutdownHandlers()`](src/server/index.t
 
 - Compile path: [`"build": "tsc"`](package.json:12)
 - Runtime path: [`"start": "node dist/server/index.js"`](package.json:13)
-- Dev path: [`"dev": "ts-node src/index.ts"`](package.json:15)
+- Dev path: [`"dev": "node --loader ts-node/esm src/index.ts"`](package.json:29)
 
 ### Type discipline
 
