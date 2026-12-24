@@ -129,3 +129,75 @@ describe('verifyTenantToken', () => {
         });
     });
 });
+
+/**
+ * Multi-campaign isolation plan, Chunk 5 item 2: TomoriBot's signer
+ * (src/utils/mcp/lyrianTenantToken.ts, separate repo) must reproduce this
+ * wire format byte-for-byte. The payload shape is the bot's exact one:
+ * accountId "discord:<serverDiscId>", exp = iat + 120.
+ */
+describe('TomoriBot wire format (discord tenant tokens)', () => {
+    const SERVER_DISCORD_ID = '1582910723275620482';
+    const BOT_CAMPAIGN_ID = '3f8a1c22-9d4e-4b7a-8f21-0c9d5e7a1b33';
+
+    /** The bot's signer rules: JSON payload -> base64url, HMAC-SHA256 over the encoded segment. */
+    function signBotStyle(secret: string, iat: number): string {
+        const payload = {
+            accountId: `discord:${SERVER_DISCORD_ID}`,
+            campaignId: BOT_CAMPAIGN_ID,
+            iat,
+            exp: iat + 120,
+        };
+        const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+        const sig = createHmac('sha256', secret).update(encoded).digest('base64url');
+        return `${encoded}.${sig}`;
+    }
+
+    it('accepts a bot-signed token and returns the discord tenant', () => {
+        const result = verifyTenantToken(signBotStyle(SECRET, NOW), SECRET, NOW);
+
+        expect(result).toEqual({
+            ok: true,
+            context: {
+                accountId: `discord:${SERVER_DISCORD_ID}`,
+                campaignId: BOT_CAMPAIGN_ID,
+                worldId: undefined,
+                partyId: undefined,
+            },
+        });
+    });
+
+    it('expires the bot token at iat + 120, plus the 60s skew tolerance', () => {
+        const token = signBotStyle(SECRET, NOW);
+
+        // Inside the window: exp + skew = NOW + 180.
+        expect(verifyTenantToken(token, SECRET, NOW + 179).ok).toBe(true);
+        // Past it: NOW + 181 > NOW + 180.
+        expect(verifyTenantToken(token, SECRET, NOW + 181)).toEqual({ ok: false, reason: 'expired' });
+    });
+
+    it('rejects a bot token with a swapped campaign id and stale signature', () => {
+        const [, sig] = signBotStyle(SECRET, NOW).split('.');
+        const forged = Buffer.from(
+            JSON.stringify({
+                accountId: `discord:${SERVER_DISCORD_ID}`,
+                campaignId: '99999999-9999-4999-8999-999999999999',
+                iat: NOW,
+                exp: NOW + 120,
+            }),
+            'utf8'
+        ).toString('base64url');
+
+        expect(verifyTenantToken(`${forged}.${sig}`, SECRET, NOW)).toEqual({
+            ok: false,
+            reason: 'bad_signature',
+        });
+    });
+
+    it('rejects the bot token when the engine has no tenant secret configured', () => {
+        expect(verifyTenantToken(signBotStyle(SECRET, NOW), '', NOW)).toEqual({
+            ok: false,
+            reason: 'no_secret_configured',
+        });
+    });
+});
