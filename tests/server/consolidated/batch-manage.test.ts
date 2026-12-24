@@ -6,6 +6,7 @@
 import { handleBatchManage, BatchManageTool } from '../../../src/server/consolidated/batch-manage.js';
 import { getDb, closeDb } from '../../../src/storage/index.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
+import { ItemRepository } from '../../../src/storage/repos/item.repo.js';
 import { randomUUID } from 'crypto';
 
 process.env.NODE_ENV = 'test';
@@ -224,14 +225,38 @@ describe('batch_manage consolidated tool', () => {
     });
 
     describe('distribute_items action', () => {
-        // SKIP(medium): Tests need items pre-created in items table before distribution.
-        // distribute_items uses ItemRepository.findById() + InventoryRepository.addItem().
-        // Fix: create items via ItemRepository.create() before each test, pass item IDs not names.
-        it.skip('should distribute items to character', async () => {
+        // A8: the happy path needs items pre-created in the items table —
+        // the handler resolves each entry via ItemRepository.findById
+        // (batch-manage.ts), so the fixtures create the items with known
+        // ids and pass the ids (the old fixtures passed names).
+        const ITEM_IDS = {
+            longsword: 'item-longsword',
+            chainMail: 'item-chain-mail',
+            shield: 'item-shield',
+            staff: 'item-staff',
+            spellbook: 'item-spellbook'
+        } as const;
+
+        beforeEach(() => {
+            const itemRepo = new ItemRepository(getDb());
+            const now = new Date().toISOString();
+            const fixtures: Array<[string, string, 'weapon' | 'armor' | 'misc']> = [
+                [ITEM_IDS.longsword, 'Longsword', 'weapon'],
+                [ITEM_IDS.chainMail, 'Chain Mail', 'armor'],
+                [ITEM_IDS.shield, 'Shield', 'armor'],
+                [ITEM_IDS.staff, 'Staff', 'weapon'],
+                [ITEM_IDS.spellbook, 'Spellbook', 'misc']
+            ];
+            for (const [id, name, type] of fixtures) {
+                itemRepo.create({ id, name, type, createdAt: now, updatedAt: now });
+            }
+        });
+
+        it('should distribute items to character', async () => {
             const result = await handleBatchManage({
                 action: 'distribute_items',
                 distributions: [
-                    { characterId: testCharacterId, items: ['Longsword', 'Chain Mail', 'Shield'] }
+                    { characterId: testCharacterId, items: [ITEM_IDS.longsword, ITEM_IDS.chainMail, ITEM_IDS.shield] }
                 ]
             }, ctx);
 
@@ -240,10 +265,10 @@ describe('batch_manage consolidated tool', () => {
             expect(data.actionType).toBe('distribute_items');
             expect(data.totalItemsDistributed).toBe(3);
             expect(data.distributions[0].itemsGiven).toContain('Longsword');
+            expect(data.distributions[0].newInventorySize).toBe(3);
         });
 
-        // SKIP(medium): Same as above - needs items in items table first
-        it.skip('should distribute to multiple characters', async () => {
+        it('should distribute to multiple characters', async () => {
             // Create another character
             const db = getDb(':memory:');
             const charRepo = new CharacterRepository(db);
@@ -267,8 +292,8 @@ describe('batch_manage consolidated tool', () => {
             const result = await handleBatchManage({
                 action: 'distribute_items',
                 distributions: [
-                    { characterId: testCharacterId, items: ['Longsword'] },
-                    { characterId: char2Id, items: ['Staff', 'Spellbook'] }
+                    { characterId: testCharacterId, items: [ITEM_IDS.longsword] },
+                    { characterId: char2Id, items: [ITEM_IDS.staff, ITEM_IDS.spellbook] }
                 ]
             }, ctx);
 
@@ -276,6 +301,7 @@ describe('batch_manage consolidated tool', () => {
             expect(data.success).toBe(true);
             expect(data.distributions.length).toBe(2);
             expect(data.totalItemsDistributed).toBe(3);
+            expect(data.distributions[1].newInventorySize).toBe(2);
         });
 
         it('should handle non-existent character', async () => {
