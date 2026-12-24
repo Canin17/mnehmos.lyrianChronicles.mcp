@@ -11,7 +11,7 @@ This engine (`mnehmos.rpg.mcp` v1.0.3) is the reference backend for D&D 5e. The 
 
 The Lyrian Chronicles setting (author "Rana") has a complete, independently published ruleset, currently v0.13.3, served from `rpg.angelssword.com`. Canonical website data was captured locally on 2026-12-16 into `Lyrian chronicals wiki/raw/Website Data/RPG v0.13.3/` (12 JSON files + changelog), with decoded derived sheets in `raw/extracted/` (`rulebook-0.13.3.md`, `sheet-*-0.13.3.md`).
 
-The task-by-task migration is planned in `lyrian-mcp-migration-plan.md` (13 phases, 77 tasks, 5 milestones). Four architecture decisions were confirmed with the author before Phase 0 began; this ADR records them — plus the guardrails and milestone plan — as the contract every subsequent phase must honor.
+The task-by-task migration is planned in `lyrian-mcp-migration-plan.md` (13 phases, 79 tasks, 5 milestones). Four architecture decisions were confirmed with the author before Phase 0 began; this ADR records them — plus the guardrails and milestone plan — as the contract every subsequent phase must honor.
 
 ### Decision
 Adopt Lyrian Chronicles v0.13.3 as the engine's single ruleset via a clean break from D&D 5e, keeping the engine-only subsystems and all engineering invariants.
@@ -73,11 +73,11 @@ Captured counts (from the capture README):
 
 | Milestone | Phases | Tasks | Playable at milestone |
 |---|---|---:|---|
-| M1: Lyrian Data & Lookup | 0–1 | 15 | Query all classes, abilities, breakthroughs, keywords, races/ancestries, items, and lore via MCP |
+| M1: Lyrian Data & Lookup | 0–1 | 16 | Query all classes, abilities, breakthroughs, keywords, races/ancestries, items, and lore via MCP |
 | M2: Characters & Progression | 2–4 | 18 | Create Lyrian characters, buy classes/abilities/breakthroughs with EXP & Spirit Core, allocate skills/expertises, complete Skybound Trial |
 | M3: Playable Combat & Skills | 5–7 | 21 | Run full Lyrian combat (AP/RP, FILO reactions, Dodge/Block, Evasion/Guard, Potency/2d10 saves, Downed/Injuries, Encounter Conclusion) & Skill Encounters |
 | M4: Gear, Survival, & Downtime | 8–10 | 16 | Equip weapon groups/armor mods/poisons/artifices/airships with Burden; Rest/Food/Starvation/Astra Corruption; Interlude/Crafting/Gathering/Housing |
-| M5: Polish & Cutover | 11–12 | 7 | Lyrian enemies/encounters, LLM NPC prompt slices & Reason competency ladder, zero 5e leftovers |
+| M5: Polish & Cutover | 11–12 | 8 | Lyrian enemies/encounters, LLM NPC prompt slices & Reason competency ladder, zero 5e leftovers |
 
 ### Target Architecture
 ```mermaid
