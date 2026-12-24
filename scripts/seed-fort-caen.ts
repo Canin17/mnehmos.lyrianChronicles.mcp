@@ -3,7 +3,7 @@
  *
  * Bridges docs/fort-caen/fort-caen-bootstrap.json into a campaign database
  * through the real Lyrian repositories and consolidated MCP handlers —
- * the same in-process pattern as scripts/seed-bastion.ts, scaled to the
+ * the in-process pattern of the removed scripts/seed-bastion.ts, scaled to the
  * Fort Caen bundle (one newbie module, six scenes, three stat blocks,
  * one skill encounter; docs/fort-caen/SPEC.md).
  *
