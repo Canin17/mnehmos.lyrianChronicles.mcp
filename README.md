@@ -139,16 +139,16 @@ This engine implements the **Event-Driven Agentic AI Architecture**:
 
 | Tool | Actions | Description |
 |------|---------|-------------|
-| `character_manage` | create, get, update, list, delete, add_xp, get_progression, level_up, options, unlock_class, unlock_class_ability, buy_breakthrough, finalize_creation, complete_skybound_trial, allocate_skills, grant_elemental_mastery, evaluate_astra_exposure | Character CRUD plus the 7-step Lyrian creation ladder (class unlock, breakthroughs, Skybound trials, skill allocation, astra exposure) |
+| `character_manage` | create, get, update, list, delete, add_xp, get_progression, level_up, options, unlock_class, unlock_class_ability, buy_breakthrough, finalize_creation, complete_skybound_trial, allocate_skills, grant_elemental_mastery, evaluate_astra_exposure, discord_sheet, wizard_options, discord_wizard, wizard_submit, export_character, import_character, set_token, clear_token | Character CRUD plus the 7-step Lyrian creation ladder (class unlock, breakthroughs, Skybound trials, skill allocation, astra exposure); Discord sheet + creation wizard, export/import, and token binding |
 | `party_manage` | create, get, list, update, delete, add_member, remove_member, update_member, set_leader, set_active, get_members, assign_role, set_arc_phase, get_arc_phase, get_context, get_unassigned, move, get_position, get_in_region | Party management, story arcs, and positioning |
 
 ### Combat System (Lyrian Chronicles)
 
 | Tool | Actions | Description |
 |------|---------|-------------|
-| `combat_manage` | create, get, end, load, advance, death_save, lair_action, spawn_quick_enemy, get_history, conclude, apply_condition, remove_condition, clear_burning | Encounter lifecycle, Lyrian initiative, conditions, and the 5-step Encounter Conclusion |
+| `combat_manage` | create, get, end, load, advance, death_save, lair_action, spawn_quick_enemy, get_history, conclude, apply_condition, remove_condition, clear_burning, discord_tracker | Encounter lifecycle, Lyrian initiative, conditions, the 5-step Encounter Conclusion, and the Discord combat tracker |
 | `combat_action` | attack, heal, move, disengage, cast_spell, dash, dodge, help, ready, use_ability, block, defend, prepare, retreat, stand, crawl, push, grapple, interact_object, drop_object, grab_ally, aurasense, mount, dismount, hide, sneak, hunker_down, overwatch, search, escape_map, stride, light/heavy/precise/thrown/opportunity attacks, grit, play_dead, throw_rock | Every combat action — legacy 5e and the Lyrian suite (rulebook §Actions in combat); AP/RP costs, reactions, Downed actions |
-| `combat_map` | render, aoe, update_terrain, place_prop, measure, generate_patch, generate_pattern | Tactical grid, Lyrian cover tiers, terrain and AoE |
+| `combat_map` | render, aoe, update_terrain, place_prop, measure, generate_patch, generate_pattern, discord_map, set_background, regen_background, inspect_token, resize_grid, add_overlay, clear_overlay | Tactical grid, Lyrian cover tiers, terrain and AoE; Discord battle-map, backgrounds, token inspection, grid resize, and overlays |
 
 ### Lyrian Rules & Skills
 
@@ -179,7 +179,7 @@ This engine implements the **Event-Driven Agentic AI Architecture**:
 
 | Tool | Actions | Description |
 |------|---------|-------------|
-| `quest_manage` | create, get, list, assign, update_objective, complete_objective, complete, get_log | Quest lifecycle management |
+| `quest_manage` | create, get, list, assign, update_objective, complete_objective, complete, get_log, discord_journal | Quest lifecycle management; Discord quest journal |
 | `npc_manage` | create, get_full_context, get_relationship, update_relationship, record_memory, get_history, get_recent, get_context, interact | NPC memory and social interactions |
 | `aura_manage` | create, list, get_affecting, process, remove, remove_by_owner, expire | Area effects and buffs/debuffs |
 
@@ -214,7 +214,7 @@ This engine implements the **Event-Driven Agentic AI Architecture**:
 | `session_manage` | initialize, get_context | Session state management |
 | `travel_manage` | travel, loot, rest, travel_stealthily | Party movement and field actions |
 | `batch_manage` | create_characters, create_npcs, distribute_items, execute_workflow, list_templates, get_template, execute_sequence | Bulk operations |
-| `scene_manage` | set, list, get, current | DM-committed shared scenes — the engine-side "what is happening now" |
+| `scene_manage` | set, list, get, current, outline, reveal_scene, reveal_secret, prompt_secret, list_assets, show_asset, list_modules, seed_module | DM-committed shared scenes — the engine-side "what is happening now"; scene outlines/reveals, secret prompts, asset browsing, and module seeding |
 
 ### LLM-Driven NPCs (Agents)
 
