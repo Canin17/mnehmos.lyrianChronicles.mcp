@@ -67,8 +67,10 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
         req.on('data', (chunk: Buffer) => {
             total += chunk.length;
             if (total > maxBytes) {
+                // Audit A2: no req.destroy() — the socket must stay alive for
+                // the caller's .catch to write the 400. The early return keeps
+                // accumulation bounded at ~maxBytes + one chunk.
                 reject(new Error('Request body too large'));
-                req.destroy();
                 return;
             }
             chunks.push(chunk);
