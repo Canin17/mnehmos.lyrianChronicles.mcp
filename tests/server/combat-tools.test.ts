@@ -10,6 +10,8 @@ import {
 } from '../../src/server/handlers/combat-handlers';
 import { getCombatManager } from '../../src/server/state/combat-manager';
 import { useInMemoryDatabase } from '../helpers/test-db.js';
+import { getDb } from '../../src/storage/index.js';
+import { EncounterRepository } from '../../src/storage/repos/encounter.repo.js';
 
 const mockCtx = { sessionId: 'test-session' };
 
@@ -107,6 +109,31 @@ describe('Combat MCP Tools', () => {
             // Verify both exist
             await expect(handleGetEncounterState({ encounterId: id1 }, mockCtx)).resolves.toBeDefined();
             await expect(handleGetEncounterState({ encounterId: id2 }, mockCtx)).resolves.toBeDefined();
+        });
+
+        it('seeds Lyrian movementSpeed from the participant speed (A5)', async () => {
+            // A5: the handler seeds movementSpeed via lyrianAwareMovementSeed
+            // (combat-handlers.ts buildStateJson + encounter persistence). The
+            // engine-side P0-1 pins live in
+            // tests/engine/combat/lyrian-movement.test.ts; this pins the two
+            // handler surfaces the MCP consumer reads.
+            const result = await handleCreateEncounter({
+                seed: 'lyrian-speed-seed',
+                participants: [
+                    { id: 'lyric-hero', name: 'Hero', initiativeBonus: 5, hp: 30, maxHp: 30, speed: 20 },
+                    { id: 'lyric-grunt', name: 'Grunt', initiativeBonus: 1, hp: 20, maxHp: 20, isEnemy: true, speed: 20 }
+                ]
+            }, mockCtx);
+            const state = extractStateJson(result.content[0].text);
+            const hero = state.participants.find((p: any) => p.id === 'lyric-hero');
+            expect(hero.movementSpeed).toBe(20);
+
+            // The persisted encounter row carries the same seed (tokens is a
+            // JSON column on the raw row).
+            const row = new EncounterRepository(getDb()).findById(state.encounterId);
+            const tokens = JSON.parse(row?.tokens ?? '[]') as Array<{ id: string; movementSpeed?: number }>;
+            const token = tokens.find(t => t.id === 'lyric-hero');
+            expect(token?.movementSpeed).toBe(20);
         });
     });
 
