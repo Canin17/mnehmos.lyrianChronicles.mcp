@@ -396,7 +396,7 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                         'crawl/grit/play_dead/throw_rock via combat_action), Mortally Wounded ' +
                         'at -maxHp HP (no actions; active effects vanish at turn start), and ' +
                         'dies during the Encounter Conclusion phase — combat_manage conclude ' +
-                        'resolves deaths. Legacy 5e encounters keep death saves until P12.4.'
+                        'resolves deaths. Legacy 5e encounters still keep death saves (kept at P12.4).'
                 };
             }
             const result = await handleRollDeathSave({
@@ -422,7 +422,7 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
                     message:
                         'Lair actions are 5e (an initiative-20 LAIR slot). Lyrian encounters ' +
                         'have no LAIR slot (P6.2) — boss actions ride the Lyrian AP economy ' +
-                        'via combat_action. Legacy 5e encounters keep lair actions until P12.4.'
+                        'via combat_action. Legacy 5e encounters still keep lair actions (kept at P12.4).'
                 };
             }
             const { action, ...lairParams } = params;
