@@ -67,6 +67,15 @@ describe('Chunk D2: secret customId', () => {
         expect(() => encodeSecretCustomId('x'.repeat(40), 'y'.repeat(41))).toThrow(RangeError);
     });
 
+    it('names the true budget (80) in the RangeError message (audit A4)', () => {
+        // Fixed overhead is the prefix (13) + THREE separator colons + the
+        // action (4) = 20 chars, so sceneId + secretId may total at most 80
+        // — the doc comment always said so; the code computed 19 and
+        // advertised 81 (born wrong at 7c11723, message-only defect).
+        expect(() => encodeSecretCustomId('x'.repeat(40), 'y'.repeat(41)))
+            .toThrow(/at most 80 chars/);
+    });
+
     it('parses malformed customIds to null', () => {
         expect(parseSecretCustomId('lyrian_secret:scene')).toBeNull();
         expect(parseSecretCustomId('lyrian_secret:scene:chest')).toBeNull();

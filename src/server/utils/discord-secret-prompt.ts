@@ -59,7 +59,10 @@ export interface DiscordSecretCustomId {
 export function encodeSecretCustomId(sceneId: string, secretId: string): string {
     const id = `${DISCORD_SECRET_CUSTOM_ID_PREFIX}:${sceneId}:${secretId}:${DISCORD_SECRET_OPEN_ACTION}`;
     if (id.length > DISCORD_COMPONENT_LIMITS.customId) {
-        const overhead = DISCORD_SECRET_CUSTOM_ID_PREFIX.length + 2 + DISCORD_SECRET_OPEN_ACTION.length;
+        // Audit A4: THREE separator colons (prefix:scene:secret:action), not
+        // two — overhead is 20, budget 80 (the doc comment above always said
+        // so; the code contradicted it).
+        const overhead = DISCORD_SECRET_CUSTOM_ID_PREFIX.length + 3 + DISCORD_SECRET_OPEN_ACTION.length;
         const budget = DISCORD_COMPONENT_LIMITS.customId - overhead;
         throw new RangeError(
             `Scene secret customId would be ${id.length} chars (limit ${DISCORD_COMPONENT_LIMITS.customId}); ` +
