@@ -5,7 +5,11 @@ import { SpellcastingClassSchema } from './spell.js';
  * Scroll Properties Schema
  * Extended properties for scroll items that contain spells
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: the ScrollProperties TYPE is the properties payload of 5e
+ * scroll items — engine scroll.ts reads item.properties as it
+ * (validate/use/create/details) and scroll.test.ts pins the type. Talismans
+ * use LyrianTalismanSchema instead. Retire with the legacy scroll surface.
  */
 export const ScrollPropertiesSchema = z.object({
     spellName: z.string().min(1, 'Spell name is required'),
@@ -20,29 +24,12 @@ export const ScrollPropertiesSchema = z.object({
 export type ScrollProperties = z.infer<typeof ScrollPropertiesSchema>;
 
 /**
- * Scroll Usage Validation Request
- *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
- */
-export const ScrollUsageValidationSchema = z.object({
-    characterId: z.string().describe('Character attempting to use the scroll'),
-    itemId: z.string().describe('ID of the scroll item'),
-    spellName: z.string().describe('Name of the spell on the scroll'),
-    spellLevel: z.number().int().min(0).max(9).describe('Level of the spell'),
-    spellClass: SpellcastingClassSchema.optional().describe('Class list the spell is on'),
-    targetId: z.string().optional().describe('Target for the spell'),
-    targetPoint: z.object({
-        x: z.number(),
-        y: z.number()
-    }).optional().describe('Target point for area spells')
-});
-
-export type ScrollUsageValidation = z.infer<typeof ScrollUsageValidationSchema>;
-
-/**
  * Scroll Usage Result
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: useSpellScroll's return contract (scroll.ts:149), consumed
+ * by the scroll_manage `use` response. Retire with the legacy 5e scroll
+ * actions.
  */
 export const ScrollUsageResultSchema = z.object({
     success: z.boolean().describe('Whether the scroll was used successfully'),
@@ -67,31 +54,12 @@ export const ScrollUsageResultSchema = z.object({
 export type ScrollUsageResult = z.infer<typeof ScrollUsageResultSchema>;
 
 /**
- * Scroll Creation Request
- *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
- */
-export const CreateScrollRequestSchema = z.object({
-    spellName: z.string().min(1, 'Spell name is required'),
-    spellLevel: z.number().int().min(0).max(9),
-    scrollDC: z.number().int().min(10).optional()
-        .describe('Default DC (usually 13 + spell level for crafted scrolls)'),
-    scrollAttackBonus: z.number().int().optional()
-        .describe('Default attack bonus (usually +5 + spell level)'),
-    spellClass: SpellcastingClassSchema.optional()
-        .describe('Class list the spell is on'),
-    value: z.number().int().min(0).optional()
-        .describe('Gold value of the scroll'),
-    description: z.string().optional()
-        .describe('Custom description for the scroll')
-});
-
-export type CreateScrollRequest = z.infer<typeof CreateScrollRequestSchema>;
-
-/**
  * Scroll rarity based on spell level
  *
- * @deprecated 5e rarity tiers — Lyrian Talismans (P7.5) carry Clim values instead. Remove in Phase 12.4.
+ * @deprecated 5e rarity tiers — Lyrian Talismans (P7.5) carry Clim values
+ * instead. Kept at P12.4: getScrollRarity's return type + getScrollDetails'
+ * rarity field ride the identify/get responses. Retire with the legacy
+ * scroll actions.
  */
 export enum ScrollRarity {
     COMMON = 'common',           // Cantrips
@@ -104,7 +72,9 @@ export enum ScrollRarity {
 /**
  * Get scroll rarity based on spell level
  *
- * @deprecated 5e rarity tiers. Remove in Phase 12.4.
+ * @deprecated 5e rarity tiers. Kept at P12.4: createSpellScroll (:255) +
+ * getScrollDetails (:319) ride it; Lyrian Talismans (P7.5) carry Clim
+ * values instead. Retire with the legacy scroll actions.
  */
 export function getScrollRarity(spellLevel: number): ScrollRarity {
     if (spellLevel === 0) return ScrollRarity.COMMON;
@@ -118,7 +88,10 @@ export function getScrollRarity(spellLevel: number): ScrollRarity {
  * Calculate default scroll DC based on spell level
  * Formula: 13 + spell level (standard for crafted scrolls)
  *
- * @deprecated 5e scroll DC. Remove in Phase 12.4.
+ * @deprecated 5e scroll DC. Kept at P12.4: createSpellScroll's default DC
+ * (:252) — the 5e 13+level formula has no talisman counterpart (P7.5
+ * talismans carry AP/RP activation costs). Retire with the legacy scroll
+ * actions.
  */
 export function calculateScrollDC(spellLevel: number): number {
     return 13 + spellLevel;
@@ -128,7 +101,9 @@ export function calculateScrollDC(spellLevel: number): number {
  * Calculate default scroll attack bonus based on spell level
  * Formula: 5 + spell level (standard for crafted scrolls)
  *
- * @deprecated 5e scroll attack bonus. Remove in Phase 12.4.
+ * @deprecated 5e scroll attack bonus. Kept at P12.4: createSpellScroll's
+ * default attack bonus (:253); same 5e-only rationale as calculateScrollDC.
+ * Retire with the legacy scroll actions.
  */
 export function calculateScrollAttackBonus(spellLevel: number): number {
     return 5 + spellLevel;
@@ -138,7 +113,9 @@ export function calculateScrollAttackBonus(spellLevel: number): number {
  * Calculate scroll value based on spell level and rarity
  * Based on DMG scroll prices
  *
- * @deprecated 5e scroll pricing (Clim table). Remove in Phase 12.4.
+ * @deprecated 5e scroll pricing (Clim table). Kept at P12.4:
+ * createSpellScroll's default value (:254); Lyrian Talismans (P7.5) carry
+ * Clim values directly. Retire with the legacy scroll actions.
  */
 export function calculateScrollValue(spellLevel: number): number {
     const valueLookup: Record<number, number> = {

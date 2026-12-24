@@ -34,7 +34,10 @@ import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
  * 2. If spell is on character's class list BUT spell level too high: DC 10 + spell level Arcana check
  * 3. If spell is NOT on character's class list: DC 10 + spell level Arcana check
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: last consumer chain is the scroll_manage legacy use/check
+ * actions (use/check → useSpellScroll/checkScrollUsability →
+ * validateScrollUse). Retire with the legacy 5e scroll actions.
  */
 export function validateScrollUse(
     character: Character,
@@ -103,7 +106,10 @@ export function validateScrollUse(
  * @param random - [0,1) roller; combat callers pass the encounter's seeded
  *   dice (CombatRNG shape) so the check rewinds with snapshot()/restore().
  *
- * @deprecated 5e Arcana check — Lyrian Talismans (P7.5) need no check. Remove in Phase 12.4.
+ * @deprecated 5e Arcana check — Lyrian Talismans (P7.5) need no check.
+ * Kept at P12.4: scroll_manage legacy identify/use actions roll it
+ * (scroll-manage.ts:257; useSpellScroll :205). Retire with the legacy 5e
+ * scroll actions.
  */
 export function rollArcanaCheck(
     character: Character,
@@ -139,7 +145,10 @@ export function rollArcanaCheck(
  * @param options - { random }: seeded [0,1) roller for combat callers;
  *   defaults to Math.random.
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: scroll_manage legacy `use` action (scroll-manage.ts:164);
+ * P7.5 activate_talisman is the Lyrian replacement. Retire with the legacy
+ * 5e scroll actions.
  */
 export function useSpellScroll(
     character: Character,
@@ -238,7 +247,10 @@ export function useSpellScroll(
 /**
  * Create a spell scroll item
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: scroll_manage legacy `create` action (scroll-manage.ts:183);
+ * P7.5 create_talisman is the Lyrian replacement. Retire with the legacy
+ * 5e scroll actions.
  */
 export function createSpellScroll(
     spellName: string,
@@ -282,7 +294,10 @@ export function createSpellScroll(
 /**
  * Get scroll details from an item
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: scroll_manage legacy identify/get actions
+ * (scroll-manage.ts:235/326); P7.5 inspect_talisman is the Lyrian
+ * replacement. Retire with the legacy 5e scroll actions.
  */
 export function getScrollDetails(scroll: Item): {
     valid: boolean;
@@ -324,7 +339,9 @@ export function getScrollDetails(scroll: Item): {
  * Check if a character can use a specific scroll
  * (Doesn't consume the scroll, just checks)
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: scroll_manage legacy check + get_dc actions
+ * (scroll-manage.ts:302/360). Retire with the legacy 5e scroll actions.
  */
 export function checkScrollUsability(
     character: Character,
@@ -382,7 +399,10 @@ export function checkScrollUsability(
  * Calculate effective spell DC/attack bonus for a scroll
  * Uses the higher of caster's spellcasting DC or scroll's default DC
  *
- * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it. Remove in Phase 12.4.
+ * @deprecated 5e spell scroll — Lyrian Talismans (P7.5) replace it.
+ * Kept at P12.4: ZERO production callers — get_dc uses
+ * checkScrollUsability instead; only the engine's "Effective Scroll DC"
+ * tests pin it. Delete with the legacy scroll surface + those tests.
  */
 export function getEffectiveScrollDC(
     character: Character,

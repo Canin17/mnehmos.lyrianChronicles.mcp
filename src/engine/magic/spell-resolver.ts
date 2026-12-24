@@ -309,8 +309,11 @@ export function resolveSpell(
                 // keyword (exclusivity — "You can only have 2 summons active at
                 // the same time", keywords.json) gated by ability-validator's
                 // SUMMON_LIMIT (P7.2), riding 34 true abilities (Summoner /
-                // Animal Summoner classes). Upgrade only if a spell-like surface
-                // ever needs summon effects.
+                // Animal Summoner classes). P7.5 talismans (abilitySlug
+                // activations, schema/scroll.ts) are the consumable surface
+                // that triggers ability effects — no spell-level summon
+                // surface exists. Upgrade only if a spell-like surface ever
+                // needs summon effects.
                 result.success = true;
                 break;
             }
