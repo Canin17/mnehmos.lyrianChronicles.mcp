@@ -985,6 +985,33 @@ describe('P6.9 condition modifiers on attack resolution (H3-09)', () => {
         expect(petrified.hpLost).toBe(1);       // 9 - 16 -> unblocked floor 1
     });
 
+    it('Petrify defender: all attacks automatically hit; the accuracy roll stays live (A4)', () => {
+        // Control: the same low roll misses.
+        const control = resolveLyrianAttack(resolveInput({}, {}, fixedRolls(1, 3, 2)));
+        expect(control.accuracy.hit).toBe(false); // 1 + Focus 3 = 4 < 12
+
+        // "Petrify: +10 Guard; usable as cover; all attacks against you
+        // automatically hit."
+        const petrified = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'petrify', value: 0 }]) },
+            fixedRolls(1, 3, 2),
+        ));
+        expect(petrified.accuracy.hit).toBe(true);
+        expect(petrified.accuracy.cause).toContain('petrif');
+
+        // "When an accuracy roll is made and the number rolled is a 20 and
+        // the attack is a hit, the attack is a critical hit." — the fix keeps
+        // the roll, so a natural 20 is still a crit.
+        const crit = resolveLyrianAttack(resolveInput(
+            {},
+            { conditionModifiers: conditionMods([{ id: 'petrify', value: 0 }]) },
+            fixedRolls(20, 3, 2),
+        ));
+        expect(crit.accuracy.hit).toBe(true);
+        expect(crit.critical).toBe(true); // natural 20 >= threshold 20
+    });
+
     it('Expose defender: crit threshold reduced (stacks with the Expose keyword)', () => {
         const control = resolveLyrianAttack(resolveInput({}, {}, fixedRolls(19, 3, 2)));
         expect(control.critThreshold).toBe(20);

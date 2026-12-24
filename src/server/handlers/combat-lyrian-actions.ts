@@ -92,7 +92,10 @@ import {
 } from '../../engine/combat/encounter-conclusion.js';
 import type { SizeCategory } from '../../schema/encounter.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
 import { getDb } from '../../storage/index.js';
+import { breakConcentration } from '../../engine/magic/concentration.js';
+import { aggregateConditionModifiers } from '../../engine/combat/lyrian-conditions.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION REGISTRY
@@ -603,6 +606,16 @@ function executeLyrianAttack(
         apCost = input.apCost;
     }
 
+    // P6.9 (A3): "All attacks without the Prone keyword cost +1 AP and RP
+    // while Prone" — the surcharge rides the FINAL declared cost (table,
+    // input override, dual-wield all included) and precedes the
+    // affordability check. The ability-side twin is the validator's isProne
+    // surcharge (combat-lyrian-abilities passes the flag through).
+    if ((actor.lyrianConditions ?? []).some(c => c.id === 'prone')) {
+        apCost += 1;
+        rpCost += 1;
+    }
+
     spendAp(actor, apCost, actionName);
     // "Opportunity Attack: 0 RP or 1 RP" — the RP cost is the actor's own.
     spendRp(actor, rpCost, actionName);
@@ -747,7 +760,11 @@ function executeLyrianAttack(
             damageType: input.damageType ?? 'slashing',
             keywords,
             // Ponytail #1: the P8.4 weapon damage profile (when resolved).
-            damageProfile
+            damageProfile,
+            // P6.9 (A1): the actor's active conditions modify the attack
+            // (Blinded accuracy, Sickened stats, ...) — the resolver side is
+            // pinned (H3-09); this wires the handler seam to it.
+            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? [])
         },
         defender: {
             evasion: effectiveEvasion,
@@ -760,7 +777,10 @@ function executeLyrianAttack(
             vulnerabilities: target.vulnerabilities,
             immunities: target.immunities,
             incomingDamageBonus: targetInjuries.has('wound') ? 1 : 0,
-            inFullCover
+            inFullCover,
+            // P6.9 (A1): the target's active conditions modify this defense
+            // (Sunder/Petrify guard, Stagger evasion, Expose crit, Soaked).
+            conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? [])
         },
         reaction: reactionChoice ?? 'none',
         ...engine.lyrianDice()
@@ -777,6 +797,20 @@ function executeLyrianAttack(
     // downed character falls Prone. (Replaces the P6.7 inline flags.)
     if (resolution.downed) {
         engine.applyLyrianDownedTransitions(target.id);
+        // P7.4 (A2): "When a character gets Downed, they lose Concentration."
+        // The engine transition owns the combat flags; the Concentration
+        // record is DB state, so the break rides this damage seam
+        // (concentration_manage check_auto stays the manual path).
+        try {
+            const concDb = getDb();
+            breakConcentration(
+                { characterId: target.id, reason: 'downed' },
+                new ConcentrationRepository(concDb),
+                new CharacterRepository(concDb)
+            );
+        } catch {
+            // Non-DB participants (mounts, tokens) have no character row.
+        }
     }
     // "You lose Hiding if you move, attack or use any other ability that does
     // not have the Stealth keyword" — and being attacked blocks the next Hide.

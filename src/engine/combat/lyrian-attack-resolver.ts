@@ -484,6 +484,13 @@ export function resolveLyrianAttack(input: LyrianAttackResolverInput): LyrianAtt
             cause = `accuracy total ${hit ? 'meets or surpasses' : 'below'} Evasion`;
         }
     }
+    // Petrify (P6.9, A4): "+10 Guard; usable as cover; all attacks against
+    // you automatically hit." The accuracy roll still happens — a natural 20
+    // on a hit is still a critical — and Block's auto-hit stays as-is.
+    if (defenderMods?.petrified === true) {
+        hit = true;
+        cause = 'petrified — all attacks automatically hit';
+    }
 
     breakdown.push(
         sureHit

@@ -42,6 +42,8 @@ import {
 import { getCombatManager } from '../../src/server/state/combat-manager.js';
 import { getDb } from '../../src/storage/index.js';
 import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
+import { ConcentrationRepository } from '../../src/storage/repos/concentration.repo.js';
+import { FIXED_TIMESTAMP } from '../fixtures.js';
 import { randomUUID } from 'crypto';
 import type { CombatEngine, CombatParticipant } from '../../src/engine/combat/engine.js';
 import { ConditionType, DurationType } from '../../src/engine/combat/conditions.js';
@@ -162,6 +164,76 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             const text = result.content[0].text;
             expect(text).toContain('bonus -3'); // Eye Injury accuracy penalty
             expect(text).toContain('Wound Injury: +1 incoming damage');
+        });
+
+        // ═══════════════════════════════════════════════════════════════════
+        // Audit cycle 20261223-2250 (behavioral) — A1/A2/A3 pins.
+        // ═══════════════════════════════════════════════════════════════════
+
+        it('A1: the basic-attack seam threads P6.9 condition modifiers (attacker + defender)', async () => {
+            // Baseline: the seeded light attack hits with no conditions
+            // (evasion 0 guarantees the hit — the seeded d20 can miss).
+            participant('goblin').evasion = 0;
+            const baseResult = await handleCombatAction(
+                { action: 'light_attack', encounterId: eid, actorId: 'hero', targetId: 'goblin' }, ctx);
+            const base = parseResult(baseResult);
+            expect(base.hit).toBe(true);
+
+            // Sunder 4 on the defender: guard 2 floors to 0 — the damage
+            // delta is exactly the guard Sunder removed (min(guard, sunder)).
+            eid = await createEncounter();
+            participant('goblin').evasion = 0;
+            participant('goblin').lyrianConditions = [{ id: 'sunder', value: 4 }];
+            const sunderResult = await handleCombatAction(
+                { action: 'light_attack', encounterId: eid, actorId: 'hero', targetId: 'goblin' }, ctx);
+            expect(sunderResult.content[0].text).toContain('guard delta -4');
+            const sundered = parseResult(sunderResult);
+            expect(sundered.damage).toBe(base.damage + 2);
+
+            // Blinded 1 on the attacker: the -1 accuracy penalty reaches the
+            // breakdown (the resolver side is pinned in the resolver tests).
+            eid = await createEncounter();
+            participant('goblin').evasion = 0;
+            participant('hero').lyrianConditions = [{ id: 'blinded', value: 1 }];
+            const blindedResult = await handleCombatAction(
+                { action: 'light_attack', encounterId: eid, actorId: 'hero', targetId: 'goblin' }, ctx);
+            expect(blindedResult.content[0].text).toContain('bonus -1');
+        });
+
+        it('A2: a Downed character loses Concentration automatically (P7.4)', async () => {
+            const charRepo = new CharacterRepository(getDb());
+            const concRepo = new ConcentrationRepository(getDb());
+            // Character rows persist across tests in this file (AF-07 leaves
+            // some behind); the concentration table FKs to characters(id).
+            getDb().exec('DELETE FROM characters');
+            charRepo.create({
+                id: 'boss', name: 'Boss', characterType: 'pc', level: 5,
+                hp: 40, maxHp: 40, ac: 12,
+                mainStats: BOSS_STATS,
+                subStats: { fitness: 3, cunning: 2, reason: 2, awareness: 1, presence: 1 },
+                createdAt: FIXED_TIMESTAMP, updatedAt: FIXED_TIMESTAMP
+            } as any);
+            concRepo.create({ characterId: 'boss', activeSpell: 'Darkness', spellLevel: 0, startedAt: 1 });
+
+            // One hit downs the boss (1 HP left; evasion 0 guarantees the
+            // hit — grunts skip the Downed state, so the target must not be
+            // one). "When a character gets Downed, they lose Concentration."
+            participant('boss').hp = 1;
+            participant('boss').evasion = 0;
+            const data = await act('light_attack', { actorId: 'hero', targetId: 'boss' });
+            expect(data.success).toBe(true);
+            expect(participant('boss').isDowned).toBe(true);
+            // No concentration_manage check_auto needed.
+            expect(concRepo.isConcentrating('boss')).toBe(false);
+        });
+
+        it('A3: a Prone attacker pays +1 AP / +1 RP for attacks without the Prone keyword', async () => {
+            participant('hero').lyrianConditions = [{ id: 'prone', value: 0 }];
+            const data = await act('light_attack', { actorId: 'hero', targetId: 'goblin' });
+            expect(data.success).toBe(true);
+            // Table cost 1 AP + the Prone surcharge; light attack RP 0 + 1.
+            expect(data.apSpent).toBe(2);
+            expect(data.rpSpent).toBe(1);
         });
 
         it('light_attack spends 1 AP and resolves through the P6.5 resolver', async () => {

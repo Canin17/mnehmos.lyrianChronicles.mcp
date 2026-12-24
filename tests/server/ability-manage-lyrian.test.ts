@@ -231,6 +231,36 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
             expect(participant('hero').ap).toBe(apAfterFirst);
         });
 
+        // ═══════════════════════════════════════════════════════════════════
+        // Audit cycle 20261223-2250 (behavioral) — A2/A3 sibling-seam pins
+        // (the ability-side twin of the combat-action attack seam).
+        // ═══════════════════════════════════════════════════════════════════
+
+        it('A2: downing a concentrating target breaks its Concentration (P7.4, no check_auto)', async () => {
+            // Grunts skip the Downed state (instant death) — the downed
+            // target must be a non-grunt; evasion 0 guarantees the hit.
+            createCharacter('boss', true, 40);
+            concentrationRepo.create({ characterId: 'boss', activeSpell: 'Darkness', spellLevel: 0, startedAt: 1 });
+            participant('boss').hp = 1;
+            participant('boss').evasion = 0;
+
+            const res = await useAbility('Fireball', { targetIds: ['boss'] });
+            expect(res.success).toBe(true);
+            expect(participant('boss').isDowned).toBe(true);
+            // "When a character gets Downed, they lose Concentration." —
+            // the attack seam breaks it without concentration_manage check_auto.
+            expect(concentrationRepo.isConcentrating('boss')).toBe(false);
+        });
+
+        it('A3: a Prone caster pays +1 AP for an ability without the Prone keyword', async () => {
+            participant('hero').lyrianConditions = [{ id: 'prone', value: 0 }];
+            const res = await useAbility('Fireball', { targetIds: ['goblin'] });
+            expect(res.success).toBe(true);
+            // Table cost 2 AP + the Prone surcharge; the warning names the rule.
+            expect(res.apSpent).toBe(3);
+            expect(res.warnings.join(' ')).toContain('Prone');
+        });
+
         it('Harvest Moon: deducts Mana, rolls Potency vs 2d10+Toughness saves, registers Concentration + Upkeep', async () => {
             const manaBefore = participant('hero').mana ?? 0;
             expect(manaBefore).toBe(11); // 6 + Power 5

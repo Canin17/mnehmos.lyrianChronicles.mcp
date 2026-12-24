@@ -56,7 +56,7 @@ import {
 import { resolveLyrianAbility, detectAttackIntent } from '../../engine/magic/ability-resolver.js';
 import { getAbility, registerPresetEnemyAbilities } from '../../engine/magic/ability-database.js';
 import { aggregateConditionModifiers } from '../../engine/combat/lyrian-conditions.js';
-import { startConcentration } from '../../engine/magic/concentration.js';
+import { breakConcentration, startConcentration } from '../../engine/magic/concentration.js';
 import { createAura, replaceDomainAurasAtLocation } from '../../engine/magic/aura.js';
 import { AuraRepository } from '../../storage/repos/aura.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
@@ -163,6 +163,10 @@ export function executeLyrianAbilityUse(
     // halfRapidKey also names this ability's upkeep registration.
     const halfRapidKey = abilityEntry?.ability.slug ?? abilityQuery;
     const dice = engine.lyrianDice();
+    // P6.9 (A3): the actor's condition aggregate — feeds the resolver input
+    // AND the Prone surcharge flag ("All attacks without the Prone keyword
+    // cost +1 AP and RP while Prone"; the validator applies the surcharge).
+    const actorConditionModifiers = aggregateConditionModifiers(actor.lyrianConditions ?? []);
     const resolution = resolveLyrianAbility({
         ability: abilityQuery,
         ap: actor.ap ?? 0,
@@ -185,8 +189,11 @@ export function executeLyrianAbilityUse(
             potencyBonus: input.potencyBonus,
             // P6.9 (H3-09): the actor's active conditions modify the attack
             // (Blinded accuracy, Sickened stats, ...) via the aggregate.
-            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? [])
+            conditionModifiers: actorConditionModifiers
         },
+        // P6.9 (A3): the Prone surcharge on numeric ability costs — the
+        // validator raises fixed AP/RP costs by 1 and warns.
+        isProne: actorConditionModifiers.prone,
         overchargeAp: input.overchargeAp,
         overchargeMana: input.overchargeMana,
         attack: attackDeclared ? {
@@ -258,7 +265,17 @@ export function executeLyrianAbilityUse(
             target.tempHp = Math.max(0, (target.tempHp ?? 0) - attack.pools.temp.absorbed);
         }
         target.hp = attack.hpAfter;
-        if (attack.downed) engine.applyLyrianDownedTransitions(target.id);
+        if (attack.downed) {
+            engine.applyLyrianDownedTransitions(target.id);
+            // P7.4 (A2): "When a character gets Downed, they lose
+            // Concentration." — same break the combat-action attack seam
+            // applies (concentration_manage check_auto stays manual).
+            breakConcentration(
+                { characterId: target.id, reason: 'downed' },
+                concentrationRepo,
+                characterRepo
+            );
+        }
         target.attackedSinceLastTurn = true;
         try {
             if (characterRepo.findById(target.id)) {
