@@ -60,3 +60,33 @@ describe('CombatActionLogRepository end-delete (audit A3)', () => {
         expect(rowCount(db, 'combat_action_log')).toBe(0);
     });
 });
+
+describe('EventLogRepository maxRows precedence (audit A5)', () => {
+    let db: Database.Database;
+    let previousEnv: string | undefined;
+    beforeEach(() => {
+        db = new Database(':memory:');
+        migrate(db);
+        previousEnv = process.env.RPG_EVENT_LOG_MAX_ROWS;
+    });
+    afterEach(() => {
+        if (previousEnv === undefined) delete process.env.RPG_EVENT_LOG_MAX_ROWS;
+        else process.env.RPG_EVENT_LOG_MAX_ROWS = previousEnv;
+    });
+
+    it('honors an explicit maxRows over RPG_EVENT_LOG_MAX_ROWS', () => {
+        process.env.RPG_EVENT_LOG_MAX_ROWS = '100';
+        // Explicit 5000 (= the default) must win: the old sentinel treated
+        // "explicit == default" as unset and let env-100 prune the table.
+        const repo = new EventLogRepository(db, { maxRows: 5000 });
+        for (let i = 1; i <= 200; i++) repo.append('t', { seq: i });
+        expect(rowCount(db, 'event_logs')).toBe(200);
+    });
+
+    it('still honors RPG_EVENT_LOG_MAX_ROWS when no option is given', () => {
+        process.env.RPG_EVENT_LOG_MAX_ROWS = '10';
+        const repo = new EventLogRepository(db);
+        for (let i = 1; i <= 200; i++) repo.append('t', { seq: i });
+        expect(rowCount(db, 'event_logs')).toBe(10);
+    });
+});

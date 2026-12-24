@@ -17,35 +17,42 @@ import type Database from 'better-sqlite3';
  * the row shape now lives in one place.
  */
 export interface EventLogRepositoryOptions {
-    /** Maximum rows to keep; 0 disables pruning (unlimited growth). */
+    /**
+     * Maximum rows to keep; 0 disables pruning (unlimited growth). Defaults
+     * to RPG_EVENT_LOG_MAX_ROWS, or 5000. An explicit value always wins over
+     * the env knob (audit A5: same precedence as AuditLogRepository).
+     */
     maxRows?: number;
 }
 
 const DEFAULT_EVENT_LOG_MAX_ROWS = 5000;
 const PRUNE_EVERY = 100;
 
+/**
+ * Newest event rows to keep. RPG_EVENT_LOG_MAX_ROWS accepts a positive
+ * number or 0 (disable pruning); unset/garbage/negative falls back to the
+ * 5,000-row default. Resolved once per repository in the constructor, like
+ * AuditLogRepository (audit A5): an explicit `maxRows` option always wins.
+ */
+function configuredMaxRows(): number {
+    const configured = Number.parseInt(process.env.RPG_EVENT_LOG_MAX_ROWS ?? '', 10);
+    return Number.isInteger(configured) && configured >= 0 ? configured : DEFAULT_EVENT_LOG_MAX_ROWS;
+}
+
 export class EventLogRepository {
     private insertCount = 0;
     private readonly maxRows: number;
 
     constructor(private db: Database.Database, options: EventLogRepositoryOptions = {}) {
-        this.maxRows = options.maxRows ?? DEFAULT_EVENT_LOG_MAX_ROWS;
-    }
-
-    private configuredMaxRows(): number {
-        if (this.maxRows !== DEFAULT_EVENT_LOG_MAX_ROWS) return this.maxRows;
-        const raw = process.env.RPG_EVENT_LOG_MAX_ROWS;
-        if (raw === undefined) return DEFAULT_EVENT_LOG_MAX_ROWS;
-        const n = Number.parseInt(raw, 10);
-        return Number.isFinite(n) && n >= 0 ? n : DEFAULT_EVENT_LOG_MAX_ROWS;
+        this.maxRows = options.maxRows ?? configuredMaxRows();
     }
 
     private prune(): void {
-        const maxRows = this.configuredMaxRows();
-        if (maxRows <= 0) return;
+        // maxRows <= 0 means "unlimited": pruning disabled, keep every row.
+        if (this.maxRows <= 0) return;
         this.db.prepare(
             'DELETE FROM event_logs WHERE id <= (SELECT MAX(id) FROM event_logs) - ?'
-        ).run(maxRows);
+        ).run(this.maxRows);
     }
 
     append(type: string, payload: Record<string, unknown>, timestamp: string = new Date().toISOString()): number {
