@@ -186,7 +186,7 @@ export function matchesDamageType(incoming: string, modifier: string): boolean {
 }
 
 // ============================================================================
-// LEGACY D&D 5e ALIASES (transitional — remove in Phase 12.4, ADR-006)
+// LEGACY D&D 5e ALIASES (kept at P12.4 — ADR-006 clean break; base-schemas/spell/improvisation unions still parse them)
 // ============================================================================
 
 /**
@@ -194,7 +194,8 @@ export function matchesDamageType(incoming: string, modifier: string): boolean {
  * unmigrated Phase 5–7 data (spell database, creature presets, improvisation
  * fixtures) keeps validating during the Lyrian migration.
  *
- * @deprecated Remove in Phase 12.4 (ADR-006 clean break).
+ * @deprecated Kept at P12.4 (ADR-006 clean break): the base-schemas/spell/improvisation
+ * DamageType unions still parse these; base-schemas.test.ts pins cold/radiant/force.
  */
 export const LEGACY_5E_DAMAGE_TYPE_SCHEMA = z.enum(['cold', 'radiant', 'force', 'psychic', 'thunder']);
 
@@ -207,7 +208,7 @@ export type Legacy5eDamageType = z.infer<typeof LEGACY_5E_DAMAGE_TYPE_SCHEMA>;
  * force/psychic have no Lyrian counterpart; arcane is the closest magical
  * catch-all (author call — flag if canon later splits them).
  *
- * @deprecated Remove in Phase 12.4 (ADR-006 clean break).
+ * @deprecated Kept at P12.4 (ADR-006 clean break): damage.test.ts pins the 5e->Lyrian mapping entries.
  */
 export const LEGACY_5E_TO_LYRIAN_DAMAGE = {
     cold: 'frost',

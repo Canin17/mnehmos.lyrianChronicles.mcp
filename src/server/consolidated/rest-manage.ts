@@ -414,7 +414,7 @@ async function handleAdvanceDay(args: z.infer<typeof AdvanceDaySchema>): Promise
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ACTION HANDLERS (legacy 5e — transitional until Phase 12.4)
+// ACTION HANDLERS (legacy 5e — kept at P12.4: non-Lyrian characters still rest through them)
 // ═══════════════════════════════════════════════════════════════════════════
 
 async function handleLongRest(args: z.infer<typeof LongRestSchema>): Promise<object> {
@@ -434,7 +434,7 @@ async function handleLongRest(args: z.infer<typeof LongRestSchema>): Promise<obj
 
     // P9.1: a Lyrian long rest IS the 8h rest — route per call (mainStats
     // presence). Legacy characters keep the 5e behavior below.
-    /** @deprecated Legacy 5e long rest — Remove in Phase 12.4. */
+    /** @deprecated Legacy 5e long rest — kept at P12.4: non-Lyrian characters keep the 5e rest behavior below. */
     if (isLyrianCharacter(character)) {
         return handleLyrianRest({
             action: 'rest',
@@ -631,7 +631,7 @@ export const RestManageTool = {
   level (Burden Limit -5, travel speed -25%, -1 all main & sub stats/level)
 - Toughness at 0 -> lethal warning; another hungry day -> Mortally Wounded
 
-⏳ LEGACY 5E (transitional — Remove in Phase 12.4):
+⏳ LEGACY 5E (transitional — kept at P12.4):
 - long (8 hours): Full HP restoration, all spell slots restored
 - short (1 hour): Spend hit dice to heal (roll d8 + CON per die)
 - Lyrian characters: short rest errors (use rest/eat); long rest routes to

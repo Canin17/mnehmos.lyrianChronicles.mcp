@@ -17,7 +17,7 @@
  *   checks"; starvation: -1 per level to the sub stat, floored at 0 (both
  *   inherited from the P5.1 resolver).
  * - Legacy 5e transition: characters without `subStats` keep the old
- *   DEX/WIS modifier + stealthBonus/perceptionBonus formula until Phase 12.4.
+ *   DEX/WIS modifier + stealthBonus/perceptionBonus formula — kept at P12.4 (subStats-less rows still resolve through it).
  */
 import {
   batchRollStealthVsPerception,

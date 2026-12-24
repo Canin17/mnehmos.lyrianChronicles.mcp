@@ -10,7 +10,7 @@
  * "Perception: ... even when not paying full attention. Examples of
  * expertise: Urban, Forest, Snow, Hearing.") against a DC derived from how
  * clearly the sound should be heard, resolved through the Lyrian skill
- * resolver (P5.1) with the legacy 5e WIS-mod fallback until Phase 12.4.
+ * resolver (P5.1) with the legacy 5e WIS-mod fallback — kept at P12.4: subStats-less characters still resolve through it.
  */
 
 import { BiomeType, Atmospheric } from '../../schema/spatial.js';

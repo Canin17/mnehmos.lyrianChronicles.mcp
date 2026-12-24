@@ -23,7 +23,7 @@ export const SaveProficiencySchema = z.enum(['str', 'dex', 'con', 'int', 'wis', 
 /**
  * Lyrian Clim currency. ADR-006 Decision #2 replaces the D&D
  * `{ gold, silver, copper }` shape with `{ clim }`.
- * @deprecated 5e-era export name — use {@link ClimCurrencySchema}. Remove in Phase 12.4.
+ * @deprecated 5e-era export name — use {@link ClimCurrencySchema}. Kept at P12.4: CharacterSchema.currency uses it (this file) + clim-currency.test.ts pins the alias.
  */
 export const CurrencySchema = ClimCurrencySchema;
 
@@ -262,11 +262,11 @@ export const CharacterSchema = z.object({
 
     // =========================================================================
     // LEGACY 5e FIELDS — transitional compatibility for unmigrated Phase 5-11
-    // callers. Optional + @deprecated; remove in Phase 12.4.
+    // callers. Optional + @deprecated; kept at P12.4: each field below still has live 5e-path readers or test pins.
     // =========================================================================
 
     /**
-     * @deprecated 5e ability scores — Lyrian characters use mainStats/subStats. Remove in Phase 12.4.
+     * @deprecated 5e ability scores — Lyrian characters use mainStats/subStats. Kept at P12.4: 5e fallback paths read stats (inventory.repo getCapacity, stealth-perception/hearing mod fallbacks).
      */
     stats: z.object({
         str: z.number().int().min(0),
@@ -284,7 +284,7 @@ export const CharacterSchema = z.object({
     hp: z.number().int(),
     maxHp: z.number().int().min(0),
     /**
-     * @deprecated 5e Armor Class — Lyrian uses derived Evasion/Guard. Remove in Phase 12.4.
+     * @deprecated 5e Armor Class — Lyrian uses derived Evasion/Guard. Kept at P12.4: combat-handlers.ts 5e attack resolution + character.repo persistence read it.
      */
     ac: z.number().int().min(0).optional(),
     /**
@@ -292,7 +292,7 @@ export const CharacterSchema = z.object({
      * level: power is EXP (current) + Spirit Core (total EXP spent), and
      * class progression is per-class (tier 1–3 unlock gate + internal class
      * levels 0–7 on the character_classes tracks). Legacy 5e XP-table rows
-     * only. Remove in Phase 12.4.
+     * only. Kept at P12.4: character-manage.ts legacy XP-table path reads level.
      */
     level: z.number().int().min(1).optional(),
     xp: z.number().int().min(0).default(0).describe('Current experience points'),
@@ -311,11 +311,11 @@ export const CharacterSchema = z.object({
         .describe('Character race - any string allowed (Human, Elf, Dragonborn, Mousefolk...)'),
     subclass: SubclassSchema.optional(),
     /**
-     * @deprecated 5e spell slots — Lyrian uses mana. Remove in Phase 12.4.
+     * @deprecated 5e spell slots — Lyrian uses mana. Kept at P12.4: spell-validator slot validation + rest-manage long-rest restoration read it.
      */
     spellSlots: SpellSlotsSchema.optional(),
     /**
-     * @deprecated 5e pact magic — Lyrian has no warlock patrons. Remove in Phase 12.4.
+     * @deprecated 5e pact magic — Lyrian has no warlock patrons. Kept at P12.4: spell-validator.ts warlock pact-slot consumption reads it.
      */
     pactMagicSlots: PactMagicSlotsSchema.optional(), // Warlock only
     knownSpells: z.array(z.string()).optional().default([]),
@@ -343,7 +343,7 @@ export const CharacterSchema = z.object({
 
     // HIGH-007: Legendary creature fields
     /**
-     * @deprecated 5e legendary actions — Lyrian bosses use extra AP/RP instead. Remove in Phase 12.4.
+     * @deprecated 5e legendary actions — Lyrian bosses use extra AP/RP instead. Kept at P12.4: character.repo.ts persists all four legendary fields; npc-manage/engine legendary API read them.
      */
     legendaryActions: z.number().int().min(0).optional()
         .describe('Total legendary actions per round (usually 3)'),
@@ -375,12 +375,12 @@ export const CharacterSchema = z.object({
 
     // Skill and Save Proficiencies
     /**
-     * @deprecated 5e skill proficiencies — Lyrian uses skills/expertises (schema/skills.ts). Remove in Phase 12.4.
+     * @deprecated 5e skill proficiencies — Lyrian uses skills/expertises (schema/skills.ts). Kept at P12.4: character-manage.ts create/update input schemas wire it.
      */
     skillProficiencies: z.array(SkillProficiencySchema).optional().default([])
         .describe('Skills the character is proficient in'),
     /**
-     * @deprecated 5e saving throw proficiencies — Lyrian uses the Toughness save bonus. Remove in Phase 12.4.
+     * @deprecated 5e saving throw proficiencies — Lyrian uses the Toughness save bonus. Kept at P12.4: character-manage.ts create/update input schemas wire it.
      */
     saveProficiencies: z.array(SaveProficiencySchema).optional().default([])
         .describe('Saving throws the character is proficient in'),

@@ -187,7 +187,7 @@ export function canonicalLyrianBurden(item: LyrianBurdenItem): number | undefine
 /**
  * Resolved burden for one item: explicit `burden` (field or properties) wins;
  * otherwise the canonical rulebook class value; otherwise the legacy 5e
- * `weight` fallback (@deprecated Remove in Phase 12.4); otherwise 0.
+ * `weight` fallback (kept at P12.4: resolveLyrianBurden still reads it for legacy 5e items without `burden`); otherwise 0.
  */
 export function resolveLyrianBurden(item: LyrianBurdenItem): number {
     const explicit = readNonNegativeNumber(item, 'burden') ?? readNonNegativeNumber(item.properties, 'burden');

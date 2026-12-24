@@ -577,7 +577,7 @@ describe('Lyrian lookup helpers', () => {
     });
 });
 
-describe('legacy 5e exports stay intact (deprecated, Remove in Phase 12.4)', () => {
+describe('legacy 5e exports stay intact (deprecated, kept at P12.4)', () => {
     it('keeps the SRD roster and helpers working beside the Lyrian API', () => {
         expect(CREATURE_PRESETS.goblin.hp).toBe(7);
         expect(getCreaturePreset('goblin')?.name).toBe('Goblin');

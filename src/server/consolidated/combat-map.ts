@@ -94,7 +94,7 @@ const PlacePropSchema = z.object({
     heightFeet: z.number().int().min(0).optional(),
     // P6.6: Lyrian cover tiers (low +4 Evasion / high +6 Evasion +1 Guard /
     // full blocks LoS). Legacy 5e half/three_quarter kept as transitional
-    // aliases for old map fixtures — remove in Phase 12.4.
+    // aliases for old map fixtures — kept at P12.4: normalizeLyrianCoverTier (lyrian-movement.ts) still maps them.
     cover: z.enum(['none', 'low', 'high', 'full', 'half', 'three_quarter']).optional().default('none'),
     climbable: z.boolean().optional().default(false),
     climbDC: z.number().int().min(0).max(30).optional(),

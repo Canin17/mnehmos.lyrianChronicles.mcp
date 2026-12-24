@@ -434,14 +434,14 @@ export const TokenSchema = z.object({
     // Combat Stats for Auto-Resolution
     /**
      * @deprecated 5e Armor Class — Lyrian resolution uses evasion/guard (P6.1).
-     * Kept for the attack resolver's legacy fallback. Remove in Phase 12.4.
+     * Kept at P12.4: the attack resolver's legacy fallback (combat-handlers.ts) + encounter.repo persistence read it.
      */
     ac: z.number().optional().describe('Armor Class for auto-resolution'),
     attackDamage: z.string().optional().describe('Default attack damage (e.g., "1d6+2")'),
     attackBonus: z.number().optional().describe('Default attack bonus'),
     // Lair-action ownership — must be persisted so loadState can rebuild the
     // LAIR slot in turnOrder (see encounter.repo.ts loadState lookup).
-    /** @deprecated 5e lair actions. Remove in Phase 12.4. */
+    /** @deprecated 5e lair actions. Kept at P12.4: encounter.repo.ts loadState LAIR-slot rebuild + combat-handlers.ts state read it. */
     hasLairActions: z.boolean().optional().describe('Whether this token owns lair actions'),
     // Damage modifiers (HIGH-002) — must persist so post-load attack resolution
     // continues to honor immunities/resistances/vulnerabilities.

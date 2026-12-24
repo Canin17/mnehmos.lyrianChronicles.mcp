@@ -459,7 +459,7 @@ const definitions: Record<CorpseAction, ActionDefinition> = {
                 return gatherPartsLyrian(repo, params, character);
             }
 
-            /** @deprecated Legacy 5e harvest — Remove in Phase 12.4. */
+            /** @deprecated Legacy 5e harvest — kept at P12.4: non-mainStats characters still route through it (corpse-manage-lyrian.test.ts L1 pins it). */
             if (params.resourceType === undefined) {
                 throw new Error('harvest requires resourceType (the Lyrian gather_parts path gathers all materials)');
             }

@@ -1361,7 +1361,7 @@ async function handleListPresets(_input: SpawnManageInput, _ctx: SessionContext)
         success: true,
         actionType: 'list_presets',
         lyrian: { encounters, enemies },
-        // @deprecated Remove in Phase 12.4 — legacy 5e registries.
+        // @deprecated Kept at P12.4 — legacy 5e registries (spawn-manage-lyrian.test.ts pins the legacy5e key).
         legacy5e: {
             encounterPresets: listEncounterPresets(),
             creaturePresets: listCreaturePresets()
@@ -1379,7 +1379,7 @@ async function handleListPresets(_input: SpawnManageInput, _ctx: SessionContext)
         ['ID', 'Name', 'Category', 'Tier', 'Danger'],
         enemies.map(e => [e.id, e.name, e.category, e.unitTier, e.dangerLevel])
     );
-    output += RichFormatter.section('Legacy 5e (deprecated — Remove in Phase 12.4)');
+    output += RichFormatter.section('Legacy 5e (deprecated — kept at P12.4)');
     output += `${result.legacy5e.encounterPresets.length} encounter presets, ${result.legacy5e.creaturePresets.length} creature presets\n`;
 
     output += RichFormatter.embedJson(result, 'SPAWN_MANAGE');
