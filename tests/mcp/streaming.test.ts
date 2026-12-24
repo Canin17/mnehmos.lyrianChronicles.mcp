@@ -10,10 +10,11 @@ const serverPath = 'src/server/index.ts';
 const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 
 describe('Event Streaming Integration', () => {
-    // SKIP(low): Process-spawning integration test times out at init (step 0) on Windows.
-    // EventStreaming verified by: tests/engine/pubsub.test.ts + subscribe_to_events tool.
-    // Fix would require stdio MCP client helper or test-mode server boot.
-    it.skip('should receive combat events via MCP notifications', { timeout: 30000 }, async () => {
+    // A3: the skip blamed a Windows-only timeout; the real defect was
+    // platform-independent — the stdout parser and every stdin write framed
+    // messages with the literal two-character sequence backslash-n instead of
+    // a newline, so no JSON-RPC line ever parsed and step 0 timed out.
+    it('should receive combat events via MCP notifications', { timeout: 30000 }, async () => {
         return new Promise<void>((resolve, reject) => {
             let step = 0;
             const receivedEvents: any[] = [];
@@ -35,7 +36,7 @@ describe('Event Streaming Integration', () => {
 
             serverProcess.stdout?.on('data', (data) => {
                 console.log('[SERVER STDOUT]:', data.toString());
-                const lines = data.toString().split('\\n').filter((l: string) => l.trim());
+                const lines = data.toString().split('\n').filter((l: string) => l.trim());
 
                 for (const line of lines) {
                     try {
@@ -56,7 +57,7 @@ describe('Event Streaming Integration', () => {
                             serverProcess.stdin?.write(JSON.stringify({
                                 jsonrpc: '2.0',
                                 method: 'notifications/initialized'
-                            }) + '\\n');
+                            }) + '\n');
 
                             serverProcess.stdin?.write(JSON.stringify({
                                 jsonrpc: '2.0',
@@ -66,30 +67,37 @@ describe('Event Streaming Integration', () => {
                                     name: 'subscribe_to_events',
                                     arguments: { topics: ['combat'] }
                                 }
-                            }) + '\\n');
+                            }) + '\n');
 
                         } else if (step === 1 && message.id === 1) {
                             console.log('[STEP 1] Subscription successful');
                             step++;
 
+                            // A3: the pre-consolidation tool names (create_encounter /
+                            // advance_turn) no longer exist — combat_manage carries both.
                             serverProcess.stdin?.write(JSON.stringify({
                                 jsonrpc: '2.0',
                                 id: 2,
                                 method: 'tools/call',
                                 params: {
-                                    name: 'create_encounter',
+                                    name: 'combat_manage',
                                     arguments: {
+                                        action: 'create',
                                         seed: 'stream-test',
+                                        terrain: {},
                                         participants: [
-                                            { id: 'p1', name: 'Hero', initiativeBonus: 5, hp: 20, maxHp: 20 },
-                                            { id: 'e1', name: 'Enemy', initiativeBonus: 0, hp: 10, maxHp: 10 }
+                                            { id: 'p1', name: 'Hero', initiativeBonus: 5, hp: 30, maxHp: 30 },
+                                            { id: 'e1', name: 'Goblin', initiativeBonus: 3, hp: 15, maxHp: 15, isEnemy: true }
                                         ]
                                     }
                                 }
-                            }) + '\\n');
+                            }) + '\n');
 
                         } else if (step === 2 && message.id === 2) {
                             console.log('[STEP 2] Encounter created');
+                            const createText = message.result?.content?.[0]?.text ?? '';
+                            const encounterMatch = createText.match(/Encounter ID: (encounter-[^\n]+)/);
+                            expect(encounterMatch).toBeDefined();
                             step++;
 
                             const startEvent = receivedEvents.find(e => e.payload.type === 'encounter_started');
@@ -100,10 +108,10 @@ describe('Event Streaming Integration', () => {
                                 id: 3,
                                 method: 'tools/call',
                                 params: {
-                                    name: 'advance_turn',
-                                    arguments: {}
+                                    name: 'combat_manage',
+                                    arguments: { action: 'advance', encounterId: encounterMatch![1] }
                                 }
-                            }) + '\\n');
+                            }) + '\n');
 
                         } else if (step === 3 && message.id === 3) {
                             console.log('[STEP 3] Turn advanced');
@@ -155,7 +163,7 @@ describe('Event Streaming Integration', () => {
             };
 
             console.log('[TEST] Sending initialize...');
-            serverProcess.stdin?.write(JSON.stringify(initRequest) + '\\n');
+            serverProcess.stdin?.write(JSON.stringify(initRequest) + '\n');
 
             // Clean up timeout on success
             const originalResolve = resolve;
