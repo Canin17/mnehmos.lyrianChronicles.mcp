@@ -158,7 +158,7 @@ const GeneratePatternSchema = z.object({
  */
 const BackgroundGenFields = {
     prompt: z.string().optional()
-        .describe('Image-generation prompt for the battle-map background'),
+        .describe('Image-generation prompt for the battle-map background — describe terrain/art/scenery only; the consumer prepends "no grid lines" and overlays the battle grid on the rendered map, so do NOT ask for grid lines or cells'),
     biome: z.string().optional()
         .describe('Biome hint for the battle-map background (e.g. forest, cave, village, dungeon, swamp, battlefield)'),
     seed: z.string().optional()
@@ -373,7 +373,7 @@ function inferBattleMapBiome(state: CombatState): string {
 function inferBattleMapPrompt(encounterId: string, state: CombatState, scene: Scene | null): string {
     const setting = scene?.title?.trim() || scene?.placeLabel?.trim() || `encounter ${encounterId}`;
     const visible = state.participants.filter(p => !(p.isEnemy === true && p.presenceConcealed === true)).length;
-    return `Lyrian Chronicles tactical battle map — ${setting} — round ${state.round}, ${visible} visible combatants, 5ft grid`;
+    return `Lyrian Chronicles tactical battle map — ${setting} — round ${state.round}, ${visible} visible combatants`;
 }
 
 /** Build the Discord battle-map payload for an encounter (status from the row). */

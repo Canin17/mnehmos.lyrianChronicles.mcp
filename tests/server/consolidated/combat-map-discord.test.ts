@@ -282,6 +282,9 @@ describe('combat_map discord battle map (BM-A3)', () => {
             expect(bg.biome).toBe('swamp');
             expect(bg.prompt).toContain('Lyrian Chronicles tactical battle map');
             expect(bg.prompt).toContain('encounter');
+            // The generation prompt must not ask for grid lines — the consumer prepends
+            // "no grid lines" and the renderer overlays the battle grid on top.
+            expect(bg.prompt).not.toContain('5ft grid');
             expect(mapBackgroundRow(encounterId)).toEqual(bg);
         });
 
