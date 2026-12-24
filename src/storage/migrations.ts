@@ -205,6 +205,11 @@ function applyMigrations(db: Database.Database) {
     FOREIGN KEY(world_id) REFERENCES worlds(id) ON DELETE CASCADE
   );
 
+    -- audit A4: index the queried non-PK columns (full-scan offenders)
+    CREATE INDEX IF NOT EXISTS idx_audit_logs_timestamp ON audit_logs(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_inventory_items_item ON inventory_items(item_id);
+    CREATE INDEX IF NOT EXISTS idx_quests_world ON quests(world_id);
+
     CREATE TABLE IF NOT EXISTS quest_logs(
     character_id TEXT PRIMARY KEY,
     active_quests TEXT NOT NULL, --JSON array of IDs

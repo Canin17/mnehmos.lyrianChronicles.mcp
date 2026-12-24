@@ -52,7 +52,11 @@ interface EventRow {
   expires_at: string | null;
 }
 
+const PRUNE_EVERY = 100;
+
 export class EventInboxRepository {
+  private pushCount = 0;
+
   constructor(private db: Database.Database) {}
 
   /**
@@ -73,6 +77,9 @@ export class EventInboxRepository {
       event.expiresAt || null
     );
     
+    this.pushCount += 1;
+    if (this.pushCount % PRUNE_EVERY === 0) this.cleanup();
+
     return result.lastInsertRowid as number;
   }
 

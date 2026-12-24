@@ -601,10 +601,15 @@ function computeGrid(
         minY = bounds?.minY ?? 0;
         maxY = bounds?.maxY ?? minY + VIEWPORT_MIN_SPAN - 1;
     } else {
-        minX = Math.min(...points.map((p) => p.x));
-        maxX = Math.max(...points.map((p) => p.x));
-        minY = Math.min(...points.map((p) => p.y));
-        maxY = Math.max(...points.map((p) => p.y));
+        // audit A1: single-pass min/max — the spread form blows the V8
+        // argument-count limit on huge terrain (~125k+ cells).
+        minX = Infinity; maxX = -Infinity; minY = Infinity; maxY = -Infinity;
+        for (const p of points) {
+            if (p.x < minX) minX = p.x;
+            if (p.x > maxX) maxX = p.x;
+            if (p.y < minY) minY = p.y;
+            if (p.y > maxY) maxY = p.y;
+        }
         if (bounds) {
             const cxMin = Math.max(minX, bounds.minX);
             const cxMax = Math.min(maxX, bounds.maxX);

@@ -8,11 +8,13 @@
  */
 import { handleCombatMap, CombatMapTool } from '../../../src/server/consolidated/combat-map.js';
 import { handleCombatManage } from '../../../src/server/consolidated/combat-manage.js';
-import { clearCombatState, resolveCombatEngine } from '../../../src/server/handlers/combat-handlers.js';
+import { clearCombatState, resolveCombatEngine, handleUpdateTerrain } from '../../../src/server/handlers/combat-handlers.js';
 import { getDb } from '../../../src/storage/index.js';
 import { EncounterRepository } from '../../../src/storage/repos/encounter.repo.js';
 import { atomic } from '../../../src/storage/unit-of-work.js';
 import { randomUUID } from 'crypto';
+import { SpatialEngine } from '../../../src/engine/spatial/engine.js';
+import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
 
 // Force test mode
 process.env.NODE_ENV = 'test';
@@ -448,5 +450,71 @@ describe('combat_map grid resize + overlays (BM-A5)', () => {
             const engine = resolveCombatEngine(encounterId, BASE_CTX.sessionId);
             expect(engine?.getState()?.gridBounds).toEqual({ minX: 0, maxX: 19, minY: 0, maxY: 19 });
         });
+    });
+});
+
+// ============================================================================
+// audit re-apply pins (cycle 20261224-1518 perf-resources): A2 batched token
+// visuals, A5 shape-dim cap, A6 shared SpatialEngine, A1 huge terrain ranges.
+// ============================================================================
+describe('audit re-apply pins (A2/A5/A6 + A1 terrain)', () => {
+    let encounterId: string;
+
+    beforeEach(async () => {
+        const db = getDb(':memory:');
+        db.exec('DELETE FROM encounters');
+        db.exec('DELETE FROM characters');
+        clearCombatState();
+        const result = await handleCombatManage({
+            action: 'create',
+            seed: `audit-${randomUUID().slice(0, 8)}`,
+            participants: [
+                { id: 'hero-1', name: 'Hero', initiativeBonus: 10, hp: 30, maxHp: 30, isEnemy: false, position: { x: 5, y: 5 } },
+                { id: 'goblin-1', name: 'Goblin', initiativeBonus: 1, hp: 7, maxHp: 7, isEnemy: true, position: { x: 15, y: 15 } },
+            ],
+            terrain: { obstacles: ['10,10'] },
+        }, BASE_CTX);
+        encounterId = parseManageResult(result).encounterId;
+    });
+
+    it('batches token-visual collection into ONE characters query (audit A2)', async () => {
+        const charRepo = new CharacterRepository(getDb());
+        const now = new Date().toISOString();
+        charRepo.create({ id: 'hero-1', name: 'Hero', stats: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, hp: 30, maxHp: 30, createdAt: now, updatedAt: now } as any);
+        charRepo.create({ id: 'goblin-1', name: 'Goblin', stats: { str: 8, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, hp: 7, maxHp: 7, createdAt: now, updatedAt: now } as any);
+        getDb().prepare("UPDATE characters SET token_color = '#ff0000' WHERE id = 'hero-1'").run();
+        const visuals = charRepo.findTokenVisuals(['hero-1', 'goblin-1']);
+        expect(visuals.get('hero-1')?.tokenColor).toBe('#ff0000');
+        expect(visuals.get('goblin-1')?.tokenColor).toBeUndefined();
+        const prepareSpy = vi.spyOn(getDb(), 'prepare');
+        await handleCombatMap({ action: 'discord_map', encounterId }, BASE_CTX);
+        const charsQueries = prepareSpy.mock.calls.map(c => String(c[0])).filter(sql => sql.includes('FROM characters'));
+        prepareSpy.mockRestore();
+        expect(charsQueries.length).toBe(1);
+    });
+
+    it('caps add_overlay shape dims at 500 (audit A5)', async () => {
+        const rect = parseMapResult(await handleCombatMap({ action: 'add_overlay', encounterId, id: 'big-rect', shape: 'rect', origin: { x: 0, y: 0 }, width: 600, height: 600 }, BASE_CTX));
+        expect(rect.error).toBe('validation_error');
+        expect(rect.issues[0].path).toBe('width');
+        const circle = parseMapResult(await handleCombatMap({ action: 'add_overlay', encounterId, id: 'big-circle', shape: 'circle', origin: { x: 0, y: 0 }, radius: 501 }, BASE_CTX));
+        expect(circle.error).toBe('validation_error');
+        expect(circle.issues[0].path).toBe('radius');
+    });
+
+    it('shares one SpatialEngine so the circle cache hits (audit A6)', async () => {
+        const spy = vi.spyOn(SpatialEngine.prototype, 'computeCircleTiles');
+        await handleCombatMap({ action: 'add_overlay', encounterId, id: 'c1', shape: 'circle', origin: { x: 5, y: 5 }, radius: 7 }, BASE_CTX);
+        await handleCombatMap({ action: 'add_overlay', encounterId, id: 'c2', shape: 'circle', origin: { x: 5, y: 5 }, radius: 7 }, BASE_CTX);
+        const r7 = spy.mock.calls.filter(c => c[1] === 7);
+        spy.mockRestore();
+        expect(r7.length).toBe(1);
+    });
+
+    it('builds huge terrain ranges past the V8 spread-arg limit (audit A1)', async () => {
+        const rect = await handleUpdateTerrain({ encounterId, terrainType: 'obstacles', operation: 'add', ranges: ['rect:0,0,400,400'] }, BASE_CTX);
+        expect(rect.content[0].text).toContain('Total obstacles:');
+        const line = await handleUpdateTerrain({ encounterId, terrainType: 'obstacles', operation: 'add', ranges: ['line:0,0,130000,0'] }, BASE_CTX);
+        expect(line.content[0].text).toContain('Total obstacles:');
     });
 });

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { randomUUID } from 'crypto';
 import { CombatEngine, type CombatParticipant, type CombatState, type CombatActionResult, lyrianAwareMovementSeed } from '../../engine/combat/engine.js';
-import { SpatialEngine } from '../../engine/spatial/engine.js';
+import { getSharedSpatialEngine } from '../../engine/spatial/engine.js';
 
 import type { PubSub } from '../../engine/pubsub.js';
 
@@ -519,7 +519,7 @@ function calculateAoE(
     origin: { x: number; y: number },
     params: { radius?: number; direction?: { x: number; y: number }; length?: number; angle?: number; width?: number }
 ): { tiles: { x: number; y: number }[]; affectedParticipants: { id: string; name: string; position: { x: number; y: number } }[] } {
-    const spatial = new SpatialEngine();
+    const spatial = getSharedSpatialEngine();
     let tiles: { x: number; y: number }[] = [];
 
     if (shape === 'circle' && params.radius !== undefined) {
@@ -1710,7 +1710,7 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
             }
 
             // Use spatial engine to find path
-            const spatial = new SpatialEngine();
+            const spatial = getSharedSpatialEngine();
             const path = spatial.findPath(
                 { x: actorPos.x, y: actorPos.y },
                 { x: parsed.targetPosition.x, y: parsed.targetPosition.y },
@@ -2380,6 +2380,11 @@ export async function handleEndEncounter(args: unknown, ctx: SessionContext) {
     // Preserve the terminal state after the in-memory encounter is removed.
     encounterRepo.end(parsed.encounterId);
 
+    // audit A3: bound the append-only combat_action_log — the encounter is
+    // over, so its action rows are dead weight (deleteByEncounter existed but
+    // was never wired; its doc comment promised exactly this call).
+    new CombatActionLogRepository(getDb()).deleteByEncounter(parsed.encounterId);
+
     // Now delete the encounter from memory
     getCombatManager().delete(namespacedId);
 
@@ -3013,7 +3018,7 @@ function parseRangeShortcut(range: string, gridWidth: number, gridHeight: number
             const y1 = parseInt(lineParts[1], 10);
             const x2 = parseInt(lineParts[2], 10);
             const y2 = parseInt(lineParts[3], 10);
-            tiles.push(...bresenhamLine(x1, y1, x2, y2));
+            for (const tile of bresenhamLine(x1, y1, x2, y2)) tiles.push(tile);
             break;
         }
         case 'rect': {
@@ -3178,7 +3183,7 @@ export async function handleUpdateTerrain(args: unknown, ctx: SessionContext) {
     if (parsed.ranges) {
         for (const range of parsed.ranges) {
             const expanded = parseRangeShortcut(range, gridWidth, gridHeight);
-            allTiles.push(...expanded);
+            for (const tile of expanded) allTiles.push(tile);
         }
     }
 

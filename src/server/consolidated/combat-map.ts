@@ -35,7 +35,7 @@ import { RegionRepository } from '../../storage/repos/region.repo.js';
 import { ModuleAssetSchema, type ModuleAsset } from '../../schema/module-asset.js';
 import type { Character, NPC } from '../../schema/character.js';
 import type { CombatState } from '../../engine/combat/engine.js';
-import { SpatialEngine } from '../../engine/spatial/engine.js';
+import { getSharedSpatialEngine } from '../../engine/spatial/engine.js';
 import type { BattleMapOverlay, EncounterMapBackground } from '../../schema/encounter.js';
 import {
     buildDiscordBattleMapPayload,
@@ -246,12 +246,12 @@ const AddOverlaySchema = z.object({
         .describe('Expand a shape into tiles instead of listing them: circle (origin + radius) or rect (origin top-left + width/height)'),
     origin: z.object({ x: z.number(), y: z.number() }).optional()
         .describe('Shape origin — circle center / rect top-left corner'),
-    radius: z.number().min(0).optional()
-        .describe('Circle radius in cells (shape: circle)'),
-    width: z.number().int().min(1).optional()
-        .describe('Rect width in cells (shape: rect)'),
-    height: z.number().int().min(1).optional()
-        .describe('Rect height in cells (shape: rect)')
+    radius: z.number().min(0).max(500).optional()
+        .describe('Circle radius in cells (shape: circle), capped at 500'),
+    width: z.number().int().min(1).max(500).optional()
+        .describe('Rect width in cells (shape: rect), capped at 500'),
+    height: z.number().int().min(1).max(500).optional()
+        .describe('Rect height in cells (shape: rect), capped at 500')
 });
 
 const ClearOverlaySchema = z.object({
@@ -297,17 +297,18 @@ function persistEncounterState(encounterId: string, state: CombatState): void {
 function collectTokenVisuals(state: CombatState): Record<string, DiscordBattleMapTokenVisual> {
     const charRepo = new CharacterRepository(getDb());
     const visuals: Record<string, DiscordBattleMapTokenVisual> = {};
-    for (const participant of state.participants) {
-        const character = charRepo.findById(participant.id);
-        if (!character) continue;
+    // audit A2: one batched WHERE IN query instead of N+1 full-row findById
+    // hydrations — the re-prepare + row mapping was the hot path for big maps.
+    const rows = charRepo.findTokenVisuals(state.participants.map((p) => p.id));
+    for (const [id, v] of rows) {
         const visual: DiscordBattleMapTokenVisual = {};
         // The schema fields are nullable().optional() — `!= null` narrows
         // away BOTH null and undefined (the builder wants string|undefined).
-        if (character.ownerDiscordId != null) visual.ownerDiscordId = character.ownerDiscordId;
-        if (character.tokenImageUrl != null) visual.tokenImageUrl = character.tokenImageUrl;
-        if (character.tokenColor != null) visual.tokenColor = character.tokenColor;
-        if (character.tokenLabel != null) visual.tokenLabel = character.tokenLabel;
-        if (Object.keys(visual).length > 0) visuals[participant.id] = visual;
+        if (v.ownerDiscordId != null) visual.ownerDiscordId = v.ownerDiscordId;
+        if (v.tokenImageUrl != null) visual.tokenImageUrl = v.tokenImageUrl;
+        if (v.tokenColor != null) visual.tokenColor = v.tokenColor;
+        if (v.tokenLabel != null) visual.tokenLabel = v.tokenLabel;
+        if (Object.keys(visual).length > 0) visuals[id] = visual;
     }
     return visuals;
 }
@@ -667,7 +668,7 @@ function expandOverlayShape(params: {
         if (params.radius === undefined) {
             throw new Error('add_overlay: shape circle requires radius.');
         }
-        return new SpatialEngine().getCircleTiles(params.origin, params.radius)
+        return getSharedSpatialEngine().getCircleTiles(params.origin, params.radius)
             .map(tile => ({ x: tile.x, y: tile.y }));
     }
     if (params.width === undefined || params.height === undefined) {

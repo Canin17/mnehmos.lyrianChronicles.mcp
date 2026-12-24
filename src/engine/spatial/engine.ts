@@ -825,3 +825,15 @@ export class SpatialEngine {
         return p1.x === p2.x && p1.y === p2.y && (p1.z ?? 0) === (p2.z ?? 0);
     }
 }
+
+/**
+ * audit A6: process-wide shared SpatialEngine. The circle-tile cache is
+ * per-instance; `new SpatialEngine()` at each call site threw the cache away
+ * on every overlay, recomputing the same circle. One shared instance lets the
+ * radius cache actually hit.
+ */
+let sharedSpatialEngine: SpatialEngine | null = null;
+export function getSharedSpatialEngine(): SpatialEngine {
+    if (!sharedSpatialEngine) sharedSpatialEngine = new SpatialEngine();
+    return sharedSpatialEngine;
+}

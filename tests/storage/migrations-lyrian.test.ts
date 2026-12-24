@@ -188,3 +188,25 @@ describe('P3.5 Lyrian character columns migration', () => {
         db.close();
     });
 });
+
+// ============================================================================
+// audit A4 (cycle 20261224-1518 perf-resources): the queried non-PK columns
+// (audit_logs.timestamp, inventory_items.item_id, quests.world_id) are indexed.
+// ============================================================================
+describe('queried non-PK columns are indexed (audit A4)', () => {
+    function plan(db: Database.Database, sql: string): string {
+        return (db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all() as Array<{ detail: string }>)
+            .map(r => r.detail).join('\n');
+    }
+
+    it('indexes audit_logs.timestamp, inventory_items.item_id, quests.world_id', () => {
+        const db = new Database(':memory:');
+        migrate(db);
+        const auditPlan = plan(db, 'SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 50');
+        expect(auditPlan).toContain('idx_audit_logs_timestamp');
+        expect(auditPlan).not.toContain('TEMP B-TREE');
+        expect(plan(db, "SELECT * FROM inventory_items WHERE item_id = 'x'")).toContain('idx_inventory_items_item');
+        expect(plan(db, "SELECT * FROM quests WHERE world_id = 'w'")).toContain('idx_quests_world');
+        db.close();
+    });
+});

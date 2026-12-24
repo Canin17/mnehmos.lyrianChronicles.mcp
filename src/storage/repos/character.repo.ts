@@ -178,6 +178,32 @@ export class CharacterRepository {
         return this.rowToCharacter(row);
     }
 
+    /**
+     * audit A2: batched token-visual fetch — one WHERE IN query returning only
+     * the token-visual columns, instead of N+1 full-row findById hydrations.
+     * Keyed by character id; absent fields are undefined (the builder merges
+     * them over hydrated tokens, override wins).
+     */
+    findTokenVisuals(ids: string[]): Map<string, { ownerDiscordId?: string; tokenImageUrl?: string; tokenColor?: string; tokenLabel?: string }> {
+        const out = new Map<string, { ownerDiscordId?: string; tokenImageUrl?: string; tokenColor?: string; tokenLabel?: string }>();
+        if (ids.length === 0) return out;
+        const placeholders = ids.map(() => '?').join(',');
+        const stmt = this.db.prepare(
+            `SELECT id, owner_discord_id, token_image_url, token_color, token_label
+             FROM characters WHERE id IN (${placeholders})`
+        );
+        const rows = stmt.all(...ids) as Array<{ id: string; owner_discord_id: string | null; token_image_url: string | null; token_color: string | null; token_label: string | null }>;
+        for (const row of rows) {
+            out.set(row.id, {
+                ownerDiscordId: row.owner_discord_id || undefined,
+                tokenImageUrl: row.token_image_url || undefined,
+                tokenColor: row.token_color || undefined,
+                tokenLabel: row.token_label || undefined,
+            });
+        }
+        return out;
+    }
+
     findAll(filters?: { characterType?: CharacterType }): (Character | NPC)[] {
         let query = 'SELECT * FROM characters';
         const params: any[] = [];

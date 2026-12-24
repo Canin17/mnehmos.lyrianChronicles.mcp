@@ -1057,3 +1057,23 @@ describe('BM-A6: tokenLayout contract + token centers', () => {
         expect(centered.tokenLayout.viewportCentered).toBe(true);
     });
 });
+
+
+// ============================================================================
+// audit A1 (cycle 20261224-1518 perf-resources): computeGrid's min/max is a
+// single loop, so a 160k-cell terrain no longer blows the V8 spread-arg limit.
+// ============================================================================
+describe('audit A1: huge terrain past the V8 spread-arg limit', () => {
+    it('builds a 160k-cell terrain payload without RangeError', () => {
+        const obstacles: string[] = [];
+        for (let y = 0; y < 400; y++) for (let x = 0; x < 400; x++) obstacles.push(`${x},${y}`);
+        expect(obstacles).toHaveLength(160000);
+        const state = battleState(
+            [participant('hero', 'Hero')],
+            { terrain: { obstacles, difficultTerrain: [], water: [] } },
+        );
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        expect(payload.grid).toBeDefined();
+        expect(payload.tokens).toHaveLength(1);
+    });
+});
