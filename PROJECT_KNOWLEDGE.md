@@ -452,7 +452,7 @@ Or using standalone binary:
 ### Known Issues
 
 1. Binary builds for Windows may show false positive antivirus warnings due to pkg packaging (this is a known issue with standalone Node binaries)
-2. WebSocket transport does not yet support authentication - should only be used on localhost
+2. WebSocket/TCP transport auth is transport-token only (`--transport-token` / `RPG_MCP_TRANSPORT_TOKEN`; WS accepts `token` query, `x-rpg-mcp-token` header, or bearer) - no token configured = localhost use
 3. Large worlds (>200x200 tiles) may experience slower generation times due to Perlin noise calculations
 4. Vitest 1.6.1 on Windows silently fails test collection when files have explicit vitest imports with `globals: true`
 
@@ -462,27 +462,25 @@ Or using standalone binary:
 |----------|----------|-------------|
 | `src/engine/magic/spell-resolver.ts:187` | high (deferred) | Save modifiers in generic `resolveSpell` — unimplementable there (no target character in scope); the live save path is the cast_spell handler re-resolving per target (d20 + abilityMod vs spellSaveDC). Lyrian saves (2d10+Toughness, RB L92/L172) already live via ability-resolver `resolveLyrianSave` (P7.3). Upgrade when a spell-like surface needs per-target saves. |
 | `src/engine/magic/spell-resolver.ts:305` | high (deferred) | `case 'summon'` — zero summon-effect spells in the 5e spell DB; Lyrian summoning lives at the ABILITY layer ('summon' exclusivity keyword + ability-validator `SUMMON_LIMIT` P7.2, riding 34 true abilities). Upgrade only if a spell-like surface ever needs summon effects. |
-| `src/engine/magic/scroll.ts:118` | medium (deferred) | Proficiency tracking in `rollArcanaCheck` — no scalar proficiency bonus in Lyrian (skills/expertise taxonomy; PB computed on the fly where needed); whole function `@deprecated` — Lyrian Talismans (P7.5) need no check. |
+| `src/engine/magic/scroll.ts:127` | medium (deferred) | Proficiency tracking in `rollArcanaCheck` — no scalar proficiency bonus in Lyrian (skills/expertise taxonomy; PB computed on the fly where needed); whole function `@deprecated` — Lyrian Talismans (P7.5) need no check. |
 
 Implemented 2026-12-23 (audit backlog): crit dice-doubling via `rollDamageDetailed` on the seeded stream (engine.ts executeAttack + executeOpportunityAttack), diplomacy `turnNumber` stamped from the resolved turn, nation GDP persisted via `NationRepository.updateGdp`.
+
+Implemented 2026-12-24 (audit cycle 20261224-1320): Lyrian cover/peeking tiers in tactical combat (0de8546 - `normalizeLyrianCoverTier` + AP movement/peeking/jumping/falling/dragging in `lyrian-movement.ts`, combat-map cover tiers, legacy 5e cover aliases kept at P12.4) and transport-token auth for TCP/WebSocket (websocket `isAllowedRequest` + TCP `authenticateMessage` via `tokensMatch`, token from `--transport-token` / `RPG_MCP_TRANSPORT_TOKEN`, wired in `server/index.ts`).
 
 ### Skipped Tests
 
 | Location | Severity | Reason |
 |----------|----------|--------|
-| `tests/server/consolidated/batch-manage.test.ts:230,246` | medium | distribute_items needs items in items table first |
-| `tests/mcp/streaming.test.ts:16` | low | Windows process spawn timeout at MCP init |
-| `tests/server/spellcasting.test.ts:1261` | high | Needs save modifier implementation (TODO above) |
-| `tests/server/spellcasting.test.ts:1427,1441` | high | Counterspell not yet implemented |
+| `tests/server/spellcasting.test.ts:1433,1447` | high | Counterspell not yet implemented |
+| `tests/server/transport/cross-tenant-stress.test.ts:60` | low | dist-gated `describe.skipIf` - runs under the build-first gate (dist/ present) |
 
 ### Future Considerations
 
 1. Spell-like per-target save surface (generic resolver has no target in scope; Lyrian saves already live via resolveLyrianSave, P7.3)
 2. Spell-like summon effects (Lyrian summoning is ability-layer: 'summon' keyword + SUMMON_LIMIT, P7.2)
-3. Add cover mechanics to tactical combat (half cover, three-quarters cover)
-4. Add authentication layer for networked transports (TCP/WebSocket)
-5. Build visual debugger / world inspector UI for development
-6. Optimize world generation for larger maps using chunked loading
+3. Build visual debugger / world inspector UI for development
+4. Optimize world generation for larger maps using chunked loading
 
 ### Code Quality
 
