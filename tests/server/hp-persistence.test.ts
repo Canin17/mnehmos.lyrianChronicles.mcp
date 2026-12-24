@@ -14,6 +14,7 @@ import {
 import { closeDb, getDb } from '../../src/storage';
 import { getCombatManager } from '../../src/server/state/combat-manager';
 import { ConditionType, DurationType } from '../../src/engine/combat/conditions';
+import { atomic } from '../../src/storage/unit-of-work';
 
 
 // Helper to extract embedded JSON from formatted responses
@@ -673,5 +674,99 @@ describe('AF-02: end-of-turn condition ticks persist', () => {
         const engine = getCombatManager().get(`${mockCtx.sessionId}:${encounterId}`)!;
         expect(engine.getState()!.participants.find(p => p.id === characterId)!.hp).toBe(47);
         expect(charRepo.findById(characterId)!.hp).toBe(47);
+    });
+});
+
+/**
+ * A6: syncParticipantHpToDb's blanket catch swallowed every error from
+ * findById/update, so a real sync failure committed a stale characters.hp
+ * row against the fresh engine state. Real errors now propagate and the
+ * unit rolls the whole action back.
+ */
+describe('AF-02: participant HP sync failure rolls back the action (A6)', () => {
+    beforeEach(() => {
+        closeDb();
+        getDb(':memory:');
+        clearCombatState();
+    });
+
+    afterEach(() => {
+        closeTestDb();
+    });
+
+    // Same shape as the AF-02 fixture above, with two changes:
+    // - unitTier: 'pc' makes the encounter Lyrian, where applyDamage goes
+    //   negative instead of clamping at 0 (legacy clamps, "mortally wounded")
+    //   — that lets the tick push HP out of the characters.hp integer domain.
+    // - the burning amount is parameterized.
+    async function createUnsyncableSetup(seed: string, burningAmount: number) {
+        const charResult = await handleCreateCharacter({
+            name: 'Sync Hero',
+            stats: { str: 14, dex: 14, con: 14, int: 14, wis: 14, cha: 14 },
+            hp: 40,
+            maxHp: 40,
+            ac: 15,
+            level: 3,
+            provisionEquipment: false
+        }, mockCtx);
+        const character = extractEmbeddedJson(charResult.content[0].text, "CHARACTER");
+
+        const encounterResult = await handleCreateEncounter({
+            seed,
+            participants: [
+                {
+                    id: character.id,
+                    name: character.name,
+                    initiative: 20,   // pre-set: the character is first, on turn
+                    hp: 40,
+                    maxHp: 40,
+                    unitTier: 'pc',   // Lyrian evidence -> no 0-clamp on damage
+                    conditions: []
+                },
+                {
+                    id: 'enemy-sync',
+                    name: 'Enemy',
+                    initiative: 5,
+                    hp: 15,
+                    maxHp: 15,
+                    isEnemy: true,
+                    conditions: []
+                }
+            ]
+        }, mockCtx);
+        const encounterId = encounterResult.content[0].text.match(/Encounter ID: (encounter-[^\n]+)/)![1];
+
+        const engine = getCombatManager().get(`${mockCtx.sessionId}:${encounterId}`)!;
+        engine.applyCondition(character.id, {
+            type: ConditionType.BURNING,
+            durationType: DurationType.PERMANENT,
+            ongoingEffects: [{ type: 'damage', amount: burningAmount, trigger: 'end_of_turn' }]
+        });
+
+        return { characterId: character.id as string, encounterId };
+    }
+
+    it('propagates a failed HP write-back so the unit rolls the action back', async () => {
+        const { characterId, encounterId } = await createUnsyncableSetup('af-02-sync-fail', Infinity);
+
+        await expect(atomic(() => handleAdvanceTurn({ encounterId }, mockCtx))).rejects.toThrow();
+
+        // Rolled back: neither the characters row nor the engine token moved.
+        const { CharacterRepository } = await import('../../src/storage/repos/character.repo');
+        const charRepo = new CharacterRepository(getDb());
+        expect(charRepo.findById(characterId)!.hp).toBe(40);
+        const engine = getCombatManager().get(`${mockCtx.sessionId}:${encounterId}`)!;
+        expect(engine.getState()!.participants.find(p => p.id === characterId)!.hp).toBe(40);
+    });
+
+    it('negative control: a rowless participant does not break the other syncs', async () => {
+        const { characterId, encounterId } = await createUnsyncableSetup('af-02-sync-ok', 3);
+
+        await handleAdvanceTurn({ encounterId }, mockCtx); // no throw
+
+        // 40 − 3 burning damage written back to the characters row (AF-02).
+        const { CharacterRepository } = await import('../../src/storage/repos/character.repo');
+        const charRepo = new CharacterRepository(getDb());
+        expect(charRepo.findById(characterId)!.hp).toBe(37);
     });
 });

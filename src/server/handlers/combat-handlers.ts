@@ -73,22 +73,19 @@ function syncParticipantHpFromDb(state: CombatState): CombatState {
  * AF-02: reverse of syncParticipantHpFromDb — after engine-side changes
  * (end-of-turn condition ticks) land on participant HP, write the changed
  * values back to the characters rows so the database (source of truth)
- * keeps them and the next DB→engine sync does not clobber them. Wrapped
- * per participant: NPCs/tokens have no character row, and a failing row
- * must not abort the caller (the combat-manage conclude pattern).
+ * keeps them and the next DB→engine sync does not clobber them.
+ * Rowless participants (mounts, tokens) are skipped by the null check.
+ * A6: the old blanket catch also swallowed real errors — a failing write
+ * must abort the caller so the unit rolls the whole action back.
  */
 function syncParticipantHpToDb(state: CombatState): void {
     const db = getDb();
     const charRepo = new CharacterRepository(db);
 
     for (const participant of state.participants) {
-        try {
-            const character = charRepo.findById(participant.id);
-            if (character && character.hp !== participant.hp) {
-                charRepo.update(participant.id, { hp: participant.hp });
-            }
-        } catch {
-            // Non-DB participants (mounts, tokens) have no character row.
+        const character = charRepo.findById(participant.id);
+        if (character && character.hp !== participant.hp) {
+            charRepo.update(participant.id, { hp: participant.hp });
         }
     }
 }
