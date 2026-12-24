@@ -430,7 +430,7 @@ describe('rest_manage advance_day — Starvation (P9.2)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Legacy routing (transitional until Phase 12.4)
+// Legacy routing (transitional, kept at P12.4)
 // ---------------------------------------------------------------------------
 
 describe('rest_manage legacy routing (transitional until P12.4)', () => {

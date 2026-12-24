@@ -647,7 +647,7 @@ async function handleGetInRegion(args: z.infer<typeof GetInRegionSchema>): Promi
  * assign_role — "Party roles are meta roles that are assigned to each
  * member. Each role has specific responsibilities." (§Party Roles, L1524).
  * Independent of the legacy junction `role` (leader/member/...), which is
- * @deprecated until Phase 12.4.
+ * @deprecated — kept at P12.4 (party.repo.ts role hydration + the junction role field).
  */
 async function handleAssignRole(args: z.infer<typeof AssignRoleSchema>): Promise<object> {
     const { partyRepo, charRepo } = ensureDb();

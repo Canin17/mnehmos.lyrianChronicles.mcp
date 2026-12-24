@@ -254,7 +254,7 @@ export class InventoryRepository {
         };
     }
 
-    /** D&D 5e carrying capacity: Strength score multiplied by 15 pounds. @deprecated Remove in Phase 12.4 — Lyrian burden replaces 5e weight capacity. */
+    /** D&D 5e carrying capacity: Strength score multiplied by 15 pounds. @deprecated Kept at P12.4 — Lyrian burden replaces 5e weight capacity; getInventory/getInventoryWithDetails still expose capacity. */
     private getCapacity(characterId: string): number {
         const row = this.db.prepare('SELECT stats, main_stats_json FROM characters WHERE id = ?').get(characterId) as { stats: string; main_stats_json: string | null } | undefined;
         if (!row) return 0;

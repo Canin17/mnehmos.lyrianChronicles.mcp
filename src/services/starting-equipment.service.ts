@@ -177,7 +177,7 @@ function provisionLyrianStartingEquipment(
     const grantedClim = options.startingClim ?? LYRIAN_STARTING_CLIM;
     try {
         invRepo.addCurrency(characterId, { clim: grantedClim });
-        // startingGold stays the currency field until Phase 12.4.
+        // startingGold stays the currency field — kept at P12.4: npc-manage.ts input + starting-equipment.service.test.ts pin it.
         result.startingGold = grantedClim;
     } catch (err) {
         result.errors.push(`Failed to grant starting Clim: ${(err as Error).message}`);

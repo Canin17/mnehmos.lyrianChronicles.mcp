@@ -223,7 +223,7 @@ describe('base-schemas', () => {
             expect(BaseDamageTypeEnum.parse('astra')).toBe('astra');
             expect(BaseDamageTypeEnum.parse('true')).toBe('true');
             // Deprecated 5e aliases still parse during the migration
-            // (cold, radiant, force, psychic, thunder — removed in Phase 12.4)
+            // (cold, radiant, force, psychic, thunder — kept at P12.4: BaseDamageTypeEnum still unions them)
             expect(BaseDamageTypeEnum.parse('cold')).toBe('cold');
             expect(BaseDamageTypeEnum.parse('radiant')).toBe('radiant');
             expect(BaseDamageTypeEnum.parse('force')).toBe('force');

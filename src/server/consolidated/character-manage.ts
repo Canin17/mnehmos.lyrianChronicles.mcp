@@ -581,7 +581,7 @@ function levelUpHitPointRule(character: {
 // ═══════════════════════════════════════════════════════════════════════════
 // Canon: rulebook-0.13.3.md "Character Creation" steps 1-6. Triggered when
 // the caller passes `mainStats`; mainStats-omitted calls keep the legacy 5e
-// path in handleCreate (transitional fallback, remove in Phase 12.4).
+// path in handleCreate (transitional fallback, kept at P12.4: non-mainStats calls still route through it).
 
 /** Step 3: "Each character starts with 300 exp that can only be used on breakthroughs." */
 const LYRIAN_CREATION_BREAKTHROUGH_EXP = 300;
@@ -1180,7 +1180,7 @@ async function handleAddXp(args: z.infer<typeof AddXpSchema>): Promise<object> {
         };
     }
 
-    // Legacy 5e XP-table path (@deprecated Remove in Phase 12.4).
+    // Legacy 5e XP-table path (@deprecated, kept at P12.4: non-Lyrian characters still gain XP/level through it).
     const currentXp = char.xp ?? 0;
     const newXp = currentXp + args.amount;
     const currentLevel = char.level ?? 1;
@@ -3234,7 +3234,7 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                 });
                 output += RichFormatter.alert(data.message || 'EXP added', 'success');
             } else {
-                // Legacy 5e XP-table path (@deprecated Remove in Phase 12.4).
+                // Legacy 5e XP-table path (@deprecated, kept at P12.4: non-Lyrian characters still gain XP/level through it).
                 output = RichFormatter.header(`XP Added: ${data.name}`, '⭐');
                 output += RichFormatter.keyValue({
                     'Previous XP': data.oldXp,

@@ -304,10 +304,10 @@ export const ClimCurrencySchema = z.object({
 
 export type ClimCurrency = z.infer<typeof ClimCurrencySchema>;
 
-/** @deprecated 5e-era name — use {@link ClimCurrencySchema}. Remove in Phase 12.4. */
+/** @deprecated 5e-era name — use {@link ClimCurrencySchema}. Kept at P12.4: CharacterSchema.currency uses it + clim-currency/base-schemas tests pin the aliases. */
 export const CurrencyFields = ClimCurrencySchema;
 
-/** @deprecated 5e-era name — use {@link ClimCurrency}. Remove in Phase 12.4. */
+/** @deprecated 5e-era name — use {@link ClimCurrency}. Kept at P12.4: mirrors CurrencyFields; clim-currency.test.ts pins the alias pair. */
 export type CurrencyType = ClimCurrency;
 
 // ============================================================================

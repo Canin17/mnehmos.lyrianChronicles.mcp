@@ -111,7 +111,7 @@ export function lyrianAwareMovementSeed(
  *   First Shot top placement, and an Encounter Start phase (Delay /
  *   Unsheathe / class abilities) in Lyrian mode — auto-detected from
  *   Lyrian participant fields or set explicitly. Legacy 5e encounters keep
- *   1d20 + id tiebreak + LAIR until P6.8b/P12.4.
+ *   1d20 + id tiebreak + LAIR — kept at P12.4: the legacy encounter path.
  *
  * Lyrian Chronicles v0.13.3 (P6.3):
  * - AP/RP turn economy: AP regains at the start of each turn up to the
@@ -154,29 +154,30 @@ export interface CombatParticipant extends LyrianParticipantState {
     vulnerabilities?: string[]; // Damage types that deal double damage
     immunities?: string[];      // Damage types that deal no damage
     // HIGH-003: Opportunity attack tracking
-    /** @deprecated 5e reaction economy — Lyrian reactions spend RP (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e reaction economy — Lyrian reactions spend RP (P6.1). Kept at P12.4: validateActionEconomy/commitAction + resetTurnResources still read/write it; combat-rules/combat-integrity tests pin it. */
     reactionUsed?: boolean;    // Whether reaction has been used this round
     hasDisengaged?: boolean;   // Whether creature took disengage action this turn
     // ACTION ECONOMY
-    /** @deprecated 5e action economy — Lyrian spends AP/RP (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e action economy — Lyrian spends AP/RP (P6.1). Kept at P12.4: validateActionEconomy/commitAction + resetTurnResources + the dash path still read/write it; combat-rules tests pin it. */
     actionUsed?: boolean;          // Has used main Action this turn
-    /** @deprecated 5e action economy — Lyrian spends AP/RP (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e action economy — Lyrian spends AP/RP (P6.1). Kept at P12.4: validateActionEconomy/commitAction + resetTurnResources still read/write it. */
     bonusActionUsed?: boolean;     // Has used Bonus Action this turn
+    /** Kept at P12.4: the Bonus Action Spell rule — validateActionEconomy + commitAction read/write it (legacy 5e path). */
     spellsCast?: {                 // Track spells cast this turn for Bonus Action Rule
         action?: number;           // Level of spell cast as Action
         bonus?: number;            // Level of spell cast as Bonus Action
         reaction?: number;         // Level of spell cast as Reaction
     };
     // LEGENDARY CREATURE SUPPORT
-    /** @deprecated 5e legendary actions. Remove in Phase 12.4. */
+    /** @deprecated 5e legendary actions. Kept at P12.4: engine useLegendaryAction/canUseLegendaryAction + startEncounter init + character.repo.ts/npc-manage.ts persistence read it. */
     legendaryActions?: number;           // Total legendary actions per round (usually 3)
-    /** @deprecated 5e legendary actions. Remove in Phase 12.4. */
+    /** @deprecated 5e legendary actions. Kept at P12.4: useLegendaryAction/resetLegendaryActions read/write it; startEncounter seeds it from legendaryActions. */
     legendaryActionsRemaining?: number;  // Remaining legendary actions this round
-    /** @deprecated 5e legendary resistances. Remove in Phase 12.4. */
+    /** @deprecated 5e legendary resistances. Kept at P12.4: engine useLegendaryResistance + character.repo.ts persistence read it. */
     legendaryResistances?: number;       // Total legendary resistances (usually 3/day)
-    /** @deprecated 5e legendary resistances. Remove in Phase 12.4. */
+    /** @deprecated 5e legendary resistances. Kept at P12.4: useLegendaryResistance reads/writes it. */
     legendaryResistancesRemaining?: number; // Remaining legendary resistances
-    /** @deprecated 5e lair actions. Remove in Phase 12.4. */
+    /** @deprecated 5e lair actions. Kept at P12.4: legacy LAIR initiative — startEncounter LAIR slot + encounter.repo.ts lair-owner detection + combat-handlers.ts state still read it; lyrian-initiative/combat-action tests pin the round-trip. */
     hasLairActions?: boolean;            // Can use lair actions on initiative 20
     abilityScores?: {
         strength: number;
@@ -187,19 +188,19 @@ export interface CombatParticipant extends LyrianParticipantState {
         charisma: number;
     };
     // MED-003: Death Saving Throw tracking
-    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Kept at P12.4: rollDeathSavingThrow/applyDamageAtZeroHp still read/write it; expanded-features tests pin it. */
     deathSaveSuccesses?: number;  // 0-3, 3 = stabilized
-    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Kept at P12.4: rollDeathSavingThrow/applyDamageAtZeroHp still read/write it; expanded-features tests pin it. */
     deathSaveFailures?: number;   // 0-3, 3 = dead
-    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Kept at P12.4: rollDeathSavingThrow + the combat-handlers.ts stabilize flow still read/write it. */
     isStabilized?: boolean;       // Unconscious but won't die
-    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Remove in Phase 12.4. */
+    /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Kept at P12.4: legacy death saves AND the Lyrian downed lifecycle share it — applyLyrianDownedTransitions writes it for grunt instant death; combat-handlers/combat-manage read it. */
     isDead?: boolean;             // Permanently defeated
     // COMBAT STATS (Auto-resolution)
     /**
      * Armor Class. Used by the attack resolver. If omitted, the engine falls
      * back to a derived value (10 + initiativeBonus/2) for legacy compatibility.
-     * @deprecated 5e Armor Class — Lyrian resolution uses evasion/guard (P6.1). Remove in Phase 12.4.
+     * @deprecated 5e Armor Class — Lyrian resolution uses evasion/guard (P6.1). Kept at P12.4: legacy 5e attack resolution (combat-handlers.ts d20+bonus vs AC) + creature presets still read it.
      */
     ac?: number;
     attackDamage?: string;     // Default attack damage (e.g., "1d6+2")
@@ -226,7 +227,9 @@ export interface CombatState {
         propType: 'structure' | 'cover' | 'climbable' | 'hazard' | 'interactive' | 'decoration';
         heightFeet?: number;
         // P6.6: Lyrian cover tiers (low/high/full) — legacy 5e half/
-        // three_quarter kept as transitional aliases (remove in Phase 12.4).
+        // three_quarter kept as transitional aliases (kept at P12.4:
+        // normalizeLyrianCoverTier + combat-lyrian-actions.ts still consume
+        // them; old map fixtures carry 5e values).
         cover?: 'none' | 'low' | 'high' | 'full' | 'half' | 'three_quarter';
         climbable?: boolean;
         climbDC?: number;
@@ -3129,8 +3132,8 @@ export class CombatEngine {
      * P6.8: Evaluate a Lyrian participant's HP against the Downed / Mortally
      * Wounded thresholds and persist the result:
      *   - grunt at hp <= 0: instant death ("grunts always instantly die if
-     *     they are reduced to 0") — carried on the 5e isDead flag until
-     *     P12.4 removes 5e death saves;
+     *     they are reduced to 0") — carried on the shared isDead flag
+     *     (kept at P12.4: legacy death saves still read it);
      *   - non-grunt at hp <= 0: Downed + Prone, `downedCountThisCombat`
      *     incremented on a FRESH downing — healing above 0 HP recovers the
      *     character but keeps the count (the per-combat injury record);

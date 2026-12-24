@@ -12,7 +12,7 @@
  * P7.5 — Lyrian Talismans & single-use consumables replace the 5e spell
  * scrolls: create_talisman / inspect_talisman / activate_talisman wire the
  * P7.5 engine (engine/magic/scroll.ts). The legacy 5e actions above stay as
- * the transitional fallback until Phase 12.4.
+ * the transitional fallback — kept at P12.4: pre-P7.5 scroll data and the 5e actions above still route through it.
  */
 
 import { z } from 'zod';

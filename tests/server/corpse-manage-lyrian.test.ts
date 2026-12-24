@@ -494,7 +494,7 @@ describe('corpse_manage unit-of-work safety', () => {
 });
 
 // ---------------------------------------------------------------------------
-// LEGACY 5e HARVEST FALLBACK (@deprecated Remove in Phase 12.4)
+// LEGACY 5e HARVEST FALLBACK (@deprecated, kept at P12.4)
 // ---------------------------------------------------------------------------
 
 describe('corpse_manage legacy 5e harvest fallback', () => {

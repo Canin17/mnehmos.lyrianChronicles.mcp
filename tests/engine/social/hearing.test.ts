@@ -13,7 +13,7 @@
  * - Astra corruption stage 3: "Character automatically fails all perception
  *   checks."
  * - Legacy 5e transition: characters without `subStats` keep the WIS mod +
- *   perceptionBonus formula until Phase 12.4.
+ *   perceptionBonus formula — kept at P12.4 (subStats-less rows still resolve through it).
  *
  * Engine convention (P5.5, not canon text): getHearingDC maps the existing
  * hearing-quality bands (clearly/distinctly/faintly/barely) onto the canon

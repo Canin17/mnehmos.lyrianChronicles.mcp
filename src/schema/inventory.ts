@@ -24,9 +24,9 @@ export const ItemSchema = z.object({
         .refine(s => s.trim().length > 0, 'Item name cannot be whitespace only'),
     description: z.string().optional(),
     // 'talisman' = Lyrian single-use consumable (P7.5); 'scroll' = legacy 5e
-    // spell scroll, Remove in Phase 12.4.
+    // spell scroll — kept at P12.4: legacy scroll items + scroll-manage.ts 5e actions still parse it.
     type: z.enum(['weapon', 'armor', 'consumable', 'quest', 'misc', 'scroll', 'talisman']),
-    /** @deprecated Remove in Phase 12.4 — legacy 5e weight; Lyrian items carry `burden` instead. */
+    /** @deprecated Kept at P12.4 — legacy 5e weight; Lyrian items carry `burden` instead. resolveLyrianBurden falls back to weight for burden-less legacy items. */
     weight: z.number().min(0).default(0),
     value: z.number().min(0).max(INVENTORY_LIMITS.MAX_ITEM_VALUE,
         `Item value cannot exceed ${INVENTORY_LIMITS.MAX_ITEM_VALUE.toLocaleString()} Clim`).default(0),

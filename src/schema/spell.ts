@@ -42,7 +42,7 @@ export type SpellRange = z.infer<typeof SpellRangeSchema>;
 // Damage types — Lyrian Chronicles v0.13.3 hierarchy (P2.1) plus deprecated
 // 5e aliases (cold, radiant, force, psychic, thunder) so unmigrated spell
 // data (e.g. the 5e SRD spell database) keeps validating during the
-// migration. Aliases removed in Phase 12.4 (ADR-006).
+// migration. Aliases are kept at P12.4 (ADR-006) — this union still parses them.
 export const DamageTypeSchema = z.union([LyrianDamageTypeSchema, LEGACY_5E_DAMAGE_TYPE_SCHEMA]);
 
 export type DamageType = z.infer<typeof DamageTypeSchema>;

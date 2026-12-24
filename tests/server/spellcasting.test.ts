@@ -838,7 +838,7 @@ describe('Category 6: Upcasting Mechanics', () => {
     });
 
     // 6.4 - Spells that don't benefit from upcasting still consume higher slot
-    // TODO: Wave 6 - Implement buff effect parsing (acBonus extraction)
+    // Wave 6 done: spell-resolver.ts parses Shield's acBonus (resolution result; schema/spell.ts mirrors it). The MCP response text does not surface it, so this test asserts slot usage only.
     test('6.4 - shield uses higher slot but same effect', async () => {
         const wizard = await createWizard(5, { knownSpells: ['Shield'] });
 
@@ -922,7 +922,7 @@ describe('Category 7: Concentration Mechanics', () => {
     });
 
     // 7.3 - Taking damage requires concentration save
-    // TODO: Wave 5 - Implement concentration save on damage
+    // Implemented (5e path): combat-handlers.ts wires checkConcentration into the damage path (concentration.ts rolls the CON save); Lyrian characters skip the save by canon (P7.4 — Downed is the loss).
     test('7.3 - damage triggers concentration save', async () => {
         const wizard = await createWizard(5, {
             knownSpells: ['Hold Person'],
@@ -964,7 +964,7 @@ describe('Category 7: Concentration Mechanics', () => {
     });
 
     // 7.4 - Unconscious (0 HP) breaks concentration automatically
-    // TODO: Wave 5 - Implement concentration break on dropping to 0 HP
+    // Implemented: concentration.ts checkConcentration breaks on 0 HP — Lyrian Downed loss (P7.4) + the legacy 5e death path.
     test('7.4 - dropping to 0 HP breaks concentration', async () => {
         const wizard = await createWizard(5, {
             knownSpells: ['Hold Person'],
@@ -1051,7 +1051,7 @@ describe('Category 8: Spell Components & Conditions', () => {
 
 // ============================================================================
 // CATEGORY 9: TARGETING & RANGE
-// TODO: Wave 5 - Implement range and targeting validation
+// Implemented: spell-validator.ts checkSpellRange — self/touch adjacency + numeric distance checks.
 // ============================================================================
 describe('Category 9: Targeting & Range', () => {
 
@@ -1150,7 +1150,7 @@ describe('Category 9: Targeting & Range', () => {
 
 // ============================================================================
 // CATEGORY 10: SPELL SAVE DC & ATTACK ROLLS
-// TODO: Wave 5 - Add spellSaveDC and spellAttackBonus to character creation
+// Still open on the creation path: the optional spellSaveDC/spellAttackBonus schema fields (schema/character.ts) are never set at creation and the repo does not persist them; the resolver derives both at cast time (spell-validator calculateSpellSaveDC/calculateSpellAttackBonus — proficiency bonus is derived from level, not a schema field), so these tests pass without creation-time values.
 // ============================================================================
 describe('Category 10: Spell Save DC & Attack Rolls', () => {
 
@@ -1326,7 +1326,7 @@ describe('Category 11: Class-Specific Spellcasting', () => {
     });
 
     // 11.2 - Sorcerer: casts from known spells without preparation
-    // TODO: Wave 6 - Implement class-specific preparation logic
+    // Wave 6 done: spell-validator.ts carries the per-class preparationRequired table (cleric/druid/paladin/wizard/artificer prepare; sorcerer casts from known).
     test('11.2 - sorcerer casts from known spells without preparation', async () => {
         const sorcerer = await createTestCharacter({
             characterClass: 'sorcerer',
@@ -1414,7 +1414,7 @@ describe('Category 12: Edge Cases & Exploits', () => {
     });
 
     // 12.2 - Shield reaction timing
-    // TODO: Wave 6 - Export getSpell function for test access
+    // Wave 6 done: getSpell is exported (spell-database.ts); Shield's reaction timing is exercised via the cast path (asReaction).
     test('12.2 - shield is a reaction spell', async () => {
         const wizard = await createWizard(3, { knownSpells: ['Shield'] });
 
@@ -1481,7 +1481,7 @@ describe('Category 12: Edge Cases & Exploits', () => {
     });
 
     // 12.6 - Cannot cast two leveled spells in same turn (bonus action rule)
-    // TODO: Implement bonus action spell tracking in Wave 5
+    // Wave 5 done: engine.ts tracks spellsCast — validateActionEconomy enforces the Bonus Action Spell rule and commitAction records it; combat-handlers.ts cast_spell wires both.
     test('12.6 - cannot cast two leveled spells in same turn', async () => {
         const wizard = await createWizard(5, { knownSpells: ['Misty Step', 'Fireball'] });
         const encounterId = await setupCombatEncounter(wizard.id!);

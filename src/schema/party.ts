@@ -6,7 +6,7 @@ export type PartyStatus = z.infer<typeof PartyStatusSchema>;
 
 /**
  * @deprecated Legacy 5e junction role — Lyrian campaigns use `lyrianRole`
- * (P9.4 party meta roles). Remove in Phase 12.4.
+ * (P9.4 party meta roles). Kept at P12.4: party.repo.ts role hydration + the junction role field (below) use it.
  */
 export const MemberRoleSchema = z.enum(['leader', 'member', 'companion', 'hireling', 'prisoner', 'mount']);
 export type MemberRole = z.infer<typeof MemberRoleSchema>;
@@ -188,7 +188,7 @@ export const PartyMemberSchema = z.object({
     characterId: z.string(),
     /**
      * @deprecated Legacy 5e junction role — Lyrian meta roles use
-     * `lyrianRole`. Remove in Phase 12.4.
+     * `lyrianRole`. Kept at P12.4: party.repo.ts hydrates the role column; PartyMemberSchema defaults it.
      */
     role: MemberRoleSchema.default('member'),
     // P9.4: Lyrian party meta role (§Party Roles, L1524-1575). Additive.

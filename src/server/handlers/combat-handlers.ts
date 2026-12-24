@@ -954,7 +954,7 @@ Example - Climbable cliff with slopes adjacent:
                 .describe('General category of prop'),
             heightFeet: z.number().int().min(0).optional().describe('Height in feet for elevated props'),
             // P6.6: Lyrian cover tiers; legacy half/three_quarter kept as
-            // transitional aliases for old map fixtures (remove in Phase 12.4).
+            // transitional aliases for old map fixtures (kept at P12.4: normalizeLyrianCoverTier still maps them).
             cover: z.enum(['none', 'low', 'high', 'full', 'half', 'three_quarter']).optional().default('none')
                 .describe('Cover provided by this prop (Lyrian low/high/full; legacy half/three_quarter aliases)'),
             climbable: z.boolean().optional().default(false).describe('Can this be climbed?'),

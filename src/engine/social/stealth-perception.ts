@@ -26,7 +26,7 @@
  *   checks"; starvation -1/level to the sub stat, floored at 0 (both via the
  *   P5.1 resolver).
  *
- * Legacy 5e transition (remove in Phase 12.4): characters without `subStats`
+ * Legacy 5e transition (kept at P12.4: subStats-less characters still resolve through it): characters without `subStats`
  * keep the old formula — Stealth = DEX mod + stealthBonus, Perception = WIS
  * mod + perceptionBonus — folded in as flat situational modifiers.
  */
@@ -121,7 +121,7 @@ export interface SocialSkillCheckOptions extends SocialRollOptions {
  * Lyrian path (`subStats` present): the P5.1 resolver with the character's
  * skill points, expertises (highest-only), starvation and astra corruption.
  *
- * Legacy 5e path (no `subStats`; remove in Phase 12.4): Stealth = DEX mod +
+ * Legacy 5e path (no `subStats`; kept at P12.4: the resolver still folds it in): Stealth = DEX mod +
  * stealthBonus, Perception = WIS mod + perceptionBonus, folded into flat
  * situational modifiers.
  */

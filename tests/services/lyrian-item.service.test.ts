@@ -1,8 +1,8 @@
 /**
  * P8.1 — lyrian-item.service: search / lookup / materialize across the 208
  * Lyrian v0.13.3 catalog items, plus the item_manage handler wiring that
- * makes the Lyrian catalog the primary item source (the SRD fallback stays
- * until Phase 12.4).
+ * makes the Lyrian catalog the primary item source (the transitional SRD
+ * path was removed in P12.4 — see the service JSDoc).
  */
 import { closeDb, getDb } from '../../src/storage/index.js';
 import { ItemRepository } from '../../src/storage/repos/item.repo.js';
