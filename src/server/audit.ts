@@ -1,5 +1,6 @@
 import { AuditRepository } from '../storage/audit.repo.js';
-import { getDb } from '../storage/index.js';
+import { getDb, isSingleUserDatabase } from '../storage/index.js';
+import { getTenant } from '../storage/tenant-context.js';
 import { responseFailure } from '../utils/tool-response.js';
 
 const REDACTED = '[REDACTED]';
@@ -46,9 +47,10 @@ export class AuditLogger {
      * database to bind to. Resolving at write time also puts each audit row in
      * its own campaign's database, which is where it belongs.
      *
-     * Writes made outside a tenant scope — only the tenant-agnostic meta-tools
-     * reach that path — throw here and are swallowed by the caller's existing
-     * catch, so an unscoped call is simply not audited rather than failing.
+     * Only called when a database is in scope: wrapHandler skips the write
+     * entirely when the request carried no verified tenant and the server is
+     * not in single-user mode, so an unscoped call is not audited rather than
+     * failing with "No tenant context in scope" on every call.
      */
     private repo(): AuditRepository {
         return new AuditRepository(getDb());
@@ -67,27 +69,35 @@ export class AuditLogger {
                 error = e;
                 throw e;
             } finally {
-                try {
-                    // A1: responseFailure reads the MCP-standard isError flag
-                    // and embedded *_JSON blocks; the old detectSoftError only
-                    // whole-text-JSON-parsed content[0].text and audited
-                    // isError failures as success.
-                    const softError = error ? undefined : responseFailure(result);
-                    this.repo().create({
-                        action: toolName,
-                        actorId: null,
-                        targetId: null,
-                        details: {
-                            args: sanitizeForAudit(args),
-                            result: sanitizeForAudit(result),
-                            success: !error && !softError,
-                            error: error ? error.message : softError,
-                            duration: Date.now() - startTime
-                        },
-                        timestamp: new Date().toISOString()
-                    });
-                } catch (logError) {
-                    console.error('Failed to write audit log:', logError);
+                // Multi-tenant HTTP requests without x-rpg-tenant (meta-tools,
+                // tenant-free tools like compendium_lookup) have no campaign
+                // database to audit into: getDb() would throw "No tenant
+                // context in scope" and the catch below would log a failure
+                // on every unscoped call. Skip the write instead. Single-user
+                // transports always have a database, so they keep auditing.
+                if (getTenant() || isSingleUserDatabase()) {
+                    try {
+                        // A1: responseFailure reads the MCP-standard isError flag
+                        // and embedded *_JSON blocks; the old detectSoftError only
+                        // whole-text-JSON-parsed content[0].text and audited
+                        // isError failures as success.
+                        const softError = error ? undefined : responseFailure(result);
+                        this.repo().create({
+                            action: toolName,
+                            actorId: null,
+                            targetId: null,
+                            details: {
+                                args: sanitizeForAudit(args),
+                                result: sanitizeForAudit(result),
+                                success: !error && !softError,
+                                error: error ? error.message : softError,
+                                duration: Date.now() - startTime
+                            },
+                            timestamp: new Date().toISOString()
+                        });
+                    } catch (logError) {
+                        console.error('Failed to write audit log:', logError);
+                    }
                 }
             }
         };

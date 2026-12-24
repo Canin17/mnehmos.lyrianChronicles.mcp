@@ -1,13 +1,16 @@
 import { AuditLogger } from '../../src/server/audit';
 import { AuditRepository } from '../../src/storage/audit.repo';
-import { getDb } from '../../src/storage';
+import { useSingleUserDatabase } from '../../src/storage';
 
 describe('AuditLogger', () => {
     let logger: AuditLogger;
     let repo: AuditRepository;
 
     beforeEach(() => {
-        const db = getDb(':memory:');
+        // Single-user mode: these tests assert the audit write happens, and
+        // wrapHandler only audits when a database is in scope (verified
+        // tenant, or single-user mode). See tests/server/audit-unscoped.test.ts.
+        const db = useSingleUserDatabase(':memory:');
         repo = new AuditRepository(db);
         logger = new AuditLogger();
     });

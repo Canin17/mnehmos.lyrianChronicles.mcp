@@ -6,12 +6,14 @@ import { AuditLogger } from '../../src/server/audit';
 import { AuditRepository } from '../../src/storage/audit.repo';
 import { PubSub } from '../../src/engine/pubsub';
 import { atomic } from '../../src/storage/unit-of-work';
-import { closeDb, getDb } from '../../src/storage';
+import { closeDb, getDb, useSingleUserDatabase } from '../../src/storage';
 
 const tick = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 describe('Meta-tool audit writes', () => {
-    beforeEach(() => { closeDb(); getDb(':memory:'); });
+    // Single-user mode: the A3 probe asserts the search_tools audit row is
+    // written, and wrapHandler only audits when a database is in scope.
+    beforeEach(() => { closeDb(); useSingleUserDatabase(':memory:'); });
     afterEach(() => { closeDb(); });
 
     // A3: search_tools/load_tool_schema used to skip the serializedHandler
