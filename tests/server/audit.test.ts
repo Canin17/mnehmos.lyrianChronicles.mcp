@@ -46,4 +46,23 @@ describe('AuditLogger', () => {
         expect(log).toBeDefined();
         expect(log?.details?.error).toBe('Test Error');
     });
+
+    // A1: isError is the MCP-standard failure flag, but the old
+    // detectSoftError only whole-text-JSON-parsed content[0].text, so a
+    // handler reporting failure with isError was audited success: true.
+    it('should flag a soft error response (isError) as failed', async () => {
+        const handler = async () => ({
+            isError: true,
+            content: [{ type: 'text' as const, text: 'plain failure' }]
+        });
+
+        const wrapped = logger.wrapHandler('test_soft_error_tool', handler);
+        await wrapped({});
+
+        const logs = repo.list();
+        const log = logs.find(l => l.action === 'test_soft_error_tool');
+        expect(log).toBeDefined();
+        expect(log?.details?.success).toBe(false);
+        expect(log?.details?.error).toBeTruthy();
+    });
 });

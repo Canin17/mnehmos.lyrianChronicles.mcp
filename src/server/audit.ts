@@ -1,5 +1,6 @@
 import { AuditRepository } from '../storage/audit.repo.js';
 import { getDb } from '../storage/index.js';
+import { responseFailure } from '../utils/tool-response.js';
 
 const REDACTED = '[REDACTED]';
 const MAX_STRING_LENGTH = 2000;
@@ -37,24 +38,6 @@ function sanitizeForAudit(value: unknown, depth: number = 0): unknown {
     return sanitized;
 }
 
-function detectSoftError(result: unknown): string | undefined {
-    const content = (result as { content?: Array<{ text?: string }> })?.content;
-    const text = content?.[0]?.text;
-    if (!text) return undefined;
-
-    try {
-        const parsed = JSON.parse(text);
-        if (parsed?.error === true || typeof parsed?.error === 'string') {
-            return parsed.message || parsed.error;
-        }
-    } catch {
-        // Rich text responses can embed JSON later; leave them as successful
-        // unless the handler threw an exception.
-    }
-
-    return undefined;
-}
-
 export class AuditLogger {
     /**
      * Resolved per write rather than held from construction.
@@ -85,7 +68,11 @@ export class AuditLogger {
                 throw e;
             } finally {
                 try {
-                    const softError = error ? undefined : detectSoftError(result);
+                    // A1: responseFailure reads the MCP-standard isError flag
+                    // and embedded *_JSON blocks; the old detectSoftError only
+                    // whole-text-JSON-parsed content[0].text and audited
+                    // isError failures as success.
+                    const softError = error ? undefined : responseFailure(result);
                     this.repo().create({
                         action: toolName,
                         actorId: null,
