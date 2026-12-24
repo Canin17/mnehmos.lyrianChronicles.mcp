@@ -1511,6 +1511,21 @@ describe('Category 12: Edge Cases & Exploits', () => {
             /Cannot cast leveled spell as Action after casting Bonus Action spell/i
         );
     });
+
+    // 12.7 - cast_spell refuses an actor with no character record. b405081
+    // removed the dead catch that swallowed this throw; the null check is
+    // the real path for an encounter participant that was never persisted
+    // as a character.
+    test('12.7 - cast_spell refuses an actor with no character record', async () => {
+        const encounterId = await setupCombatEncounter('ghost-caster');
+
+        await expect(handleExecuteCombatAction({
+            encounterId,
+            action: 'cast_spell',
+            actorId: 'ghost-caster',
+            spellName: 'Fire Bolt'
+        }, getTestContext() as any)).rejects.toThrow(/not found in database/);
+    });
 });
 
 // ============================================================================
