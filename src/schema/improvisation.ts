@@ -50,7 +50,6 @@ export const SpellSchoolSchema = z.enum([
     'abjuration', 'conjuration', 'divination', 'enchantment',
     'evocation', 'illusion', 'necromancy', 'transmutation'
 ]);
-export type SpellSchool = z.infer<typeof SpellSchoolSchema>;
 
 export const ActorTypeSchema = z.enum(['character', 'npc']);
 export type ActorType = z.infer<typeof ActorTypeSchema>;
@@ -104,7 +103,6 @@ export const ResolveImprovisedStuntArgsSchema = z.object({
     narrative_on_success: z.string().optional(),
     narrative_on_failure: z.string().optional()
 });
-export type ResolveImprovisedStuntArgs = z.infer<typeof ResolveImprovisedStuntArgsSchema>;
 
 export const StuntResultSchema = z.object({
     success: z.boolean(),
@@ -131,7 +129,6 @@ export const StuntResultSchema = z.object({
     skillCheck: z.any().optional().describe('resolveSkillCheck breakdown (P5.1): d20 + SubStat + Skill + highest Expertise'),
     costs: z.any().optional().describe('GM-demanded resource costs paid for the stunt (P7.6)')
 });
-export type StuntResult = z.infer<typeof StuntResultSchema>;
 
 // ============================================================================
 // LYRIAN STUNTS (P7.6 — Stunting & Custom Effects)
@@ -148,7 +145,6 @@ export const LyrianStuntSkillSchema = z.union([
     LyrianArtisanSkillSchema,
     LyrianGatheringSkillSchema
 ]);
-export type LyrianStuntSkill = z.infer<typeof LyrianStuntSkillSchema>;
 
 /**
  * GM-demanded stunt resource costs (rulebook L958-960: "As a GM feel free to
@@ -169,7 +165,6 @@ export const LyrianStuntCostSchema = z.object({
     inflictsInjury: z.boolean().optional()
         .describe('The stunt inflicts a 1d10 injury-table injury on the actor as its price')
 });
-export type LyrianStuntCost = z.infer<typeof LyrianStuntCostSchema>;
 
 // ============================================================================
 // CUSTOM EFFECTS SYSTEM
@@ -179,10 +174,8 @@ export const SourceTypeSchema = z.enum(['divine', 'arcane', 'natural', 'cursed',
 export type SourceType = z.infer<typeof SourceTypeSchema>;
 
 export const EffectCategorySchema = z.enum(['boon', 'curse', 'neutral', 'transformative']);
-export type EffectCategory = z.infer<typeof EffectCategorySchema>;
 
 export const PowerLevelSchema = z.number().int().min(1).max(5);
-export type PowerLevel = z.infer<typeof PowerLevelSchema>;
 
 export const MechanicTypeSchema = z.enum([
     'attack_bonus', 'damage_bonus', 'ac_bonus', 'saving_throw_bonus', 'skill_bonus',
@@ -193,7 +186,6 @@ export const MechanicTypeSchema = z.enum([
     'sense_granted', 'sense_removed', 'speak_language', 'cannot_speak',
     'custom_trigger'
 ]);
-export type MechanicType = z.infer<typeof MechanicTypeSchema>;
 
 export const EffectMechanicSchema = z.object({
     type: MechanicTypeSchema,
@@ -289,10 +281,8 @@ export type CustomEffect = z.infer<typeof CustomEffectSchema>;
 // ============================================================================
 
 export const SpellEffectTypeSchema = z.enum(['damage', 'healing', 'status', 'utility', 'summon', 'hybrid']);
-export type SpellEffectType = z.infer<typeof SpellEffectTypeSchema>;
 
 export const TargetingTypeSchema = z.enum(['self', 'single', 'multiple', 'area', 'line', 'cone']);
-export type TargetingType = z.infer<typeof TargetingTypeSchema>;
 
 export const SynthesisEffectSchema = z.object({
     type: SpellEffectTypeSchema,
@@ -348,10 +338,8 @@ export const AttemptArcaneSynthesisArgsSchema = z.object({
     target_ids: z.array(z.string()).optional(),
     target_types: z.array(ActorTypeSchema).optional()
 });
-export type AttemptArcaneSynthesisArgs = z.infer<typeof AttemptArcaneSynthesisArgsSchema>;
 
 export const SynthesisOutcomeSchema = z.enum(['mastery', 'success', 'fizzle', 'backfire', 'catastrophic']);
-export type SynthesisOutcome = z.infer<typeof SynthesisOutcomeSchema>;
 
 export const WildSurgeEffectSchema = z.object({
     roll: z.number().int().min(1).max(20),
@@ -393,7 +381,6 @@ export const ArcaneSynthesisResultSchema = z.object({
     narrative: z.string(),
     audit_log: z.any()
 });
-export type ArcaneSynthesisResult = z.infer<typeof ArcaneSynthesisResultSchema>;
 
 export const SynthesizedSpellSchema = z.object({
     id: z.number().int(),
@@ -420,7 +407,6 @@ export const SynthesizedSpellSchema = z.object({
     mastered_at: z.string(),
     times_cast: z.number().int()
 });
-export type SynthesizedSpell = z.infer<typeof SynthesizedSpellSchema>;
 
 // ============================================================================
 // WILD SURGE TABLE
@@ -448,49 +434,6 @@ export const WILD_SURGE_TABLE: WildSurgeEffect[] = [
     { roll: 19, name: 'Soul Echo', effect: 'A ghostly duplicate mirrors caster actions for 1 minute (no extra effect, just visual).' },
     { roll: 20, name: 'Complete Magical Inversion', effect: 'Dispel all magic within 60ft. Magic items suppressed for 1 hour.' }
 ];
-
-// ============================================================================
-// DC AND DAMAGE GUIDELINES (for LLM reference)
-// ============================================================================
-
-export const DC_GUIDELINES = {
-    TRIVIAL: 5,      // Kick open unlocked door
-    EASY: 10,        // Swing from rope
-    MEDIUM: 15,      // Kick stuck mine cart
-    HARD: 20,        // Catch thrown weapon
-    VERY_HARD: 25,   // Run across crumbling bridge
-    NEARLY_IMPOSSIBLE: 30  // Catch arrow mid-flight
-} as const;
-
-export const DAMAGE_GUIDELINES = {
-    NUISANCE: '1d4',     // Thrown mug
-    LIGHT: '1d6',        // Chair smash
-    MODERATE: '2d6',     // Barrel roll
-    HEAVY: '3d6',        // Mine cart
-    SEVERE: '4d6',       // Chandelier drop
-    MASSIVE: '6d6',      // Collapsing pillar
-    CATASTROPHIC: '8d6'  // Building collapse
-} as const;
-
-export const SPELL_LEVEL_DAMAGE = {
-    1: { single: '3d6', aoe: '2d6', aoe_size: 10, status_duration: '1 round' },
-    2: { single: '4d6', aoe: '3d6', aoe_size: 15, status_duration: '1 round' },
-    3: { single: '8d6', aoe: '6d6', aoe_size: 20, status_duration: '1 minute' },
-    4: { single: '10d6', aoe: '8d6', aoe_size: 30, status_duration: '1 minute' },
-    5: { single: '12d6', aoe: '10d6', aoe_size: 40, status_duration: '10 minutes' },
-    6: { single: '14d6', aoe: '12d6', aoe_size: 50, status_duration: '1 hour' },
-    7: { single: '16d6', aoe: '14d6', aoe_size: 60, status_duration: '8 hours' },
-    8: { single: '18d6', aoe: '16d6', aoe_size: 70, status_duration: '24 hours' },
-    9: { single: '20d6', aoe: '18d6', aoe_size: 80, status_duration: 'Until dispelled' }
-} as const;
-
-export const POWER_LEVEL_GUIDELINES = {
-    1: { duration: 'Hours', impact: '+1/-1, minor condition', example: 'Lucky charm' },
-    2: { duration: 'Days', impact: '+2/-2, advantage/disadvantage', example: 'Battle blessing' },
-    3: { duration: 'Weeks', impact: '+3/-3, resistance/vulnerability', example: 'Champion\'s mantle' },
-    4: { duration: 'Months', impact: '+5/-5, immunity, extra actions', example: 'Avatar\'s grace' },
-    5: { duration: 'Permanent', impact: 'Reality-warping', example: 'Demigod status' }
-} as const;
 
 // Skill to ability mapping for modifier calculation
 export const SKILL_TO_ABILITY: Record<SkillName, AbilityName> = {
