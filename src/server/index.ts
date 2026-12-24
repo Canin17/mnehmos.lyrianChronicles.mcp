@@ -104,6 +104,21 @@ function setupShutdownHandlers(): void {
 }
 
 /**
+ * House-pattern guard for CLI/env numeric knobs (audit A3): a garbage,
+ * zero, or negative value falls back to the default instead of poisoning
+ * the consumer with NaN. Without it, `--max-message-bytes abc` silently
+ * disabled the body-size guard (`total > NaN` is always false) and
+ * `--port abc` crashed listen() with ERR_SOCKET_BAD_PORT blaming the port
+ * range, not the input. Mirrors storage/index.ts, audit.repo.ts,
+ * event-log.repo.ts, world-manager.ts.
+ */
+export function parsePositiveInt(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+/**
  * Builds a fresh McpServer with every tool registered. Cheap (no I/O) —
  * safe to call once for the long-lived stdio/tcp/unix/websocket transports,
  * or per-request for the stateless HTTP transport, which requires a new
@@ -269,7 +284,7 @@ async function main() {
 
   const networkHost = getArgValue('--host') || '127.0.0.1';
   const transportToken = getArgValue('--transport-token') || process.env.RPG_MCP_TRANSPORT_TOKEN;
-  const maxMessageBytes = parseInt(getArgValue('--max-message-bytes') || '1048576', 10);
+  const maxMessageBytes = parsePositiveInt(getArgValue('--max-message-bytes'), 1048576);
 
   if ((transportType === 'tcp' || transportType === 'websocket') &&
     networkHost !== '127.0.0.1' &&
@@ -280,7 +295,7 @@ async function main() {
 
   if (transportType === 'tcp') {
     const { TCPServerTransport } = await import('./transport/tcp.js');
-    const port = getArgValue('--port') ? parseInt(getArgValue('--port')!, 10) : 3000;
+    const port = parsePositiveInt(getArgValue('--port'), 3000);
 
     const server = buildServer(pubsub, auditLogger);
     const transport = new TCPServerTransport(port, {
@@ -312,7 +327,7 @@ async function main() {
     console.error(`RPG MCP Server running on Unix socket ${socketPath}`);
   } else if (transportType === 'websocket') {
     const { WebSocketServerTransport } = await import('./transport/websocket.js');
-    const port = getArgValue('--port') ? parseInt(getArgValue('--port')!, 10) : 3001;
+    const port = parsePositiveInt(getArgValue('--port'), 3001);
 
     const server = buildServer(pubsub, auditLogger);
     const transport = new WebSocketServerTransport(port, {
@@ -324,7 +339,7 @@ async function main() {
     console.error(`RPG MCP Server running on WebSocket ${networkHost}:${port}`);
   } else if (transportType === 'http') {
     const { startHttpServerTransport } = await import('./transport/http.js');
-    const port = getArgValue('--port') ? parseInt(getArgValue('--port')!, 10) : parseInt(process.env.PORT || '3000', 10);
+    const port = parsePositiveInt(getArgValue('--port'), parsePositiveInt(process.env.PORT, 3000));
 
     // '::' binds dual-stack (IPv6 + IPv4). Required for Railway private
     // networking, which is IPv6-only — see transport/http.ts.
