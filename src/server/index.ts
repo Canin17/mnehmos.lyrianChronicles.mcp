@@ -114,7 +114,9 @@ function setupShutdownHandlers(): void {
  */
 let registrationLogged = false;
 
-function buildServer(
+// Exported for the meta-tool audit probe (tests/server/meta-tool-audit.test.ts):
+// the pin exercises the real registration, not a mirrored composition.
+export function buildServer(
   pubsub: PubSub,
   auditLogger: AuditLogger,
   options: { liveNotifications?: boolean } = {}
@@ -130,14 +132,18 @@ function buildServer(
     MetaTools.SEARCH_TOOLS.name,
     MetaTools.SEARCH_TOOLS.description,
     MetaTools.SEARCH_TOOLS.inputSchema.extend({ sessionId: z.string().optional() }).shape,
-    auditLogger.wrapHandler(MetaTools.SEARCH_TOOLS.name, withSession(MetaTools.SEARCH_TOOLS.inputSchema, handleSearchTools))
+    // A3: serializedHandler mirrors the registry loop below — without it the
+    // audit row written in wrapHandler's finally can land inside a concurrent
+    // call's open transaction, and a rolled-back neighbor eats it.
+    serializedHandler(auditLogger.wrapHandler(MetaTools.SEARCH_TOOLS.name, withSession(MetaTools.SEARCH_TOOLS.inputSchema, handleSearchTools)))
   );
 
   server.tool(
     MetaTools.LOAD_TOOL_SCHEMA.name,
     MetaTools.LOAD_TOOL_SCHEMA.description,
     MetaTools.LOAD_TOOL_SCHEMA.inputSchema.extend({ sessionId: z.string().optional() }).shape,
-    auditLogger.wrapHandler(MetaTools.LOAD_TOOL_SCHEMA.name, withSession(MetaTools.LOAD_TOOL_SCHEMA.inputSchema, handleLoadToolSchemaMcp))
+    // A3: same as search_tools above.
+    serializedHandler(auditLogger.wrapHandler(MetaTools.LOAD_TOOL_SCHEMA.name, withSession(MetaTools.LOAD_TOOL_SCHEMA.inputSchema, handleLoadToolSchemaMcp)))
   );
 
   const registry = buildConsolidatedRegistry();
