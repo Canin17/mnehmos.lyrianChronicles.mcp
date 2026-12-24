@@ -1819,18 +1819,14 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
         // Load character data for spellcasting validation
         const db = getDb();
         const charRepo = new CharacterRepository(db);
-        let casterChar: Character | null = null;
+        // A5: dead catch removed — findById returns null for a missing row
+        // (character.repo.ts) and never throws for one; the empty catch and
+        // its "Create minimal character for validation" comment described
+        // behavior that never existed. The null check below is the real path.
+        const casterChar: Character | null = charRepo.findById(parsed.actorId);
 
-        try {
-            casterChar = charRepo.findById(parsed.actorId);
-        } catch {
-            // Character might not exist in DB (e.g., test setup)
-            // Create minimal character for validation
-        }
-
-        // If no character record, create minimal one from participant data
+        // No character record: spell slots and class cannot be validated.
         if (!casterChar) {
-            // This is a fallback - ideally all casters are in the character table
             throw new Error(`Character ${parsed.actorId} not found in database. Spellcasting requires a character record with class and spell slots.`);
         }
 
