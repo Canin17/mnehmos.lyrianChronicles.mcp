@@ -29,14 +29,12 @@ import { z } from 'zod';
  * - `token`      — monster/NPC token art (public monster images)
  */
 export const ModuleAssetKindSchema = z.enum(['handout', 'battle_map', 'scene_art', 'token']);
-export type ModuleAssetKind = z.infer<typeof ModuleAssetKindSchema>;
 
 /**
  * Hard invariant: `player` assets may be posted to the player Discord chat;
  * `gm_only` assets (labeled GM maps, secret reveals) never are.
  */
 export const ModuleAssetAudienceSchema = z.enum(['player', 'gm_only']);
-export type ModuleAssetAudience = z.infer<typeof ModuleAssetAudienceSchema>;
 
 // ============================================================================
 // ASSET

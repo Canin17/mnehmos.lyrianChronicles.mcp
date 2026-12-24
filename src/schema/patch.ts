@@ -7,8 +7,6 @@ export const MapPatchSchema = z.object({
     timestamp: z.string().datetime(),
 });
 
-export type MapPatch = z.infer<typeof MapPatchSchema>;
-
 export const AnnotationSchema = z.object({
     id: z.string(),
     x: z.number(),

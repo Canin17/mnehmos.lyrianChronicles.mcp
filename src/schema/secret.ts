@@ -134,4 +134,3 @@ export const RevealResultSchema = z.object({
 export type RevealCondition = z.infer<typeof RevealConditionSchema>;
 export type Secret = z.infer<typeof SecretSchema>;
 export type GameEvent = z.infer<typeof GameEventSchema>;
-export type RevealResult = z.infer<typeof RevealResultSchema>;

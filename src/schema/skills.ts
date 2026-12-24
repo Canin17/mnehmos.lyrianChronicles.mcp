@@ -208,7 +208,6 @@ export function getAffiliatedSubStat(skillId: LyrianSkillId): LyrianSubStat | un
  * if a phase ever needs every skill materialized.
  */
 export const LyrianSkillsRecordSchema = z.partialRecord(LyrianSkillIdSchema, z.number().int().min(0));
-export type LyrianSkillsRecord = z.infer<typeof LyrianSkillsRecordSchema>;
 
 // ============================================================================
 // EXPERTISE

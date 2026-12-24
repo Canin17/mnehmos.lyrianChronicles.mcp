@@ -130,7 +130,6 @@ export function validateCreationSubStats(stats: LyrianSubStats): LyrianCreationV
  * Lowercase ids match the catalog's ancestry.primaryRace values.
  */
 export const LyrianPrimaryRaceSchema = z.enum(['human', 'demon', 'chimera', 'fae', 'youkai']);
-export type LyrianPrimaryRaceName = z.infer<typeof LyrianPrimaryRaceSchema>;
 
 /**
  * Combat unit tier (rulebook: "characters are divided into three types:

@@ -242,14 +242,6 @@ export const PartyWithMembersSchema = PartySchema.extend({
 
 export type PartyWithMembers = z.infer<typeof PartyWithMembersSchema>;
 
-// NEW: Party position type
-export interface PartyPosition {
-    x: number;
-    y: number;
-    locationName: string;
-    poiId?: string;
-}
-
 // Party context for LLM (optimized structure)
 export const PartyContextSchema = z.object({
     party: z.object({

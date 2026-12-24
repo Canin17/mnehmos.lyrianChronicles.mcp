@@ -8,7 +8,6 @@ export const AgentProviderSchema = z.enum(['openai', 'openrouter']);
 export type AgentProvider = z.infer<typeof AgentProviderSchema>;
 
 export const AgentStatusSchema = z.enum(['active', 'paused', 'retired']);
-export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 
 export const AgentCircuitStateSchema = z.enum(['closed', 'open', 'half_open']);
 export type AgentCircuitState = z.infer<typeof AgentCircuitStateSchema>;

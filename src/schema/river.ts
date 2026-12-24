@@ -20,5 +20,4 @@ export const RiverPathSchema = z.object({
   }
 );
 
-export type RiverPath = z.infer<typeof RiverPathSchema>;
 export type Point = z.infer<typeof PointSchema>;

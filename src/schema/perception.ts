@@ -51,7 +51,6 @@ export const SourceEvidenceSchema = z.object({
     rowId: z.string().describe('Row identifier in the source table'),
     committedAt: z.string().describe('ISO timestamp of when the row was committed'),
 });
-export type SourceEvidence = z.infer<typeof SourceEvidenceSchema>;
 
 // ─────────────────────────────────────────────────────────────────
 // Hazard — something in the room/encounter/scene that could hurt
@@ -63,7 +62,6 @@ export const HazardKindSchema = z.enum([
     'creature',
     'social',
 ]);
-export type HazardKind = z.infer<typeof HazardKindSchema>;
 
 export const HazardSeveritySchema = z.enum([
     'mild',
@@ -71,7 +69,6 @@ export const HazardSeveritySchema = z.enum([
     'severe',
     'lethal',
 ]);
-export type HazardSeverity = z.infer<typeof HazardSeveritySchema>;
 
 export const HazardSchema = z.object({
     id: z.string(),
@@ -120,7 +117,6 @@ export const AttentionalCapacitySchema = z.object({
     max: z.number().int().min(0),
     lastRefilledAt: z.string().optional(),
 });
-export type AttentionalCapacity = z.infer<typeof AttentionalCapacitySchema>;
 
 // ─────────────────────────────────────────────────────────────────
 // Perception assessment — the ledger row
@@ -130,7 +126,6 @@ export const RejectReasonSchema = z.object({
     rule: z.string(),
     explain: z.string(),
 });
-export type RejectReason = z.infer<typeof RejectReasonSchema>;
 
 export const TargetRefSchema = z.discriminatedUnion('kind', [
     z.object({ kind: z.literal('room'), roomId: z.string() }),

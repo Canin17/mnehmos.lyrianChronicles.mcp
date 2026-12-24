@@ -224,25 +224,18 @@ export const LyrianRuntimeCatalogSchema = z.object({
 }).strict();
 
 export type LyrianProvenance = z.infer<typeof LyrianProvenanceSchema>;
-export type LyrianStatBonus = z.infer<typeof LyrianStatBonusSchema>;
-export type LyrianStatBonusChoice = z.infer<typeof LyrianStatBonusChoiceSchema>;
 export type LyrianStatBonuses = z.infer<typeof LyrianStatBonusesSchema>;
 export type LyrianPrimaryRace = z.infer<typeof LyrianPrimaryRaceSchema>;
 export type LyrianAncestry = z.infer<typeof LyrianAncestrySchema>;
-export type LyrianKeywordCategory = z.infer<typeof LyrianKeywordCategorySchema>;
 export type LyrianKeyword = z.infer<typeof LyrianKeywordSchema>;
 export type LyrianKeyAbility = z.infer<typeof LyrianKeyAbilitySchema>;
 export type LyrianAbilityCost = z.infer<typeof LyrianAbilityCostSchema>;
 export type LyrianTrueAbilityFlags = z.infer<typeof LyrianTrueAbilityFlagsSchema>;
 export type LyrianTrueAbility = z.infer<typeof LyrianTrueAbilitySchema>;
-export type LyrianClassProgression = z.infer<typeof LyrianClassProgressionSchema>;
 export type LyrianClass = z.infer<typeof LyrianClassSchema>;
 export type LyrianBreakthrough = z.infer<typeof LyrianBreakthroughSchema>;
 export type LyrianItem = z.infer<typeof LyrianItemSchema>;
-export type LyrianWeaponGroup = z.infer<typeof LyrianWeaponGroupSchema>;
-export type LyrianArmorTypeName = z.infer<typeof LyrianArmorTypeNameSchema>;
 export type LyrianArmorType = z.infer<typeof LyrianArmorTypeSchema>;
-export type LyrianLoreSource = z.infer<typeof LyrianLoreSourceSchema>;
 export type LyrianLoreEntry = z.infer<typeof LyrianLoreEntrySchema>;
 export type LyrianRuntimeCatalog = z.infer<typeof LyrianRuntimeCatalogSchema>;
 
