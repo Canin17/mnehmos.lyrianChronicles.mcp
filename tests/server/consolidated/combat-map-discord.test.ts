@@ -181,6 +181,21 @@ describe('combat_map discord battle map (BM-A3)', () => {
                 expect(CombatMapTool.description).toContain(token);
             }
         });
+
+        it('pins the consumer-guidance prose the engine ships (A4)', () => {
+            // A4: this prose was rewritten five times (4293fed, 9a937ef,
+            // f93f518, c8c1c7d, 4ce4059) without a content pin. Pin the two
+            // consumer-facing instructions: the regen bullet in the tool
+            // description and the prompt-field describe on both background
+            // actions.
+            expect(CombatMapTool.description).toContain('Regenerate the background when players want');
+            for (const action of ['set_background', 'regen_background']) {
+                const schema = CombatMapTool.actionSchemas[action].schema as {
+                    shape: Record<string, { description?: string | undefined }>
+                };
+                expect(schema.shape.prompt?.description).toContain('Do not add grid lines or tokens');
+            }
+        });
     });
 
     describe('discord_map', () => {
@@ -190,6 +205,8 @@ describe('combat_map discord battle map (BM-A3)', () => {
             expect(data.success).toBe(true);
             expect(data.actionType).toBe('discord_map');
             expect(typeof data.message).toBe('string');
+            // A4: the delivery instruction the Discord consumer follows.
+            expect(data.message).toContain('Post the discordBattleMap payload in the COMBAT_MAP_JSON block to Discord');
             expect(result.content[0].text).toContain('<!-- COMBAT_MAP_JSON');
 
             const payload = data.discordBattleMap;
@@ -420,6 +437,8 @@ describe('combat_map discord battle map (BM-A3)', () => {
             expect(regen.discordBattleMap.tokens).toEqual(before.discordBattleMap.tokens);
             expect(regen.discordBattleMap.terrain).toEqual(before.discordBattleMap.terrain);
             expect(mapBackgroundRow(encounterId)).toEqual(bg);
+            // A4: the regen message tells the consumer to post the new background.
+            expect(regen.message).toContain('post it to Discord');
         });
 
         it('carries prompt/biome over and honors a pinned seed', async () => {
