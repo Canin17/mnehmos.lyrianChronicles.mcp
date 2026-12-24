@@ -105,6 +105,13 @@ describe('P3.5 Lyrian character columns migration', () => {
         db.close();
     });
 
+    it('adds no origin column (removed at P12.4: Bastion-era surface)', () => {
+        const db = new Database(':memory:');
+        migrate(db);
+        expect(columnNames(db)).not.toContain('origin');
+        db.close();
+    });
+
     it('upgrades a pre-Lyrian characters table, keeping the legacy row and applying defaults', () => {
         const db = new Database(':memory:');
         createPreLyrianCharacters(db);

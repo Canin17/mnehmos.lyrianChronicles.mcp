@@ -1000,15 +1000,6 @@ function runMigrations(db: Database.Database) {
     db.exec(`ALTER TABLE characters ADD COLUMN alignment TEXT;`);
   }
 
-  // BASTION: origin tracks the soul's source universe + Bastion-arrival data.
-  // The world brief's "almost no one is native" claim is meaningless without
-  // a column to enforce it. JSON-encoded {universe, native, arrivedAt?, arrivedInCohortId?}.
-  const hasOrigin = charColumns.some(col => col.name === 'origin');
-  if (!hasOrigin) {
-    console.error('[Migration] Adding origin column to characters table');
-    db.exec(`ALTER TABLE characters ADD COLUMN origin TEXT;`);
-  }
-
   // Migration: Rename world_x/world_y to local_x/local_y if needed
   const hasWorldX = roomColumns.some(col => col.name === 'world_x');
   const hasWorldY = roomColumns.some(col => col.name === 'world_y');

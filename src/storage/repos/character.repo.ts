@@ -500,7 +500,6 @@ interface CharacterRow {
     languages: string | null;
     background: string | null;
     alignment: string | null;
-    origin: string | null;
     // P3.6: Lyrian Chronicles v0.13.3 columns (src/storage/migrations.ts)
     main_stats_json: string | null;
     sub_stats_json: string | null;
