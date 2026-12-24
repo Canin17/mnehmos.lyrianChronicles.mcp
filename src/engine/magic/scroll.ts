@@ -4,8 +4,11 @@
  *
  * P7.5: Lyrian Chronicles v0.13.3 Talismans & single-use consumables
  * (createTalismanFromCatalog / inspectTalisman / activateTalisman) replace
- * the 5e spell scrolls. The legacy 5e functions below stay as the transitional
- * fallback (scroll_manage legacy actions + tests) until Phase 12.4.
+ * the 5e spell scrolls. The legacy 5e functions below stay as the
+ * transitional fallback (scroll_manage legacy actions + tests).
+ * Kept at P12.4: scroll_manage legacy surface (use/create/identify/
+ * get_dc/get/check) + the engine scroll tests still consume it; retire
+ * with the legacy scroll actions — per-function blockers inline below.
  */
 
 import { randomUUID } from 'crypto';
