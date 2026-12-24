@@ -7,7 +7,7 @@
  * drop_object/grab_ally/aurasense/mount/dismount), stealth (hide/sneak/
  * hunker_down/overwatch/search + Trick Attack), the Escape Map action, the
  * grunt-only Retreat/Stride, and the legacy-alias ripple (shared action names
- * route by encounter ruleset until P12.4).
+ * route by encounter ruleset; Kept at P12.4 for legacy encounters).
  *
  * Canon (rulebook-0.13.3.md §Actions in combat):
  *   Light Attack 1 AP / Heavy 2 AP (4d6 + 2xPower; 5d6 two-handed melee) /
@@ -874,7 +874,7 @@ describe('combat_action Lyrian actions (P6.7)', () => {
     });
 
     // ═══════════════════════════════════════════════════════════════════════
-    // LEGACY ALIAS RIPPLE (shared names route by ruleset until P12.4)
+    // LEGACY ALIAS RIPPLE (shared names route by ruleset; Kept at P12.4)
     // ═══════════════════════════════════════════════════════════════════════
 
     // ═══════════════════════════════════════════════════════════════════════

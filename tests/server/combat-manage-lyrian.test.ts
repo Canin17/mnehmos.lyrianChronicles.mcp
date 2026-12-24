@@ -34,7 +34,7 @@
  *     P6.9 start/end-of-turn ticks across advances (Bleeding/Toxic/Regrowth/
  *     Burning/Hellfire + 2d10+Toughness saves).
  *   - Lyrian encounters reject the 5e death_save/lair_action with guidance;
- *     legacy encounters keep both until P12.4.
+ *     legacy encounters keep both (kept at P12.4).
  */
 import { describe, it, expect, beforeEach } from 'vitest';
 import { handleCombatManage, CombatManageTool } from '../../src/server/consolidated/combat-manage.js';
@@ -739,7 +739,7 @@ describe('combat_manage Lyrian wiring (P6.8b)', () => {
     });
 
     // ═══════════════════════════════════════════════════════════════════════
-    // E. 5e REJECTION + LEGACY FALLBACK (P12.4 transitional)
+    // E. 5e REJECTION + LEGACY FALLBACK (kept at P12.4)
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('death_save/lair_action rejection on Lyrian encounters', () => {

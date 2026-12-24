@@ -56,7 +56,7 @@ const SkillEnum = z.enum([
     'sleight_of_hand', 'stealth', 'survival'
 ]);
 
-// P7.6 — 5e stunt skills (transitional fallback until P12.4). A skill outside
+// P7.6 — 5e stunt skills (kept at P12.4: legacy 5e stunt actors). A skill outside
 // this list that the Lyrian taxonomy accepts routes to the Lyrian path.
 const FIVEE_STUNT_SKILLS = new Set<string>(SkillEnum.options);
 
@@ -66,7 +66,7 @@ const DamageTypeEnum = z.union([
         'thunder', 'poison', 'acid', 'necrotic', 'radiant', 'force', 'psychic'
     ]),
     // P7.6 — Lyrian hierarchical damage types (P2.1). The 5e enum stays as
-    // the transitional fallback until P12.4.
+    // the fallback (kept at P12.4: legacy 5e damage-type strings).
     LyrianDamageTypeSchema
 ]);
 
@@ -170,7 +170,7 @@ const StuntSchema = z.object({
     targetTypes: z.array(z.enum(['character', 'npc'])).optional(),
     narrativeIntent: defaultText('Improvised action')
         .describe('What the character is attempting; defaults to a generic improvised action'),
-    // P7.6 — 5e skills (transitional) unioned with the Lyrian v0.13.3 skill
+    // P7.6 — 5e skills (kept at P12.4: legacy actors) unioned with the Lyrian v0.13.3 skill
     // taxonomy (P3.3). Lyrian skills route the stunt through resolveSkillCheck.
     skill: LyrianStuntSkillSchema,
     dc: z.number().int().min(5).max(35),
@@ -361,7 +361,7 @@ async function handleStunt(args: StuntArgs): Promise<object> {
 
     // P7.6 routing: Lyrian stunting when the actor carries a Lyrian sheet or
     // the declared skill is a Lyrian skill. Legacy 5e actors with 5e skills
-    // keep the transitional path until P12.4.
+    // keep this path (kept at P12.4: actors without Lyrian sheets).
     if (isLyrianStuntActor(actor) || isLyrianOnlyStuntSkill(args.skill)) {
         return resolveLyrianStunt(args, rng, actor, damageTargets);
     }

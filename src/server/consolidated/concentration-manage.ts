@@ -93,7 +93,7 @@ async function handleCheckSave(args: z.infer<typeof CheckSaveSchema>): Promise<o
     // drop a Concentration effect during their turn for 0 AP." Damage never
     // breaks Lyrian Concentration — only dropping it (0 AP), replacing it,
     // or getting Downed does. Legacy 5e characters keep the CON save path
-    // until P12.4.
+    // (kept at P12.4: legacy characters without mainStats).
     if (character.mainStats !== undefined) {
         const concentration = getConcentration(args.characterId, concentrationRepo);
         return {

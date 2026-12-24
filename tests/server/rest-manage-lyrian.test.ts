@@ -430,10 +430,10 @@ describe('rest_manage advance_day — Starvation (P9.2)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// Legacy routing (transitional, kept at P12.4)
+// Legacy routing (kept at P12.4)
 // ---------------------------------------------------------------------------
 
-describe('rest_manage legacy routing (transitional until P12.4)', () => {
+describe('rest_manage legacy routing (kept at P12.4)', () => {
     it('Lyrian short rest rejects with a pointer to the Lyrian actions', async () => {
         const pc = createLyrian();
         for (const action of ['short', 'short_rest']) {

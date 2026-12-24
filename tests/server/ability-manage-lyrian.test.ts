@@ -19,7 +19,7 @@
  *
  * concentration_manage (P7.4 Lyrian): max 1 effect per character, 0 AP drop,
  * NO automatic CON save on damage, "When a character gets Downed, they lose
- * Concentration" — legacy 5e characters keep the CON-save path until P12.4.
+ * Concentration" — legacy 5e characters keep the CON-save path (kept at P12.4).
  *
  * aura_manage (P7.4): Domain "Only one domain area may be active at a location
  * at a time" (a new Domain replaces the previous one there) and Song "A
@@ -427,7 +427,7 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
     });
 
     // ═══════════════════════════════════════════════════════════════════════
-    // Legacy encounters keep the 5e behaviour until P12.4
+    // Legacy encounters keep the 5e behaviour (kept at P12.4)
     // ═══════════════════════════════════════════════════════════════════════
 
     describe('legacy encounters (P12.4 fallback)', () => {

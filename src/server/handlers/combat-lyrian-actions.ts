@@ -127,8 +127,8 @@ export const LYRIAN_ONLY_ACTIONS: readonly string[] = [
 
 /**
  * Action names shared with the legacy 5e tool surface. They route to the
- * Lyrian executor ONLY on a Lyrian encounter; legacy encounters keep the 5e
- * behaviour until P12.4 (move/disengage stay inside handleExecuteCombatAction,
+ * Lyrian executor ONLY on a Lyrian encounter; Kept at P12.4: legacy encounters
+ * keep the 5e behaviour (move/disengage stay inside handleExecuteCombatAction,
  * dodge/prepare/retreat keep their synthetic/alias behaviour in the tool).
  * AF-01: plain 'attack' joins the family — a Lyrian encounter resolves it
  * through the P6.5 attack pipeline (light by default) instead of the 5e

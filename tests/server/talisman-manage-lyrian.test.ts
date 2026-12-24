@@ -14,8 +14,8 @@
  *     (all-or-nothing — an insufficient pool consumes nothing), executes
  *     WITHOUT 5e spell slots / class lists / Arcana checks, and consumes the
  *     single-use talisman from inventory.
- *   - Transitional fallback: the legacy 5e actions keep working until P12.4
- *     (legacy 'use' on a talisman item stays on the scroll path).
+ *   - Legacy fallback: the legacy 5e actions keep working (kept at P12.4:
+ *     legacy 'use' on a talisman item stays on the scroll path).
  *
  * Canon: rulebook-0.13.3.md + config/lyrian-v0.13.3-runtime.json items
  * (type 'Talisman' — locking-seal: activationCost '4 AP', burden 1, cost 500).
@@ -370,12 +370,12 @@ describe('P7.5 — Lyrian Talismans (scroll_manage)', () => {
             expect(parsed._fuzzyMatch).toBeDefined();
         });
 
-        it('leaves the legacy 5e use action on the scroll path until P12.4', async () => {
+        it('leaves the legacy 5e use action on the scroll path (kept at P12.4)', async () => {
             const itemId = await createCatalogTalisman();
             inventoryRepo.addItem(characterId, itemId, 1);
 
             // Legacy 'use' is the 5e scroll path: a talisman item is not a
-            // scroll, so it fails as invalid_scroll (transitional fallback).
+            // scroll, so it fails as invalid_scroll (kept at P12.4).
             const parsed = await act({
                 action: 'use',
                 characterId,

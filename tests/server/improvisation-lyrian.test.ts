@@ -13,7 +13,7 @@
  * - Conditions (P6.8): the 31-id Lyrian catalog.
  * - Injuries (P6.8): the canonical 1d10 injury table.
  *
- * The 5e stunt path stays as the transitional fallback until P12.4 — the
+ * The 5e stunt path stays as the fallback (kept at P12.4: legacy 5e actors) — the
  * legacy improvisation-manage tests must keep passing untouched.
  */
 
@@ -113,7 +113,7 @@ describe('improvisation_manage — Lyrian stunting (P7.6)', () => {
             updatedAt: now
         } as any);
 
-        // Legacy 5e actor (transitional fallback must keep working).
+        // Legacy 5e actor (kept at P12.4: must keep working).
         characterRepo.create({
             id: LEGACY_ID,
             name: 'Legacy Actor',

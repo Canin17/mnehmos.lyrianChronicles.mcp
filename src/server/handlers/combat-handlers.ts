@@ -689,7 +689,7 @@ Examples:
             // P6.7: the Lyrian actions join the legacy 5e set. Shared names
             // (attack/move/disengage/dodge/prepare/retreat) route to the
             // Lyrian executor ONLY on a Lyrian encounter — legacy encounters
-            // keep the 5e behaviour until P12.4.
+            // keep the 5e behaviour (kept at P12.4).
             action: z.enum([
                 'attack', 'heal', 'move', 'disengage', 'cast_spell',
                 // P7.4: Lyrian ability use (cast_spell is the tool alias).
@@ -1371,7 +1371,7 @@ export async function handleExecuteCombatAction(args: unknown, ctx: SessionConte
     // P6.7: Lyrian actions route to the Lyrian executor. Lyrian-only actions
     // always route; the shared names (attack/move/disengage/dodge/prepare/
     // retreat) route only on a Lyrian encounter — legacy encounters keep the
-    // 5e behaviour until P12.4.
+    // 5e behaviour (kept at P12.4).
     if (isLyrianRoutedAction(parsed.action, engine.getState()?.ruleset)) {
         const lyrian = executeLyrianCombatAction(engine, parsed);
         lyrianReport = lyrian.report;

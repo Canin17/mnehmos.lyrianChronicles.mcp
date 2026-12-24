@@ -135,7 +135,7 @@ export const StuntResultSchema = z.object({
 // ============================================================================
 
 /**
- * Stunt skill ids: the 5e skill list (transitional fallback until P12.4)
+ * Stunt skill ids: the 5e skill list (kept at P12.4: legacy 5e stunt actors)
  * unioned with the Lyrian v0.13.3 skill taxonomy (P3.3 — main, artisan and
  * gathering skills). The Lyrian stunt path validates against this union.
  */

@@ -282,7 +282,7 @@ const definitions: Record<CombatAction, ActionDefinition> = {
             if (!ctx) throw new Error('No session context');
             // P7.4: on a Lyrian encounter cast_spell IS use_ability — the spell
             // name is the ability query (Lyrian catalog, P7.1-P7.3 pipeline).
-            // Legacy encounters keep the 5e spell path until P12.4.
+            // Legacy encounters keep the 5e spell path (kept at P12.4).
             if (getEncounterRuleset(params.encounterId, ctx.sessionId) === 'lyrian') {
                 const result = await handleExecuteCombatAction({
                     encounterId: params.encounterId,
@@ -391,7 +391,7 @@ const definitions: Record<CombatAction, ActionDefinition> = {
             if (!ctx) throw new Error('No session context');
             // P6.7: on a Lyrian encounter Dodge is the 1 RP reaction
             // (0 RP while Defend is active). Legacy encounters keep the 5e
-            // action (transitional until P12.4).
+            // action (kept at P12.4).
             if (getEncounterRuleset(params.encounterId, ctx.sessionId) === 'lyrian') {
                 const result = await handleExecuteCombatAction({
                     encounterId: params.encounterId,
@@ -450,7 +450,7 @@ const definitions: Record<CombatAction, ActionDefinition> = {
     // ── P6.7: ruleset-shared Lyrian actions ─────────────────────────────────
     // 'prepare' and 'retreat' were legacy aliases (ready / disengage). They
     // are now first-class Lyrian actions; on a LEGACY encounter the alias
-    // behaviour is preserved until P12.4.
+    // behaviour is preserved (kept at P12.4).
     prepare: {
         schema: z.object({
             action: z.literal('prepare'),
@@ -467,7 +467,7 @@ const definitions: Record<CombatAction, ActionDefinition> = {
                 const result = await handleExecuteCombatAction({ ...params }, ctx);
                 return extractResultData(result, 'prepare');
             }
-            // Legacy 5e: Prepare WAS the Ready action (transitional until P12.4).
+            // Legacy 5e: Prepare WAS the Ready action (kept at P12.4).
             const readied = (params.readiedAction as string | undefined)
                 ?? (params.description as string | undefined) ?? '';
             const trigger = (params.trigger as string | undefined) ?? '';

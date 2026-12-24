@@ -219,7 +219,7 @@ export function checkAutomaticConcentrationBreak(
     // Lyrian characters carry mainStats (ADR-006); damage never breaks
     // Lyrian Concentration automatically — Downed (0 HP) is the loss.
     // The 5e death/incapacitated path below stays for legacy characters
-    // until P12.4.
+    // (kept at P12.4: legacy characters without mainStats).
     if (character.mainStats !== undefined) {
         if (character.hp <= 0) {
             return breakConcentration(

@@ -8,7 +8,7 @@
  * conclusion actions, deaths/stabilization, 1d10 injury table, loot, EXP)
  * and the Lyrian condition surface (`apply_condition` / `remove_condition`
  * / `clear_burning`). Lyrian encounters reject the 5e death_save/lair_action
- * with guiding errors (transitional fallback on legacy until P12.4).
+ * with guiding errors (kept at P12.4: legacy encounters run the 5e path).
  */
 
 import { z } from 'zod';
