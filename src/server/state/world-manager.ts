@@ -91,7 +91,15 @@ export class WorldManager {
     }
 
     delete(id: string): boolean {
-        return this.worlds.delete(this.key(id));
+        const key = this.key(id);
+        const world = this.worlds.get(key);
+        const deleted = this.worlds.delete(key);
+        // A2: mirror create()'s undo — a rolled-back delete must not leave
+        // the cache entry gone while the DB row lives.
+        if (world) {
+            onRollback(() => { this.worlds.set(key, world); }, `world:${this.managerId}:${key}`);
+        }
+        return deleted;
     }
 
     /** Ids of the cached worlds belonging to the current campaign. */
