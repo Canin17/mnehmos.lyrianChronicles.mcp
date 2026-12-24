@@ -919,6 +919,29 @@ describe('BM-A6: multi-square footprints in the viewport', () => {
     });
 });
 
+describe('BM-A6: unpositioned tokens in the viewport', () => {
+    it('counts an unpositioned token at its (0,0) anchor — the viewport never clips it', () => {
+        // The tokens array anchors position-less participants at (0,0) and
+        // the renderer clips off-canvas tokens, yet collectPoints skipped
+        // them — a distant positioned pair could pull the tight viewport
+        // away from the origin. The neighbor token keeps the span at the
+        // 8-cell floor so the origin is the ONLY extender.
+        const state = battleState([
+            participant('ghost', 'Unpositioned'),
+            participant('pc', 'Kinu', { position: { x: 20, y: 20 } }),
+            participant('ally', 'Ally', { position: { x: 21, y: 20 } }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        expect(payload.grid.minX).toBeLessThanOrEqual(0);
+        expect(payload.grid.minY).toBeLessThanOrEqual(0);
+        // Semantics preserved: the unpositioned token still renders at
+        // (0,0) in the tokens array (the legend lists it either way).
+        const ghost = tokenById(payload, 'ghost');
+        expect(ghost.x).toBe(0);
+        expect(ghost.y).toBe(0);
+    });
+});
+
 describe('BM-A6: centerViewport', () => {
     it('centers small content instead of pinning it to the top-left corner', () => {
         const state = battleState([participant('a', 'Kinu', { position: { x: 50, y: 50 } })]);

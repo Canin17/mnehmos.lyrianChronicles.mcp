@@ -54,7 +54,8 @@
  *   tokens array's spoiler-safe set: concealed enemies + LAIR omitted) —
  *   the BM-B6 mini-token turn strip source.
  * - BM-A6 token sizing + grid centering: collectPoints counts each
- *   token's FULL sizeSquares footprint (large..gargantuan never clip);
+ *   token's FULL sizeSquares footprint (large..gargantuan never clip),
+ *   unpositioned tokens at their (0,0) anchor included;
  *   `options.centerViewport` (default false; the player-facing combat_map
  *   views pass true) centers sub-8 content in the viewport instead of
  *   pinning it top-left; the payload carries the `tokenLayout` contract +
@@ -504,21 +505,23 @@ function inViewport(coord: Coord, grid: DiscordBattleMapGrid): boolean {
     );
 }
 
-/** Every map-relevant point: positioned tokens, terrain cells, props. */
+/** Every map-relevant point: tokens, terrain cells, props. */
 function collectPoints(state: DiscordBattleMapState): Coord[] {
     const points: Coord[] = [];
     for (const participant of state.participants) {
-        if (participant.position) {
-            points.push({ x: participant.position.x, y: participant.position.y });
-            // BM-A6: multi-square footprints (large 2x2 .. gargantuan 4x4)
-            // must never clip — the bottom-right footprint cell counts too
-            // (size 1 pushes a duplicate point: harmless to min/max).
-            const size = SIZE_SQUARES[participant.size ?? 'medium'];
-            points.push({
-                x: participant.position.x + size - 1,
-                y: participant.position.y + size - 1,
-            });
-        }
+        // Unpositioned tokens anchor at (0,0) exactly like the tokens array
+        // does (the x/y ?? 0 fallbacks), so the viewport must count them —
+        // otherwise the renderer clips them off-canvas.
+        const anchor = participant.position ?? { x: 0, y: 0 };
+        points.push({ x: anchor.x, y: anchor.y });
+        // BM-A6: multi-square footprints (large 2x2 .. gargantuan 4x4)
+        // must never clip — the bottom-right footprint cell counts too
+        // (size 1 pushes a duplicate point: harmless to min/max).
+        const size = SIZE_SQUARES[participant.size ?? 'medium'];
+        points.push({
+            x: anchor.x + size - 1,
+            y: anchor.y + size - 1,
+        });
     }
     const terrain = state.terrain;
     if (terrain) {
