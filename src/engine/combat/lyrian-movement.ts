@@ -88,7 +88,9 @@
  *   - Legacy 5e cover values (`half`/`three_quarter`) still appear in old map
  *     fixtures, so they are normalized as transitional aliases: `half` →
  *     `low` (waist-high), `three_quarter` → `high` (arrow slit — the Lyrian
- *     high-cover canon example, L684). Remove in Phase 12.4.
+ *     high-cover canon example, L684). Kept at P12.4: normalizeLyrianCoverTier
+ *     consumes the aliases and combat-lyrian-actions.ts routes cover checks
+ *     through it.
  */
 
 import { halve } from '../lyrian/rules-math.js';
@@ -174,7 +176,9 @@ export const LYRIAN_COVER_BONUS: Record<LyrianCoverTier, LyrianCoverBonus> = {
 };
 
 /**
- * Transitional legacy 5e cover aliases (remove in Phase 12.4). Old map fixtures
+ * Transitional legacy 5e cover aliases (kept at P12.4: normalizeLyrianCoverTier
+ * consumes them and combat-lyrian-actions.ts cover resolution routes through
+ * it; PropCoverTierSchema still declares the aliases). Old map fixtures
  * still carry `half`/`three_quarter`; `half` (waist-high) normalizes to Lyrian
  * `low`, and `three_quarter` (arrow slit — the Lyrian high-cover canon example,
  * L684) normalizes to `high`.

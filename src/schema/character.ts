@@ -397,8 +397,10 @@ export const CharacterSchema = z.object({
     currency: CurrencySchema.optional().prefault({})
         .describe('Character currency in Clim (Lyrian Chronicles)'),
 
-    // Background and alignment — accepted previously but silently dropped on
-    // persistence (no migration column). See docs/bastion/05-world-brief-vs-tool-surface.md.
+    // Background and alignment — accepted by the schema but historically
+    // dropped on persistence (no migration column) until the background/
+    // alignment columns landed (storage/migrations.ts). The Bastion
+    // world-brief-vs-tool-surface doc that recorded this was deleted in P1.13.
     background: z.string().optional()
         .describe('Character background (e.g. "Soldier", "Charlatan", "Folk Hero")'),
     alignment: z.string().optional()

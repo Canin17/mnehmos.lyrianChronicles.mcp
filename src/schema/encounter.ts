@@ -483,7 +483,8 @@ export type LyrianCoverTier = z.infer<typeof LyrianCoverTierSchema>;
  * Cover values accepted on props: the Lyrian tiers plus the transitional
  * legacy 5e aliases (`half`/`three_quarter`) that old map fixtures still
  * carry — normalized by lyrian-movement.ts (half → low, three_quarter →
- * high). Remove the aliases in Phase 12.4.
+ * high). Kept at P12.4: normalizeLyrianCoverTier + combat-lyrian-actions.ts
+ * still consume the aliases.
  */
 export const PropCoverTierSchema = z.enum([
     'none', 'low', 'high', 'full', 'half', 'three_quarter'

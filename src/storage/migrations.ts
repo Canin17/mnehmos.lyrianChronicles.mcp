@@ -987,8 +987,8 @@ function runMigrations(db: Database.Database) {
   }
 
   // BASTION: background + alignment were accepted by Zod but had no columns —
-  // silently dropped on persistence. Add them. See
-  // docs/bastion/05-world-brief-vs-tool-surface.md.
+  // silently dropped on persistence. Add them. (The Bastion
+  // world-brief-vs-tool-surface doc that recorded this was deleted in P1.13.)
   const hasBackground = charColumns.some(col => col.name === 'background');
   if (!hasBackground) {
     console.error('[Migration] Adding background column to characters table');
