@@ -3,6 +3,7 @@ import { RegionRepository } from '../../storage/repos/region.repo.js';
 import { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
 import { ConflictResolver } from './conflict-resolver.js';
 import { Nation } from '../../schema/nation.js';
+import { roundDown } from '../lyrian/rules-math.js';
 
 export class TurnProcessor {
     constructor(
@@ -27,9 +28,13 @@ export class TurnProcessor {
 
     private processEconomy(nations: Nation[]): void {
         for (const nation of nations) {
-            // Simple GDP growth: 1% per turn base + resources
-            // const growthRate = 1.01;
-            // const newGdp = nation.gdp * growthRate; // TODO(low): Persist GDP update
+            // Simple GDP growth: 1% per turn base + resources. Always round
+            // down ("Always round down", RB L23; rules-math.roundDown) and
+            // PERSIST it — the old code computed the growth and dropped it.
+            const growthRate = 1.01;
+            const newGdp = roundDown(nation.gdp * growthRate);
+            this.nationRepo.updateGdp(nation.id, newGdp);
+            nation.gdp = newGdp; // Update local state (same-turn conflicts see the grown economy)
 
             // Resource production based on owned regions (simplified for now)
             const newResources = {

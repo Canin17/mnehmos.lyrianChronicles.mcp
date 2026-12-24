@@ -183,9 +183,19 @@ export function resolveSpell(
                     // Saving throw spell
                     result.saveDC = spellSaveDC;
 
-                    // Roll save (or use provided mock)
+                    // Roll save (or use provided mock).
+                    // TODO(high, 5e residue): bare d20 save — resolveSpell has
+                    // no target character in scope. The cast_spell handler
+                    // re-resolves the save PER TARGET with the target's ability
+                    // modifier and overwrites this generic result
+                    // (combat-handlers.ts "Roll saving throw if spell requires
+                    // it"). Lyrian saves differ anyway: 2d10+Toughness
+                    // (RB L92 "Save bonus: Is equal to your toughness", L172),
+                    // resolved by ability-resolver's resolveLyrianSave (P7.3).
+                    // Upgrade when resolveSpell takes the target participant
+                    // (or a Lyrian spell-like surface needs saves).
                     const saveRoll = options.targetSaveRoll ?? (Math.floor(random() * 20) + 1);
-                    const saveTotal = saveRoll; // TODO(high): Add target's save modifier
+                    const saveTotal = saveRoll;
 
                     if (saveTotal >= spellSaveDC) {
                         result.saveResult = 'passed';
@@ -292,7 +302,15 @@ export function resolveSpell(
             }
 
             case 'summon': {
-                // TODO(high): Implement summoning
+                // TODO(high, 5e residue): 5e conjuration summon stub — no spell
+                // data uses it (spell-database has zero summon effects) and the
+                // rulebook never says "summon". Lyrian summoning is an ABILITY
+                // mechanic, already implemented at that layer: the 'summon'
+                // keyword (exclusivity — "You can only have 2 summons active at
+                // the same time", keywords.json) gated by ability-validator's
+                // SUMMON_LIMIT (P7.2), riding 34 true abilities (Summoner /
+                // Animal Summoner classes). Upgrade only if a spell-like surface
+                // ever needs summon effects.
                 result.success = true;
                 break;
             }

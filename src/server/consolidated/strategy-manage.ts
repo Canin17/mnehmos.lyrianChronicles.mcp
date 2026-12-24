@@ -8,9 +8,10 @@ import { createActionRouter, ActionDefinition, McpResponse } from '../../utils/a
 import { SessionContext } from '../types.js';
 import { RichFormatter } from '../utils/formatter.js';
 import { getDb } from '../../storage/index.js';
-import { NationRepository } from '../../storage/repos/nation.repo.js';
 import { DiplomacyRepository } from '../../storage/repos/diplomacy.repo.js';
+import { NationRepository } from '../../storage/repos/nation.repo.js';
 import { RegionRepository } from '../../storage/repos/region.repo.js';
+import { TurnStateRepository } from '../../storage/repos/turn-state.repo.js';
 import { NationManager } from '../../engine/strategy/nation-manager.js';
 import { DiplomacyEngine } from '../../engine/strategy/diplomacy-engine.js';
 import { ConflictResolver } from '../../engine/strategy/conflict-resolver.js';
@@ -191,8 +192,7 @@ async function handleGetState(args: z.infer<typeof GetStateSchema>): Promise<obj
 }
 
 async function handleProposeAlliance(args: z.infer<typeof ProposeAllianceSchema>): Promise<object> {
-    const { nationRepo, diplomacyRepo } = getRepos();
-    const diplomacyEngine = new DiplomacyEngine(diplomacyRepo, nationRepo);
+    const { nationRepo, diplomacyRepo, db } = getRepos();
 
     const fromNation = nationRepo.findById(args.fromNationId);
     const toNation = nationRepo.findById(args.toNationId);
@@ -204,6 +204,12 @@ async function handleProposeAlliance(args: z.infer<typeof ProposeAllianceSchema>
             message: 'One or both nations not found'
         };
     }
+
+    // Alliance events belong to the world's current turn when turn state is
+    // initialized — getEventsByWorld/poll_results filter by turn_number
+    // (see DiplomacyEngine's turnNumber). No turn state -> 0, as before.
+    const turnState = new TurnStateRepository(db).findByWorldId(fromNation.worldId);
+    const diplomacyEngine = new DiplomacyEngine(diplomacyRepo, nationRepo, turnState?.currentTurn ?? 0);
 
     const result = diplomacyEngine.proposeAlliance(args.fromNationId, args.toNationId);
 

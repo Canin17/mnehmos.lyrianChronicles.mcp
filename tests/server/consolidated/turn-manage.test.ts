@@ -629,4 +629,41 @@ describe('turn_manage consolidated tool', () => {
             expect(text).toContain('<!-- TURN_MANAGE_JSON');
         });
     });
+
+    describe('turn-resolution event threading', () => {
+        it('tags diplomatic events from turn resolution with the resolved turn number', async () => {
+            await handleTurnManage({ action: 'init', worldId: testWorldId }, ctx);
+
+            // Alpha pushes opinion above the acceptance threshold (Beta's
+            // paranoia 60 -> 50 + 30 = 80) and proposes; both actions
+            // resolve in submission order inside the mark_ready transaction.
+            await handleTurnManage({
+                action: 'submit_actions',
+                worldId: testWorldId,
+                nationId: testNationId,
+                actions: [
+                    { type: 'adjust_relations', toNationId: testNation2Id, opinionDelta: 90 },
+                    { type: 'propose_alliance', toNationId: testNation2Id }
+                ]
+            }, ctx);
+
+            // Both nations ready -> the turn resolves (currentTurn 1 -> 2).
+            await handleTurnManage({ action: 'mark_ready', worldId: testWorldId, nationId: testNationId }, ctx);
+            const readyResult = await handleTurnManage({ action: 'mark_ready', worldId: testWorldId, nationId: testNation2Id }, ctx);
+            expect(parseResult(readyResult).allReady).toBe(true);
+
+            // The ALLIANCE_FORMED event must be attributable to turn 1 —
+            // the old hardcoded turnNumber 0 made it invisible to the
+            // per-turn poll query (getEventsByWorld filters turn_number).
+            const data = parseResult(await handleTurnManage({
+                action: 'poll_results',
+                worldId: testWorldId,
+                turnNumber: 1
+            }, ctx));
+            expect(data.resolved).toBe(true);
+            expect(data.eventsCount).toBe(1);
+            expect(data.events[0].eventType).toBe('ALLIANCE_FORMED');
+            expect(data.events[0].turnNumber).toBe(1);
+        });
+    });
 });

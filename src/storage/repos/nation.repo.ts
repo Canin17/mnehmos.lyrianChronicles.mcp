@@ -53,6 +53,14 @@ export class NationRepository {
         stmt.run(JSON.stringify(resources), new Date().toISOString(), nationId);
     }
 
+    updateGdp(nationId: string, gdp: number): void {
+        this.db.prepare(`
+      UPDATE nations 
+      SET gdp = ?, updated_at = ?
+      WHERE id = ?
+    `).run(gdp, new Date().toISOString(), nationId);
+    }
+
     updatePublicIntent(nationId: string, publicIntent: string): void {
         this.db.prepare(`
             UPDATE nations

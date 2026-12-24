@@ -114,8 +114,16 @@ export function rollArcanaCheck(
     // Calculate Intelligence modifier
     const intModifier = Math.floor(((character.stats?.int ?? 0) - 10) / 2);
 
-    // For now, assume no proficiency bonus
-    // TODO(medium): Add proficiency tracking to character schema
+    // For now, assume no proficiency bonus.
+    // TODO(medium, 5e residue): no scalar proficiency bonus exists in Lyrian —
+    // proficiency is a weapon/armor GATE ("To use a weapon or armor, you are
+    // required to be proficient in it", RB L1172-1178), and Lyrian characters
+    // use skills/expertises (schema/skills.ts), not 5e proficiencies (the
+    // character.ts proficiency fields are @deprecated). The 5e PB is computed
+    // on the fly from level where needed (combat-handlers.ts attack
+    // auto-calc), never stored. This whole check is @deprecated — Lyrian
+    // Talismans (P7.5) need none. Upgrade only if a Lyrian check surface
+    // reintroduces a scalar bonus.
     const proficiencyBonus = 0;
 
     const modifier = intModifier + proficiencyBonus;

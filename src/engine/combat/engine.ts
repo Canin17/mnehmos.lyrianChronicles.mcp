@@ -1,4 +1,4 @@
-import { CombatRNG, CheckResult } from './rng.js';
+import { CombatRNG, CheckResult, DamageResult } from './rng.js';
 import { Condition, ConditionType, DurationType, Ability, CONDITION_EFFECTS } from './conditions.js';
 
 import {
@@ -1315,9 +1315,10 @@ export class CombatEngine {
         // Calculate base damage from number or string
         let baseDamageVal = 0;
         let damageBreakdownStr = '';
+        let dmgResult: DamageResult | undefined;
 
         if (typeof damage === 'string') {
-            const dmgResult = this.rng.rollDamageDetailed(damage);
+            dmgResult = this.rng.rollDamageDetailed(damage);
             // A penalty can take a roll to zero, never below: damage does not heal.
             baseDamageVal = Math.max(0, dmgResult.total);
             damageBreakdownStr = ` (${dmgResult.rolls.join('+')}${dmgResult.modifier >= 0 ? '+' + dmgResult.modifier : dmgResult.modifier})`;
@@ -1326,10 +1327,23 @@ export class CombatEngine {
         }
 
         if (attackRoll.isHit) {
-            // Critical Hit: Double the dice (approx. double the value for now if passing number)
-            // If string was passed, we ideally double the DICE, but for now double the total is consistent with current impl.
-            // TODO(medium): Implement proper crit rules (double dice) using rollDamageDetailed
-            const finalBaseDamage = attackRoll.isCrit ? baseDamageVal * 2 : baseDamageVal;
+            let finalBaseDamage = baseDamageVal;
+            if (attackRoll.isCrit) {
+                // 5e criticals double the DICE; flat modifiers apply once.
+                // Lyrian canon differs — "A critical hit deals maximum damage
+                // instead of rolling for the damage done" (RB L656-662) — and
+                // the Lyrian attack pipeline (lyrian-attack-resolver.ts, P6.5)
+                // owns that rule; this legacy 5e path keeps the 5e rule.
+                if (typeof damage === 'string' && dmgResult) {
+                    const critDice = this.rng.rollDamageDetailed(damage);
+                    finalBaseDamage = Math.max(0, dmgResult.diceTotal + critDice.diceTotal + dmgResult.modifier);
+                    damageBreakdownStr += ` ⭐crit: ${critDice.rolls.join('+')} (dice doubled)`;
+                } else {
+                    // shortcut: bare-number damage carries no dice to double —
+                    // double the total; upgrade if legacy attacks always carry notation.
+                    finalBaseDamage = baseDamageVal * 2;
+                }
+            }
             
             // HIGH-002: Apply resistance/vulnerability/immunity
             const modResult = this.calculateDamageWithModifiers(finalBaseDamage, damageType, target);
@@ -2429,15 +2443,22 @@ export class CombatEngine {
         const targetAC = target.ac
             ?? 10 + (target.initiativeBonus > 0 ? Math.floor(target.initiativeBonus / 2) : 0);
 
-        // Fixed damage for opportunity attacks: 1d6 + 2
-        const baseDamage = this.rng.roll('1d6') + 2;
+        // Fixed damage for opportunity attacks: 1d6 + 2. Rolled via
+        // rollDamageDetailed so a critical can double the DICE (same RNG
+        // consumption as roll('1d6') — one d6 either way).
+        const oppDice = this.rng.rollDamageDetailed('1d6');
+        const baseDamage = oppDice.diceTotal + 2;
 
         const hpBefore = target.hp;
         const attackRoll = this.rng.checkDegreeDetailed(attackBonus, targetAC);
 
         let damageDealt = 0;
         if (attackRoll.isHit) {
-            damageDealt = attackRoll.isCrit ? baseDamage * 2 : baseDamage;
+            // 5e crit doubles the dice, modifiers once (see executeAttack;
+            // the Lyrian max-damage crit rule lives in lyrian-attack-resolver).
+            damageDealt = attackRoll.isCrit
+                ? Math.max(0, oppDice.diceTotal + this.rng.rollDamageDetailed('1d6').diceTotal + 2)
+                : baseDamage;
             target.hp = Math.max(0, target.hp - damageDealt);
         }
 

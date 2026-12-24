@@ -4,7 +4,16 @@ import { NationRepository } from '../../storage/repos/nation.repo.js';
 export class DiplomacyEngine {
     constructor(
         private diplomacyRepo: DiplomacyRepository,
-        private nationRepo: NationRepository
+        private nationRepo: NationRepository,
+        /**
+         * The turn being resolved, when the caller resolves a turn (e.g.
+         * turn-manage's resolveQueuedActions). Diplomacy events logged during
+         * resolution must carry it: getEventsByWorld(worldId, turn) and
+         * poll_results filter by turn_number, so a hardcoded 0 made every
+         * alliance/message event invisible to the per-turn queries. Ad-hoc
+         * callers with no turn context default to 0.
+         */
+        private turnNumber: number = 0
     ) { }
 
     proposeAlliance(fromNationId: string, toNationId: string): { success: boolean; reason?: string } {
@@ -105,7 +114,7 @@ export class DiplomacyEngine {
 
         this.diplomacyRepo.logEvent({
             worldId: nation.worldId,
-            turnNumber: 0, // TODO(low): Get from TurnProcessor
+            turnNumber: this.turnNumber,
             eventType: type,
             involvedNations: involved,
             details,

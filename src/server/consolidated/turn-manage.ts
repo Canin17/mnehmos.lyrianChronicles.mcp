@@ -209,7 +209,7 @@ function resolveQueuedActions(
     repos: ReturnType<typeof getRepos>
 ): string[] {
     const queued = repos.turnActionRepo.findPending(worldId, turnNumber);
-    const diplomacyEngine = new DiplomacyEngine(repos.diplomacyRepo, repos.nationRepo);
+    const diplomacyEngine = new DiplomacyEngine(repos.diplomacyRepo, repos.nationRepo, turnNumber);
     const processed: string[] = [];
 
     for (const batch of queued) {

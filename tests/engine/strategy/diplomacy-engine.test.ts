@@ -37,4 +37,19 @@ describe('DiplomacyEngine', () => {
         expect(result.success).toBe(false);
         expect(mockDiplomacyRepo.upsertRelation).not.toHaveBeenCalled();
     });
+
+    it('stamps diplomatic events with the turn number the caller threads in', () => {
+        // turn-manage's resolveQueuedActions resolves the turn's queued
+        // diplomacy inside the mark_ready transaction; without the turn
+        // number these events land on 0 and never surface in
+        // getEventsByWorld(worldId, turn) / poll_results.
+        mockNationRepo.findById.mockReturnValue({ id: 'nation', paranoia: 20, worldId: 'world-1' });
+        const timedEngine = new DiplomacyEngine(mockDiplomacyRepo, mockNationRepo, 7);
+
+        timedEngine.breakAlliance('n1', 'n2');
+
+        const event = mockDiplomacyRepo.logEvent.mock.calls[0][0];
+        expect(event.eventType).toBe('ALLIANCE_BROKEN');
+        expect(event.turnNumber).toBe(7);
+    });
 });

@@ -62,6 +62,7 @@ describe('turn processing', () => {
             findByWorldId: vi.fn(() => Object.values(nations)),
             findById: vi.fn((id: string) => nations[id] ?? null),
             updateResources: vi.fn(),
+            updateGdp: vi.fn(),
         };
         const diplomacyRepo = { getClaimsByRegion: vi.fn(() => claims), logEvent: vi.fn() };
         const resolver = new ConflictResolver();
