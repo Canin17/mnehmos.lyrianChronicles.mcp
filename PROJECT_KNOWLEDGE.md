@@ -9,7 +9,7 @@
 | **Project Type** | MCP Server |
 | **Status** | Active (Alpha) |
 | **Tool Count** | 42 (37 consolidated + 5 meta/event) |
-| **Tests** | 5815 passing, 6 skipped |
+| **Tests** | 5836 passing, 2 skipped |
 | **Last Updated** | 2026-12-23 |
 
 ## Overview
@@ -322,7 +322,7 @@ const encounter = await spawn_manage({
 | Package | Version | Purpose |
 |---------|---------|---------|
 | typescript | ^5.9.3 | TypeScript compiler with strict mode enabled |
-| vitest | ^1.6.1 | Test framework (5815 passing tests, 6 skipped) |
+| vitest | ^1.6.1 | Test framework (5836 passing tests, 2 skipped) |
 | @types/node | ^24.10.1 | Node.js type definitions |
 | @types/better-sqlite3 | ^7.6.13 | SQLite type definitions |
 | @types/ws | ^8.5.10 | WebSocket type definitions |
@@ -367,7 +367,7 @@ npm install
 # Build TypeScript
 npm run build
 
-# Run tests (5815 tests should pass)
+# Run tests (5836 tests should pass)
 npm test
 ```
 
@@ -488,7 +488,7 @@ Implemented 2026-12-23 (audit backlog): crit dice-doubling via `rollDamageDetail
 
 | Metric | Status |
 |--------|--------|
-| Tests | 5815 passing, 6 skipped across 286 test files |
+| Tests | 5836 passing, 2 skipped across 288 test files |
 | Type Safety | TypeScript strict mode, near-zero `any` in consolidated tools |
 | Validation | Zod runtime validation on all tool inputs |
 | Documentation | JSDoc on public APIs, white paper, ADR docs |
@@ -608,7 +608,7 @@ mnehmos.rpg.mcp/
 │       ├── fuzzy-enum.ts             # Levenshtein distance fuzzy matching
 │       ├── schema-shorthand.ts       # Zod schema construction helpers
 │       └── logger.ts                 # Logging utility
-├── tests/                            # 286 test files, 5815 tests
+├── tests/                            # 288 test files, 5836 tests
 │   ├── setup.ts                      # Test setup (crypto polyfill)
 │   ├── helpers/                      # Test utilities and legacy wrappers
 │   ├── combat/                       # Combat engine tests
