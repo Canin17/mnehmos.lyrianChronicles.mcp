@@ -3,6 +3,10 @@
  * Replaces 7 separate tools for visualization and terrain:
  * render_map, calculate_aoe, update_terrain, place_prop,
  * measure_distance, generate_terrain_patch, generate_terrain_pattern
+ * Plus the Discord battle-map family (BM-A2..A6): discord_map,
+ * set_background, regen_background, inspect_token, resize_grid,
+ * add_overlay, clear_overlay — the shared JSON payload contract is
+ * built in utils/discord-battlemap.ts.
  */
 
 import { z } from 'zod';
@@ -480,16 +484,16 @@ async function handleSetBackgroundAction(
 
     const discordBattleMap = buildMapPayload(state, params.encounterId);
     const sourceNote = params.source === 'module'
-        ? 'url/assetId recorded.'
+        ? 'url/assetId recorded'
         : params.source === 'generated'
-            ? 'consumers regenerate from prompt/biome/seed.'
-            : 'consumers render the procedural default.';
+            ? 'consumers regenerate from prompt/biome/seed'
+            : 'consumers render the procedural default';
     return {
         actionType: 'set_background',
         success: true,
         encounterId: params.encounterId,
         version: mapBackground.version,
-        message: `Battle-map background set to ${params.source} v${mapBackground.version} for encounter ${params.encounterId} (${sourceNote}). The discordBattleMap payload in the COMBAT_MAP_JSON block carries it — refresh the Discord map with discord_map.`,
+        message: `Battle-map background set to ${params.source} v${mapBackground.version} for encounter ${params.encounterId} (${sourceNote}). The discordBattleMap payload in the COMBAT_MAP_JSON block carries it.`,
         discordBattleMap
     };
 }
@@ -695,12 +699,20 @@ async function handleResizeGridAction(
     persistEncounterState(params.encounterId, state);
 
     const discordBattleMap = buildMapPayload(state, params.encounterId);
+    // E3: tokens outside the new bounds still render (the tokens array is
+    // not viewport-filtered) but sit off-canvas — the message must say so.
+    const outsideBounds = discordBattleMap.tokens.filter((t) =>
+        t.x < params.minX || t.x > params.minX + params.width - 1 ||
+        t.y < params.minY || t.y > params.minY + params.height - 1).length;
+    const strandedNote = outsideBounds > 0
+        ? `; ${outsideBounds} token(s) outside the new bounds render off-canvas`
+        : '';
     return {
         actionType: 'resize_grid',
         success: true,
         encounterId: params.encounterId,
         gridBounds: state.gridBounds,
-        message: `Grid resized to ${params.width}x${params.height} for encounter ${params.encounterId} (bounds ${params.minX}..${params.minX + params.width - 1} x ${params.minY}..${params.minY + params.height - 1}, persisted). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the updated grid.`,
+        message: `Grid resized to ${params.width}x${params.height} for encounter ${params.encounterId} (bounds ${params.minX}..${params.minX + params.width - 1} x ${params.minY}..${params.minY + params.height - 1}, persisted${strandedNote}). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the updated grid.`,
         discordBattleMap
     };
 }
@@ -735,13 +747,16 @@ async function handleAddOverlayAction(
     persistEncounterState(params.encounterId, state);
 
     const discordBattleMap = buildMapPayload(state, params.encounterId);
+    // E2: the message counts the tiles the RENDER carries (normalized +
+    // viewport-filtered in the payload), not the raw submitted list.
+    const renderedTiles = discordBattleMap.overlays.find((o) => o.id === id)?.tiles.length ?? tiles.length;
     return {
         actionType: 'add_overlay',
         success: true,
         encounterId: params.encounterId,
         overlay,
         upserted,
-        message: `Overlay ${id} (${overlay.kind ?? 'custom'}) ${upserted ? 'updated' : 'added'} — ${tiles.length} tile(s), ${overlay.color} at ${overlay.opacity} opacity on encounter ${params.encounterId}. The discordBattleMap payload in the COMBAT_MAP_JSON block carries it.`,
+        message: `Overlay ${id} (${overlay.kind ?? 'custom'}) ${upserted ? 'updated' : 'added'} — ${renderedTiles} tile(s), ${overlay.color} at ${overlay.opacity} opacity on encounter ${params.encounterId}. The discordBattleMap payload in the COMBAT_MAP_JSON block carries it.`,
         discordBattleMap
     };
 }
@@ -780,10 +795,6 @@ async function handleClearOverlayAction(
         discordBattleMap
     };
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// CONTEXT HOLDER
-// ═══════════════════════════════════════════════════════════════════════════
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION DEFINITIONS

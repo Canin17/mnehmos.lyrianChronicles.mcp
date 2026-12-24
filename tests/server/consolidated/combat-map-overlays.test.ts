@@ -177,6 +177,22 @@ describe('combat_map grid resize + overlays (BM-A5)', () => {
             }, BASE_CTX));
             expect(tooLarge.error).toBe('validation_error');
         });
+
+        it('message warns when tokens fall outside the new bounds (E3)', async () => {
+            // Tokens sit at (5,5) and (15,15); a 12x12 resize (bounds
+            // 0..11) strands the (15,15) token — it still renders, but
+            // off-canvas. The message must say so.
+            const resized = parseMapResult(await handleCombatMap({
+                action: 'resize_grid', encounterId, width: 12, height: 12
+            }, BASE_CTX));
+            expect(resized.message).toContain('1 token(s) outside the new bounds render off-canvas');
+
+            // A resize that strands nothing carries no warning.
+            const wide = parseMapResult(await handleCombatMap({
+                action: 'resize_grid', encounterId, width: 30, height: 30
+            }, BASE_CTX));
+            expect(wide.message).not.toContain('off-canvas');
+        });
     });
 
     describe('add_overlay', () => {
@@ -236,6 +252,28 @@ describe('combat_map grid resize + overlays (BM-A5)', () => {
             expect(row[0]).toEqual({ id: 'aura', color: '#3b82f6', opacity: 0.35, tiles: ['7,7', '8,8'] });
             const overlay = second.discordBattleMap.overlays.find((o: { id: string }) => o.id === 'aura');
             expect(overlay.tiles).toEqual([{ x: 7, y: 7 }, { x: 8, y: 8 }]);
+        });
+
+        it('message counts the payload tiles, not the raw submission (E2)', async () => {
+            // 'nonsense' drops on normalization; '3,3' sits outside the
+            // 5..15 viewport — the payload carries 1 tile, so the message
+            // must count the payload, not the 3 raw submissions.
+            const data = parseMapResult(await handleCombatMap({
+                action: 'add_overlay', encounterId, id: 'mixed',
+                tiles: ['3,3', 'nonsense', '6,6']
+            }, BASE_CTX));
+            const overlay = data.discordBattleMap.overlays.find((o: { id: string }) => o.id === 'mixed');
+            expect(overlay.tiles).toHaveLength(1);
+            expect(data.message).toContain('1 tile(s)');
+            expect(data.message).not.toContain('3 tile(s)');
+
+            // The upsert path is identical — the replacement counts its own payload.
+            const second = parseMapResult(await handleCombatMap({
+                action: 'add_overlay', encounterId, id: 'mixed',
+                tiles: ['7,7', 'nonsense']
+            }, BASE_CTX));
+            expect(second.upserted).toBe(true);
+            expect(second.message).toContain('1 tile(s)');
         });
 
         it('validates color (hex #RRGGBB) and opacity (0.1..0.8) at the action layer', async () => {

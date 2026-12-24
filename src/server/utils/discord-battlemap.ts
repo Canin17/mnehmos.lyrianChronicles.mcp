@@ -44,8 +44,10 @@
  *   qualitative `healthBand` INSTEAD of exact hp/maxHp/hpRatio.
  * - BM-A4 token inspector: a second action row ABOVE the buttons carries a
  *   string select menu (`lyrian_map:<encounterId>:inspect`) listing up to
- *   25 visible tokens — concealed enemies are never listed. `elevationFt`
- *   rides tokens from position.z (non-zero) so consumers can badge flyers.
+ *   25 visible tokens — concealed enemies are never listed; B1: the row is
+ *   omitted entirely when no visible tokens remain (the consumer mirror
+ *   pins select options min(1)). `elevationFt` rides tokens from
+ *   position.z (non-zero) so consumers can badge flyers.
  * - BM-A5 semi-transparent overlays: `overlays` carries the encounter's
  *   AoE/aura/hazard/zone ground-effect markers (hex color + opacity +
  *   viewport-filtered {x,y} tiles — "x,y" string tiles normalize; an
@@ -542,8 +544,9 @@ function collectPoints(state: DiscordBattleMapState): Coord[] {
 /**
  * BM-A6: expand a sub-min span by splitting the padding evenly on BOTH
  * sides (content centered in the viewport). When the encounter's bounds
- * fit the min span, the window shifts to stay inside them; bounds too
- * small for the min span never shift (the content/bounds rule above).
+ * fit the min span AND the content intersects them, the window shifts to
+ * stay inside them; bounds too small for the min span — or content wholly
+ * outside them (the content/bounds rule above) — never shift.
  */
 function centerMinSpan(
     min: number,
@@ -557,7 +560,10 @@ function centerMinSpan(
     let newMin = min - padBefore;
     let newMax = max + deficit - padBefore;
     if (boundsMin !== undefined && boundsMax !== undefined
-        && boundsMax - boundsMin + 1 >= minSpan) {
+        && boundsMax - boundsMin + 1 >= minSpan
+        // E5: content wholly outside the bounds wins over stray bounds
+        // (the rule in computeGrid's doc) — only shift back on intersection.
+        && min <= boundsMax && max >= boundsMin) {
         if (newMin < boundsMin) {
             newMin = boundsMin;
             newMax = boundsMin + minSpan - 1;
@@ -994,6 +1000,10 @@ function buildComponents(
         emoji: { name: BATTLEMAP_BUTTON_META[action].emoji },
         custom_id: encodeBattleMapCustomId(encounterId, action),
     }));
+    // B1: zero visible tokens -> the inspector's options would be empty and
+    // the consumer mirror pins options min(1) (rejecting the whole payload),
+    // so the button row stands alone.
+    if (tokens.length === 0) return [{ type: 1, components }];
     return [inspectorRow, { type: 1, components }];
 }
 

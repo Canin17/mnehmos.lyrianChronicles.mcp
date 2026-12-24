@@ -507,8 +507,46 @@ describe('BM-A2: embed + components', () => {
         expect(buttons.map((b) => b.label)).toEqual(['Refresh', 'Legend']);
     });
 
+    it('omits the inspector row entirely when there are no visible tokens (B1)', () => {
+        // Zero visible tokens: the select's options would be empty and the
+        // consumer mirror pins options min(1) -> the whole payload rejected.
+        const payload = buildDiscordBattleMapPayload(battleState(), { encounterId: 'enc-0' });
+        expect(payload.tokens).toHaveLength(0);
+        expect(payload.components).toHaveLength(1);
+        const buttons = payload.components[0].components as DiscordBattleMapButton[];
+        expect(buttons.map((b) => b.custom_id)).toEqual([
+            'lyrian_map:enc-0:refresh',
+            'lyrian_map:enc-0:legend',
+        ]);
+        expect(buttons.every((b) => b.type === 2)).toBe(true);
+        expect(() => assertUniqueDiscordCustomIds(payload.components)).not.toThrow();
+    });
+
+    it('emits engine-legal zero values cleanly (B3 mirror contract)', () => {
+        // The engine guards token maxHp > 0 on the create tool by design,
+        // but TokenSchema (hydration) and PropSchema allow 0 — the builder
+        // must emit them; the mirror's .positive() pins drop with them.
+        const state = battleState(
+            [participant('a', 'Kinu', { position: { x: 5, y: 5 }, hp: 0, maxHp: 0 })],
+            {
+                props: [{ id: 'p1', position: '5,6', label: 'Shattered Crate', propType: 'interactive', hp: 0, currentHp: 0 }],
+            },
+        );
+        const payload = buildDiscordBattleMapPayload(state, { encounterId: 'e' });
+        const token = tokenById(payload, 'a');
+        expect(token.hp).toBe(0);
+        expect(token.maxHp).toBe(0);
+        expect(token.hpRatio).toBe(0);
+        expect(token.isDowned).toBe(true);
+        const prop = payload.props.find((p) => p.id === 'p1');
+        expect(prop?.hp).toBe(0);
+        expect(prop?.maxHp).toBe(0);
+    });
+
     it('keeps colon-bearing encounter ids unique through both rows', () => {
-        const payload = buildDiscordBattleMapPayload(battleState(), { encounterId: 'enc:a:b' });
+        // B1: a zero-token payload carries ONLY the button row, so this
+        // both-rows test needs a visible token to keep its intent.
+        const payload = buildDiscordBattleMapPayload(battleState([participant('a', 'Kinu')]), { encounterId: 'enc:a:b' });
         expect(payload.components[1].components.map((b) => b.custom_id)).toEqual([
             'lyrian_map:enc:a:b:refresh',
             'lyrian_map:enc:a:b:legend',
@@ -964,6 +1002,22 @@ describe('BM-A6: centerViewport', () => {
         // Centered 47..54 pokes below bounds.minX 48 -> shifted to 48..55.
         // The Y axis (bounds 0..100) stays centered at 47..54.
         expect(payload.grid).toMatchObject({ minX: 48, maxX: 55, minY: 47, maxY: 54 });
+    });
+
+    it('keeps the window on wholly-outside content instead of shifting back inside stray bounds (E5)', () => {
+        // Content (12,12) is wholly outside bounds 0..11: the content/bounds
+        // rule wins — the centered window stays on the content (evenly
+        // padded 9..16), never shifting back inside the stray bounds
+        // (the buggy 4..11 window that stranded the token off-canvas).
+        const state = battleState([participant('a', 'Kinu', { position: { x: 12, y: 12 } })], {
+            gridBounds: { minX: 0, maxX: 11, minY: 0, maxY: 11 },
+        });
+        const payload = buildDiscordBattleMapPayload(state, {
+            encounterId: 'e', centerViewport: true,
+        });
+        expect(payload.grid).toEqual({
+            minX: 9, maxX: 16, minY: 9, maxY: 16, width: 8, height: 8, cellFeet: 5,
+        });
     });
 
     it('defaults to the low-anchored expansion (centerViewport omitted)', () => {

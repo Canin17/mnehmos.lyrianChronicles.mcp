@@ -303,6 +303,36 @@ describe('combat_map discord battle map (BM-A3)', () => {
                 expect(data.actionType).toBe('discord_map');
             }
         });
+
+        it('a zero-token encounter builds clean with NO inspector row (B1)', async () => {
+            // A concealed enemy is hidden from `tokens` — an encounter of
+            // only concealed enemies is a zero-token map. The engine emitted
+            // the inspector select unconditionally; the mirror's options
+            // min(1) pin rejected the whole payload -> the map never posted.
+            const created = parseManageResult(await handleCombatManage({
+                action: 'create',
+                seed: `bm-zero-${randomUUID().slice(0, 8)}`,
+                participants: [{
+                    id: 'ambusher',
+                    name: 'Concealed Archer',
+                    hp: 7,
+                    maxHp: 7,
+                    isEnemy: true,
+                    presenceConcealed: true,
+                    position: { x: 5, y: 5 }
+                }]
+            }, BASE_CTX));
+            const zeroEncounterId = created.encounterId;
+            const data = parseMapResult(await handleCombatMap({ action: 'discord_map', encounterId: zeroEncounterId }, BASE_CTX));
+            expect(data.discordBattleMap.tokens).toHaveLength(0);
+            expect(data.discordBattleMap.components).toHaveLength(1);
+            const buttons = data.discordBattleMap.components[0].components as Array<{ type: number; custom_id: string }>;
+            expect(buttons.map((b) => b.custom_id)).toEqual([
+                `lyrian_map:${zeroEncounterId}:refresh`,
+                `lyrian_map:${zeroEncounterId}:legend`,
+            ]);
+            expect(buttons.every((b) => b.type === 2)).toBe(true);
+        });
     });
 
     describe('set_background', () => {
@@ -337,6 +367,29 @@ describe('combat_map discord battle map (BM-A3)', () => {
             for (const alias of ['map_background', 'use_map']) {
                 const data = parseMapResult(await handleCombatMap({ action: alias, encounterId, source: 'procedural' }, BASE_CTX));
                 expect(data.actionType).toBe('set_background');
+            }
+        });
+
+        it('message: single period after the source note, no stale hint (E1/E4)', async () => {
+            const mod = parseMapResult(await handleCombatMap({
+                action: 'set_background', encounterId, source: 'module',
+                url: 'https://cdn.lyrian/maps/y.png', assetId: 'map-y'
+            }, BASE_CTX));
+            expect(mod.message).toContain('(url/assetId recorded). The discordBattleMap payload');
+            const gen = parseMapResult(await handleCombatMap({
+                action: 'set_background', encounterId, source: 'generated', prompt: 'p', biome: 'forest'
+            }, BASE_CTX));
+            expect(gen.message).toContain('(consumers regenerate from prompt/biome/seed). The discordBattleMap payload');
+            const proc = parseMapResult(await handleCombatMap({
+                action: 'set_background', encounterId, source: 'procedural'
+            }, BASE_CTX));
+            expect(proc.message).toContain('(consumers render the procedural default). The discordBattleMap payload');
+            for (const data of [mod, gen, proc]) {
+                // E4: the delivery already posts from this result — the
+                // hint pulled a second post.
+                expect(data.message).not.toContain('refresh the Discord map');
+                // E1: the template adds the period; the literals must not.
+                expect(data.message).not.toMatch(/\.\./);
             }
         });
     });
