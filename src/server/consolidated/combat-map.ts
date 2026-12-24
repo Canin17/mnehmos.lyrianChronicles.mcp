@@ -450,7 +450,7 @@ async function handleDiscordMapAction(
         actionType: 'discord_map',
         success: true,
         encounterId: params.encounterId,
-        message: `Battle map ready for encounter ${params.encounterId} — round ${state.round}, ${discordBattleMap.tokens.length} visible token(s), ${discordBattleMap.grid.width}x${discordBattleMap.grid.height} grid, background: ${backgroundNote} v${discordBattleMap.background.version}. Draw the battlefield map for the players in your reply as an ASCII grid from the COMBAT_MAP_JSON payload (token shortLabels + grid positions, terrain, props, the active turn); regen_background for a newly generated map.`,
+        message: `Battle map ready for encounter ${params.encounterId} — round ${state.round}, ${discordBattleMap.tokens.length} visible token(s), ${discordBattleMap.grid.width}x${discordBattleMap.grid.height} grid, background: ${backgroundNote} v${discordBattleMap.background.version}. Post the discordBattleMap payload in the COMBAT_MAP_JSON block to Discord (embed + battlemap.png attachment); regen_background for a newly generated map.`,
         discordBattleMap
     };
 }
@@ -525,7 +525,7 @@ async function handleRegenBackgroundAction(
         success: true,
         encounterId: params.encounterId,
         version: mapBackground.version,
-        message: `Battle-map background regenerated — generated v${mapBackground.version} for encounter ${params.encounterId} (tokens/terrain untouched; stale module url cleared). Draw the new battlefield map for the players in your reply as an ASCII grid from the COMBAT_MAP_JSON payload.`,
+        message: `Battle-map background regenerated — generated v${mapBackground.version} for encounter ${params.encounterId} (tokens/terrain untouched; stale module url cleared). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the new background — post it to Discord.`,
         discordBattleMap
     };
 }
