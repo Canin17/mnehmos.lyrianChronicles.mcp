@@ -13,8 +13,6 @@ export const SpellSchoolSchema = z.enum([
     'transmutation'
 ]);
 
-export type SpellSchool = z.infer<typeof SpellSchoolSchema>;
-
 // Casting time types
 export const CastingTimeSchema = z.enum([
     'action',
@@ -28,16 +26,12 @@ export const CastingTimeSchema = z.enum([
     '24_hours'
 ]);
 
-export type CastingTime = z.infer<typeof CastingTimeSchema>;
-
 // Spell range types
 export const SpellRangeSchema = z.union([
     z.literal('self'),
     z.literal('touch'),
     z.number().int().min(0) // Distance in feet
 ]);
-
-export type SpellRange = z.infer<typeof SpellRangeSchema>;
 
 // Damage types — Lyrian Chronicles v0.13.3 hierarchy (P2.1) plus deprecated
 // 5e aliases (cold, radiant, force, psychic, thunder) so unmigrated spell
@@ -58,8 +52,6 @@ export const SaveTypeSchema = z.enum([
     'none'
 ]);
 
-export type SaveType = z.infer<typeof SaveTypeSchema>;
-
 // Spell components
 export const SpellComponentsSchema = z.object({
     verbal: z.boolean(),
@@ -67,8 +59,6 @@ export const SpellComponentsSchema = z.object({
     material: z.boolean(),
     materialDescription: z.string().optional()
 });
-
-export type SpellComponents = z.infer<typeof SpellComponentsSchema>;
 
 // Spell target types
 export const SpellTargetTypeSchema = z.enum([
@@ -80,8 +70,6 @@ export const SpellTargetTypeSchema = z.enum([
     'object'
 ]);
 
-export type SpellTargetType = z.infer<typeof SpellTargetTypeSchema>;
-
 // Area of effect shapes
 export const AreaShapeSchema = z.enum([
     'cone',
@@ -90,8 +78,6 @@ export const AreaShapeSchema = z.enum([
     'line',
     'sphere'
 ]);
-
-export type AreaShape = z.infer<typeof AreaShapeSchema>;
 
 // Spell effect schema
 export const SpellEffectSchema = z.object({
@@ -156,8 +142,6 @@ export const SpellSlotSchema = z.object({
     max: z.number().int().min(0)
 });
 
-export type SpellSlot = z.infer<typeof SpellSlotSchema>;
-
 // Full spell slots by level (1-9)
 export const SpellSlotsSchema = z.object({
     level1: SpellSlotSchema.default({ current: 0, max: 0 }),
@@ -179,8 +163,6 @@ export const PactMagicSlotsSchema = z.object({
     max: z.number().int().min(0),
     slotLevel: z.number().int().min(1).max(5) // Warlock slots max at 5th level
 });
-
-export type PactMagicSlots = z.infer<typeof PactMagicSlotsSchema>;
 
 // Spellcasting ability mapping
 export const SpellcastingAbilitySchema = z.enum([
@@ -234,8 +216,6 @@ export const CastSpellRequestSchema = z.object({
     asReaction: z.boolean().optional(),
     metamagic: z.array(z.string()).optional()
 });
-
-export type CastSpellRequest = z.infer<typeof CastSpellRequestSchema>;
 
 // Spell cast result schema
 export const SpellCastResultSchema = z.object({

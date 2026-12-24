@@ -46,11 +46,6 @@ export const WorldIdField = z.string().describe('World this entity belongs to');
  */
 export const RegionIdField = z.string().optional().describe('Region containing this entity');
 
-/**
- * Character ID reference field
- */
-export const CharacterIdField = z.string().describe('Character ID reference');
-
 // ============================================================================
 // TIMESTAMPS
 // ============================================================================
@@ -74,11 +69,6 @@ export const TimestampFields = {
     createdAt: DateTimeField,
     updatedAt: DateTimeField,
 } as const;
-
-/**
- * Optional lastVisitedAt timestamp for trackable entities
- */
-export const LastVisitedField = z.string().datetime().optional();
 
 // ============================================================================
 // COORDINATES & SPATIAL
@@ -111,8 +101,6 @@ export const TacticalPosition = z.object({
     z: z.number().optional(),
 });
 
-export type TacticalPositionType = z.infer<typeof TacticalPosition>;
-
 /**
  * Bounding box for spatial queries
  */
@@ -122,8 +110,6 @@ export const BoundingBox = z.object({
     minY: z.number().int().min(0),
     maxY: z.number().int().min(0),
 });
-
-export type BoundingBoxType = z.infer<typeof BoundingBox>;
 
 // ============================================================================
 // NAMES & TEXT FIELDS
@@ -222,23 +208,6 @@ export const AbilityScores = z.object({
     cha: AbilityScoreField,
 });
 
-export type AbilityScoresType = z.infer<typeof AbilityScores>;
-
-/**
- * Save proficiency enum
- */
-export const SaveProficiencyEnum = z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']);
-
-/**
- * Skill proficiency enum
- */
-export const SkillProficiencyEnum = z.enum([
-    'acrobatics', 'animal_handling', 'arcana', 'athletics', 'deception',
-    'history', 'insight', 'intimidation', 'investigation', 'medicine',
-    'nature', 'perception', 'performance', 'persuasion', 'religion',
-    'sleight_of_hand', 'stealth', 'survival'
-]);
-
 // ============================================================================
 // SIZE CATEGORIES
 // ============================================================================
@@ -255,8 +224,6 @@ export const BaseSizeCategory = z.enum([
     'huge',      // 15ft, 3x3 squares
     'gargantuan' // 20ft+, 4x4+ squares
 ]);
-
-export type BaseSizeCategoryType = z.infer<typeof BaseSizeCategory>;
 
 // ============================================================================
 // DAMAGE & EFFECTS
@@ -307,9 +274,6 @@ export type ClimCurrency = z.infer<typeof ClimCurrencySchema>;
 /** @deprecated 5e-era name — use {@link ClimCurrencySchema}. Kept at P12.4: CharacterSchema.currency uses it + clim-currency/base-schemas tests pin the aliases. */
 export const CurrencyFields = ClimCurrencySchema;
 
-/** @deprecated 5e-era name — use {@link ClimCurrency}. Kept at P12.4: mirrors CurrencyFields; clim-currency.test.ts pins the alias pair. */
-export type CurrencyType = ClimCurrency;
-
 // ============================================================================
 // COMBAT & ENCOUNTER
 // ============================================================================
@@ -323,11 +287,6 @@ export const EncounterStatusEnum = z.enum(['active', 'completed', 'paused']);
  * Movement speed field (in feet, default 30)
  */
 export const MovementSpeedField = z.number().int().min(0).default(30);
-
-/**
- * Initiative bonus field
- */
-export const InitiativeBonusField = z.number().int();
 
 // ============================================================================
 // DISCOVERY & VISIBILITY
@@ -343,8 +302,6 @@ export const DiscoveryStateEnum = z.enum([
     'explored',     // Fully explored
     'mapped'        // Detailed notes created
 ]);
-
-export type DiscoveryState = z.infer<typeof DiscoveryStateEnum>;
 
 // ============================================================================
 // EXIT & CONNECTION TYPES

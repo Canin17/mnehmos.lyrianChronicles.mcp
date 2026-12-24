@@ -10,7 +10,6 @@ export type AuraTrigger = z.infer<typeof AuraTriggerSchema>;
  * Aura effect type - what the effect does
  */
 export const AuraEffectTypeSchema = z.enum(['damage', 'buff', 'debuff', 'healing', 'condition', 'custom']);
-export type AuraEffectType = z.infer<typeof AuraEffectTypeSchema>;
 
 /**
  * Individual effect within an aura
@@ -111,5 +110,3 @@ export const CheckAuraEffectsRequestSchema = z.object({
     y: z.number().int(),
     trigger: AuraTriggerSchema,
 });
-
-export type CheckAuraEffectsRequest = z.infer<typeof CheckAuraEffectsRequestSchema>;
