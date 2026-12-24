@@ -1,5 +1,7 @@
 # /handoff — spatial_manage tool surface fixes
 
+> **Legacy:** Completed handoff artifact — all 5 findings closed (update/network actions, travel metadata, linkedToPrevious honesty, README sync). Paths and the ~2270 suite baseline predate the Lyrian migration; the active repo is Canin17/mnehmos.lyrianChronicles.mcp.
+
 **Repo:** `f:/Github/mnehmos.rpg.mcp` · **Branch:** `main` · **Test:** `npm test` · Push authorized.
 
 ## Mission

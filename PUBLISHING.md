@@ -2,6 +2,8 @@
 
 *Canonical home for the Bastion publishing convention. This workflow originated in [`bastion-website-spec.md`](./bastion-website-spec.md) §7; it lives here so it doesn't drift inside a longer spec and can be referenced as a standalone procedure.*
 
+> **Note:** Historical pipeline doc — the Bastion site build described here predates the Lyrian migration (docs/bastion/ removed per ADR-006; no Pages workflow remains in .github/). Kept for the Bastion narrative architecture; the hosted product is rpg-mcp-live.
+
 ---
 
 ## Header — provenance

@@ -4,7 +4,7 @@
 [![License: ISC](https://img.shields.io/badge/license-ISC-blue.svg)](LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)]()
 [![MCP](https://img.shields.io/badge/MCP-Compatible-green.svg)]()
-[![Tests](https://img.shields.io/badge/tests-4895%20passing-brightgreen.svg)]()
+[![Tests](https://img.shields.io/badge/tests-5785%20passing-brightgreen.svg)]()
 [![Tools](https://img.shields.io/badge/MCP%20tools-42-blue.svg)]()
 
 **A rules-enforced RPG backend that turns any LLM into a game master who can't cheat.**
@@ -234,7 +234,7 @@ npm install mnehmos.rpg.mcp
 
 ### Option 2: Standalone Binaries
 
-Download pre-built binaries from [Releases](https://github.com/Mnehmos/mnehmos.lyrianChronicles.mcp/releases):
+Download pre-built binaries from [Releases](https://github.com/Canin17/mnehmos.lyrianChronicles.mcp/releases):
 
 ```bash
 # Windows
@@ -253,11 +253,11 @@ chmod +x rpg-mcp-linux && ./rpg-mcp-linux
 ### Option 3: From Source
 
 ```bash
-git clone https://github.com/Mnehmos/mnehmos.lyrianChronicles.mcp.git
+git clone https://github.com/Canin17/mnehmos.lyrianChronicles.mcp.git
 cd mnehmos.lyrianChronicles.mcp
 npm install
 npm run build
-npm test  # 4895 tests should pass
+npm test  # 5785 tests should pass
 ```
 
 **Try the Lyrian newbie module** — `scripts/seed-fort-caen.ts` seeds *Trouble At Fort Caen* from `docs/fort-caen/` (module text, bootstrap JSON, seed SPEC):
@@ -388,7 +388,7 @@ src/
     ├── fuzzy-enum.ts      # Action matching with typo tolerance
     └── schema-shorthand.ts # Token-efficient parsing
 
-tests/                # 4895 tests mirroring src/ structure
+tests/                # 5785 tests mirroring src/ structure
 docs/                 # White paper, ADRs, fort-caen scenario bundle, audit docs
 scripts/              # seed-fort-caen.ts, Lyrian catalog sync
 config/               # lyrian-v0.13.3-runtime.json (pinned rules catalog)
@@ -437,8 +437,8 @@ the consolidated contracts, and the adapter matrix is enforced by
 
 ```bash
 npm test
-# 4895 tests passing, 7 skipped
-# 244 test files
+# 5785 tests passing, 6 skipped
+# 282 test files
 # Coverage across all 42 tools (37 consolidated + 5 meta/event)
 ```
 

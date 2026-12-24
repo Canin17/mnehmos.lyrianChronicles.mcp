@@ -68,11 +68,11 @@ src/
 │   ├── runtime/  # invoke + preflight + circuit + auto-on-turn hook
 │   └── audit/    # Replay
 ├── storage/      # SQLite repos & migrations
-├── schema/       # Zod validation (30 schemas, incl. schema/agent.ts)
+├── schema/       # Zod validation (31 schemas, incl. schema/agent.ts)
 ├── utils/        # Action router, fuzzy matching
 └── math/         # Dice, algebra, physics
 
-tests/            # Mirror of src/ structure (244 files)
+tests/            # Mirror of src/ structure (282 files)
 docs/             # White paper, ADRs, LLM spatial guide
 ```
 

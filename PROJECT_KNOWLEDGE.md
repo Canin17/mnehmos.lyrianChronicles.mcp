@@ -4,17 +4,17 @@
 
 | Property | Value |
 |----------|-------|
-| **Repository** | https://github.com/Mnehmos/mnehmos.rpg.mcp |
+| **Repository** | https://github.com/Canin17/mnehmos.lyrianChronicles.mcp |
 | **Primary Language** | TypeScript (strict mode, ESM) |
 | **Project Type** | MCP Server |
 | **Status** | Active (Alpha) |
 | **Tool Count** | 42 (37 consolidated + 5 meta/event) |
-| **Tests** | 5107 passing, 6 skipped |
-| **Last Updated** | 2026-12-20 |
+| **Tests** | 5785 passing, 6 skipped |
+| **Last Updated** | 2026-12-23 |
 
 ## Overview
 
-mnehmos.rpg.mcp is a rules-enforced RPG backend MCP server that transforms any LLM into a game master with mechanical integrity. It provides a complete D&D 5e-compatible simulation kernel where LLMs propose narrative intentions but the engine validates and executes all game mechanics, preventing AI hallucination of dice rolls, spell slots, or hit points. Players interact through natural language with an AI dungeon master while the server handles all combat, spellcasting, inventory, quests, and world state with full SQLite persistence.
+mnehmos.rpg.mcp is a rules-enforced RPG backend MCP server that transforms any LLM into a game master with mechanical integrity. It provides a complete Lyrian Chronicles v0.13.3 simulation kernel where LLMs propose narrative intentions but the engine validates and executes all game mechanics, preventing AI hallucination of dice rolls, spell slots, or hit points. Players interact through natural language with an AI dungeon master while the server handles all combat, spellcasting, inventory, quests, and world state with full SQLite persistence.
 
 ## Architecture
 
@@ -59,7 +59,7 @@ Each consolidated tool:
 | Magic System | Spell validation, slot tracking, concentration, scrolls | `src/engine/magic/` |
 | Spatial Engine | Grid movement, collision detection, pathfinding | `src/engine/spatial/` |
 | World Generator | Procedural generation with Perlin noise, 28+ biomes | `src/engine/worldgen/` |
-| Storage Layer | SQLite repositories (27 repos) with migration system | `src/storage/` |
+| Storage Layer | SQLite repositories (35 repos) with migration system | `src/storage/` |
 | Schema Definitions | Zod validation schemas (29 schemas) for all data structures | `src/schema/` |
 | Preset Data | 1100+ creature presets, 50+ encounter presets, 30+ locations | `src/data/` |
 | Math Utilities | Dice rolling, algebra solver, physics calculations | `src/math/` |
@@ -322,7 +322,7 @@ const encounter = await spawn_manage({
 | Package | Version | Purpose |
 |---------|---------|---------|
 | typescript | ^5.9.3 | TypeScript compiler with strict mode enabled |
-| vitest | ^1.6.1 | Test framework (1889 passing tests, 6 skipped) |
+| vitest | ^1.6.1 | Test framework (5785 passing tests, 6 skipped) |
 | @types/node | ^24.10.1 | Node.js type definitions |
 | @types/better-sqlite3 | ^7.6.13 | SQLite type definitions |
 | @types/ws | ^8.5.10 | WebSocket type definitions |
@@ -358,8 +358,8 @@ No external services required. The server is fully self-contained with local SQL
 
 ```bash
 # Clone the repository
-git clone https://github.com/Mnehmos/mnehmos.rpg.mcp
-cd mnehmos.rpg.mcp
+git clone https://github.com/Canin17/mnehmos.lyrianChronicles.mcp
+cd mnehmos.lyrianChronicles.mcp
 
 # Install dependencies
 npm install
@@ -367,7 +367,7 @@ npm install
 # Build TypeScript
 npm run build
 
-# Run tests (1889 tests should pass)
+# Run tests (5785 tests should pass)
 npm test
 ```
 
@@ -489,7 +489,7 @@ Or using standalone binary:
 
 | Metric | Status |
 |--------|--------|
-| Tests | 1889 passing, 6 skipped across 85+ test files |
+| Tests | 5785 passing, 6 skipped across 282 test files |
 | Type Safety | TypeScript strict mode, near-zero `any` in consolidated tools |
 | Validation | Zod runtime validation on all tool inputs |
 | Documentation | JSDoc on public APIs, white paper, ADR docs |
@@ -578,7 +578,7 @@ mnehmos.rpg.mcp/
 │   │   ├── db.ts                     # SQLite initialization and integrity checks
 │   │   ├── migrations.ts             # Database schema definitions
 │   │   ├── index.ts                  # Database access layer
-│   │   └── repos/                    # 27 repository implementations
+│   │   └── repos/                    # 35 repository implementations
 │   │       ├── character.repo.ts     # Character persistence
 │   │       ├── encounter.repo.ts     # Encounter state persistence
 │   │       ├── inventory.repo.ts     # Inventory persistence
@@ -586,8 +586,8 @@ mnehmos.rpg.mcp/
 │   │       ├── quest.repo.ts         # Quest tracking persistence
 │   │       ├── npc-memory.repo.ts    # NPC memory persistence
 │   │       ├── spatial.repo.ts       # Room/spatial persistence
-│   │       └── [20 more repos]       # Full coverage of all domain entities
-│   ├── schema/                        # 29 Zod validation schemas
+│   │       └── [28 more repos]       # Full coverage of all domain entities
+│   ├── schema/                        # 31 Zod validation schemas
 │   │   ├── character.ts              # Character stat block schema
 │   │   ├── encounter.ts              # Encounter state schema
 │   │   ├── spell.ts                  # Spell definition schema
@@ -595,14 +595,10 @@ mnehmos.rpg.mcp/
 │   │   ├── inventory.ts              # Item and equipment schemas
 │   │   ├── base-schemas.ts           # Shared base schemas
 │   │   ├── index.ts                  # Schema barrel export
-│   │   └── [22 more schemas]         # Full coverage of all data structures
+│   │   └── [25 more schemas]         # Full coverage of all data structures
 │   ├── data/
 │   │   ├── creature-presets.ts       # 1100+ creature stat blocks
-│   │   ├── encounter-presets.ts      # 50+ balanced encounter templates
-│   │   ├── location-presets.ts       # 30+ location templates
-│   │   ├── item-presets.ts           # Item preset definitions
-│   │   ├── class-starting-data.ts    # D&D class starting equipment/spells
-│   │   └── items/                    # PHB weapons, armor, magic items
+│   │   └── encounter-presets.ts      # 50+ balanced encounter templates
 │   ├── math/
 │   │   ├── index.ts                  # Dice rolling with D&D notation
 │   │   ├── algebra.ts                # Equation solver
@@ -613,7 +609,7 @@ mnehmos.rpg.mcp/
 │       ├── fuzzy-enum.ts             # Levenshtein distance fuzzy matching
 │       ├── schema-shorthand.ts       # Zod schema construction helpers
 │       └── logger.ts                 # Logging utility
-├── tests/                            # 85+ test files, 1889 tests
+├── tests/                            # 282 test files, 5785 tests
 │   ├── setup.ts                      # Test setup (crypto polyfill)
 │   ├── helpers/                      # Test utilities and legacy wrappers
 │   ├── combat/                       # Combat engine tests
@@ -645,5 +641,5 @@ mnehmos.rpg.mcp/
 
 ---
 
-*Last updated: 2026-02-07 | Post-consolidation cleanup*
-*Source: https://github.com/Mnehmos/mnehmos.rpg.mcp*
+*Last updated: 2026-12-23 | Status-surface sync (measured at db4886c)*
+*Source: https://github.com/Canin17/mnehmos.lyrianChronicles.mcp*
