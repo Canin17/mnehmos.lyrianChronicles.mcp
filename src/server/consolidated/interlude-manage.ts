@@ -868,6 +868,10 @@ export const InterludeManageSchema = z.object({
     maxMana: z.number().optional(),
     injuryTargetId: z.string().optional(),
     errandsTakenThisInterlude: z.number().optional(),
+    // Audit A1: errand id/display name (errand action). Declared here so the
+    // SDK wire parse does not strip it (BM-A4 stripping pitfall); ErrandSchema
+    // enforces min(1) at the action boundary.
+    errand: z.string().optional(),
     overrideRequirements: z.boolean().optional(),
     worldId: z.string().optional(),
 });

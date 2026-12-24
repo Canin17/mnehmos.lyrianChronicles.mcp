@@ -731,6 +731,9 @@ Actions: assess, list_hazards, read_hazard, recover, get_capacity`,
         lens: z.enum(['full', 'elimination_only', 'top_n']).optional(),
         topN: z.number().optional(),
         via: z.enum(['long_rest', 'scene_break', 'grant']).optional(),
+        // Audit A1: test hook (assess action). Declared here so the SDK wire
+        // parse does not strip it (BM-A4 stripping pitfall).
+        _interrupt: z.boolean().optional(),
     }),
 };
 

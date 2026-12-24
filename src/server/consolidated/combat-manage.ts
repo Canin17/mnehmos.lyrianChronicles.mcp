@@ -1257,7 +1257,12 @@ For CORPSES after combat, use corpse_manage tool.`,
         explicitPetrifyRemoval: z.boolean().optional().describe('Petrify: explicit removal'),
         // Chunk D1: live Discord tracker. Declared here so withSession does
         // not strip it (the BM-A4 stripping pitfall).
-        hideNpcInfo: z.boolean().optional().describe('Hide exact NPC/enemy HP behind qualitative health bands (discord_tracker) — default true')
+        hideNpcInfo: z.boolean().optional().describe('Hide exact NPC/enemy HP behind qualitative health bands (discord_tracker) — default true'),
+        // Audit A1: get_history pagination. Declared here so the SDK wire
+        // parse does not strip them (BM-A4 stripping pitfall);
+        // GetHistorySchema enforces min/max + default per-action.
+        round: z.number().int().optional().describe('Get actions from a specific round (get_history only)'),
+        limit: z.number().int().optional().describe('Max actions to return (get_history; per-action default 20)')
     })
 };
 
