@@ -1256,11 +1256,17 @@ describe('Category 10: Spell Save DC & Attack Rolls', () => {
         expect(result.damage).toBeGreaterThan(0);
     });
 
-    // SKIP(high): Needs target save modifier implementation in spell-resolver.ts:170.
-    // Engine applies saves but doesn't factor target's ability modifier into the roll yet.
-    test.skip('10.4 - successful save against fireball halves damage', { retry: 5 }, async () => {
+    // A1: the per-target save IS implemented — cast_spell re-resolves the save
+    // with the target participant's ability modifier and overwrites the
+    // resolver's generic roll (combat-handlers.ts "Roll saving throw if spell
+    // requires it"; the spell-resolver.ts TODO documents the overwrite). The
+    // stale skip cited spell-resolver.ts:170, and the fixture cast at
+    // targetPoint — which resolves no damage targets — so no save was rolled.
+    test('10.4 - successful save against fireball halves damage', { retry: 5 }, async () => {
         // Level 5 wizard has 2 third-level slots per SRD - we work within that constraint
-        // Target has +5 Dex save vs DC 11, needs 6+ to pass (75% chance per attempt)
+        // Encounter participants carry no abilityScores, so the handler's
+        // per-target save rolls a bare d20 vs DC 11: 50% per cast, 75% per
+        // 2-cast attempt. retry: 5 covers the 0.25^6 tail.
         const wizard = await createWizard(5, {
             stats: { str: 10, dex: 10, con: 10, int: 10, wis: 10, cha: 10 }, // DC = 8+3+0 = 11
             knownSpells: ['Fireball'],
@@ -1287,7 +1293,7 @@ describe('Category 10: Spell Save DC & Attack Rolls', () => {
         let passedSaveResult: any;
         for (let i = 0; i < 2; i++) {
             const result = await castSpell(wizard.id!, 'Fireball', {
-                targetPoint: { x: 5, y: 5 },
+                targetId: target.id, // Mirrors 10.3: the targetPoint route resolves no targets (A1)
                 encounterId
             });
             await handleAdvanceTurn({ encounterId }, getTestContext() as any);
