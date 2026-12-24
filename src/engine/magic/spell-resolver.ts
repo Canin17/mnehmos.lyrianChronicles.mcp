@@ -3,7 +3,7 @@
  * Calculates actual damage/healing based on dice rolls and spell level
  */
 
-import type { Spell, DamageType, SpellCastResult } from '../../schema/spell.js';
+import type { Spell, DamageType } from '../../schema/spell.js';
 import type { Character } from '../../schema/character.js';
 import { calculateUpcastDice } from './spell-database.js';
 import { calculateSpellSaveDC, calculateSpellAttackBonus, getSpellcastingAbilityModifier } from './spell-validator.js';
@@ -321,28 +321,4 @@ export function resolveSpell(
     }
 
     return result;
-}
-
-/**
- * Convert spell resolution result to SpellCastResult schema
- */
-export function toSpellCastResult(resolution: SpellResolutionResult): SpellCastResult {
-    return {
-        success: resolution.success,
-        spellName: resolution.spellName,
-        slotUsed: resolution.slotUsed,
-        damage: resolution.damage,
-        damageType: resolution.damageType,
-        healing: resolution.healing,
-        diceRolled: resolution.diceRolled,
-        damageRolled: resolution.damageRolled,
-        damageApplied: resolution.damageApplied,
-        saveResult: resolution.saveResult,
-        autoHit: resolution.autoHit,
-        attackRoll: resolution.attackRoll,
-        acBonus: resolution.acBonus,
-        dartCount: resolution.dartCount,
-        concentration: resolution.concentration,
-        error: resolution.error
-    };
 }

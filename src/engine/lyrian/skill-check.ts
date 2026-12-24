@@ -49,9 +49,6 @@ export const LYRIAN_RANK_DC = {
   master: 30,
 } as const;
 
-/** Canonical skill check rank (key of LYRIAN_RANK_DC). */
-export type LyrianSkillRank = keyof typeof LYRIAN_RANK_DC;
-
 /** Astra corruption auto-fail causes ("Astra corruption" table). */
 export type LyrianSkillCheckAutoFail =
   /** Stage 3+: "Character automatically fails all perception checks". */

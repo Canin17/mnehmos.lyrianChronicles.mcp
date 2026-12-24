@@ -182,8 +182,6 @@ export const LYRIAN_WEAKENED_MAX_AP = 2;
 export const LYRIAN_WEAKENED_MAX_RP = 1;
 /** "The target's maximum AP is reduced by 1." (Shaken) */
 export const LYRIAN_SHAKEN_MAX_AP_PENALTY = 1;
-/** "evasion when taking the Dodge reaction is changed to 13 + Agility" (Root) */
-export const LYRIAN_ROOTED_DODGE_EVASION_BASE = 13;
 /** Static discharges "to all allies within 5ft of you". */
 export const LYRIAN_STATIC_DISCHARGE_RANGE_FT = 5;
 /** Static with no caller-set duration discharges on the first end-of-turn tick. */

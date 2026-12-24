@@ -19,8 +19,6 @@ export interface Point {
  */
 export type OccupancyMap = Map<string, SizeCategory[]>;
 
-export type Point3D = Required<Point>; // Point with mandatory z
-
 export type DistanceMetric = 'euclidean' | 'manhattan' | 'chebyshev';
 
 export type DiagonalCost = 'uniform' | 'alternating' | number;

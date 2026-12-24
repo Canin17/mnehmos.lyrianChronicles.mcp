@@ -62,16 +62,6 @@ export const ASTRA_RESISTANCE_DIVISOR = 500;
 /** The "Level difference" table tops out at 7 ("replaced by a Fiend"). */
 export const ASTRA_CORRUPTION_MAX_STAGE = 7;
 
-/**
- * Stage 3: "moving full movement in an AP in combat causes 1d6 true
- * damage". Dice are reported for the combat caller; `fullMoveTrueDamage`
- * is the boolean hook.
- */
-export const ASTRA_FULL_MOVE_TRUE_DAMAGE_DICE = {
-  diceCount: 1,
-  diceSides: 6,
-} as const;
-
 // ---------------------------------------------------------------------------
 // Types
 // ---------------------------------------------------------------------------

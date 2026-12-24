@@ -18,7 +18,6 @@ export const MAX_ATTACK_DAMAGE = 1000;
 
 /** Reach of a melee attack when the caller states no range, in feet. */
 export const DEFAULT_MELEE_REACH_FT = 5;
-export const MAX_ATTACK_RANGE_FT = 600;
 const FEET_PER_SQUARE = 5;
 
 /** The most a damage value could come to: the number itself, or every die at its maximum. */

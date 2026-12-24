@@ -59,9 +59,6 @@ import { computeLyrianDerivedStats } from '../lyrian/derived-stats.js';
 // Canon constants
 // ---------------------------------------------------------------------------
 
-/** "every participant rolls a 1d4 and adds their initiative bonus to it". */
-export const LYRIAN_INITIATIVE_DIE_SIDES = 4;
-
 /** Surprise: "All characters who are not surprised gain a +1 to their initiative." */
 export const LYRIAN_SURPRISE_INITIATIVE_BONUS = 1;
 

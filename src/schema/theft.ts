@@ -74,12 +74,6 @@ export const HEAT_DECAY_RULES = {
 // Heat level order for comparison
 export const HEAT_LEVEL_ORDER: HeatLevel[] = ['cold', 'cool', 'warm', 'hot', 'burning'];
 
-export function getNextHeatLevel(current: HeatLevel): HeatLevel | null {
-    const idx = HEAT_LEVEL_ORDER.indexOf(current);
-    if (idx <= 0) return null; // Already cold
-    return HEAT_LEVEL_ORDER[idx - 1];
-}
-
 export function compareHeatLevels(a: HeatLevel, b: HeatLevel): number {
     return HEAT_LEVEL_ORDER.indexOf(a) - HEAT_LEVEL_ORDER.indexOf(b);
 }

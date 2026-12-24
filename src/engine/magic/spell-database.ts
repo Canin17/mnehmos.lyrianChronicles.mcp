@@ -698,25 +698,6 @@ export function isSpellAvailableToClass(spellName: string, characterClass: Spell
 }
 
 /**
- * Get all cantrips
- */
-export function getCantrips(): Spell[] {
-    return getSpellsByLevel(0);
-}
-
-/**
- * Calculate cantrip damage dice based on character level
- * Cantrips scale at 5th, 11th, and 17th level
- */
-export function getCantripDice(baseCount: number, characterLevel: number): string {
-    let diceCount = baseCount;
-    if (characterLevel >= 5) diceCount = baseCount * 2;
-    if (characterLevel >= 11) diceCount = baseCount * 3;
-    if (characterLevel >= 17) diceCount = baseCount * 4;
-    return `${diceCount}`;
-}
-
-/**
  * Calculate upcast damage dice
  */
 export function calculateUpcastDice(spell: Spell, slotLevel: number, effect?: SpellEffect): string {
