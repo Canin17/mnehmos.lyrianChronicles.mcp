@@ -158,7 +158,7 @@ const GeneratePatternSchema = z.object({
  */
 const BackgroundGenFields = {
     prompt: z.string().optional()
-        .describe('Image-generation prompt for the battle-map background — describe terrain/art/scenery only; the consumer prepends "no grid lines" and overlays the battle grid on the rendered map, so do NOT ask for grid lines or cells'),
+        .describe('Image-generation prompt for the battle-map background — describe terrain/art/scenery only; the renderer overlays the battle grid, tokens, and labels on the PNG, so do NOT ask for grid lines, cells, or labels'),
     biome: z.string().optional()
         .describe('Biome hint for the battle-map background (e.g. forest, cave, village, dungeon, swamp, battlefield)'),
     seed: z.string().optional()
