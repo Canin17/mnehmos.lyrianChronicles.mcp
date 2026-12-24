@@ -130,13 +130,13 @@ Trade-offs:
 - Data ingestion depends on upstream API quirks (base64 HTML, session headers, UUID links); capture re-runs must stay deterministic for `packHash` to be meaningful.
 
 ### Acceptance Criteria
-- [ ] `npm run lyrian:sync-runtime` produces a deterministic, schema-valid `config/lyrian-v0.13.3-runtime.json` with provenance and SHA-256 `packHash`
-- [ ] Lyrian character creation validates stat arrays, applies racial bonuses, and computes all derived stats
-- [ ] Full combat loop runs under Unit-of-Work: AP/RP economy, FILO reactions, Dodge/Block, conditions, Downed/Injuries, Encounter Conclusion
-- [ ] Skill Encounters, Interlude, Crafting, Gathering, and Housing are playable through MCP tools
-- [ ] Zero D&D 5e references remain in MCP tool schemas, descriptions, and catalogs (grep `5e`, `D&D`, `SRD`, `Open5e`, `spell slot`, `hit dice`, `AC`, `gold`, `short rest`)
-- [ ] `docs/bastion/` is replaced by `docs/fort-caen/` (P1.13); `character.origin` and `scripts/seed-bastion.ts` are removed in Phase 12, with `scripts/seed-fort-caen.ts` replacing the seeder
-- [ ] Full Vitest suite green and `npm run build` clean at every milestone boundary
+- [x] `npm run lyrian:sync-runtime` produces a deterministic, schema-valid `config/lyrian-v0.13.3-runtime.json` with provenance and SHA-256 `packHash`
+- [x] Lyrian character creation validates stat arrays, applies racial bonuses, and computes all derived stats
+- [x] Full combat loop runs under Unit-of-Work: AP/RP economy, FILO reactions, Dodge/Block, conditions, Downed/Injuries, Encounter Conclusion
+- [x] Skill Encounters, Interlude, Crafting, Gathering, and Housing are playable through MCP tools
+- [ ] Zero D&D 5e references remain in MCP tool schemas, descriptions, and catalogs (grep `5e`, `D&D`, `SRD`, `Open5e`, `spell slot`, `hit dice`, `AC`, `gold`, `short rest`) — open by design: residual `open5e`/`Open5e` identifiers are historical comments + the `properties.open5e` item passthrough (character-manage.ts, inventory-manage.ts, lyrian-item.service.ts, starting-equipment.service.ts); the README "Legacy 5e compatibility" line is deliberate (shared action names route by encounter ruleset); P12.4 deleted the Decision-#1 catalog artifacts, not every identifier.
+- [x] `docs/bastion/` is replaced by `docs/fort-caen/` (P1.13); `character.origin` and `scripts/seed-bastion.ts` are removed in Phase 12, with `scripts/seed-fort-caen.ts` replacing the seeder
+- [x] Full Vitest suite green and `npm run build` clean at every milestone boundary
 
 ### Related ADRs
 - ADR-001: Unified Tool Contract Object Model
