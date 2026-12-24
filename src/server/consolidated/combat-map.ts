@@ -525,7 +525,7 @@ async function handleRegenBackgroundAction(
         success: true,
         encounterId: params.encounterId,
         version: mapBackground.version,
-        message: `Battle-map background regenerated — generated v${mapBackground.version} for encounter ${params.encounterId} (tokens/terrain untouched; stale module url cleared). The discordBattleMap payload in the COMBAT_MAP_JSON block carries the new background — post it to Discord.`,
+        message: `Battle-map background regenerated — generated v${mapBackground.version} for encounter ${params.encounterId} (tokens/terrain untouched; stale module url cleared). Draw the new battlefield map for the players in your reply as an ASCII grid from the COMBAT_MAP_JSON payload.`,
         discordBattleMap
     };
 }

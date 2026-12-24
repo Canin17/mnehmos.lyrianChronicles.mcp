@@ -3,9 +3,12 @@
  *
  * Pure, SDK-free, DB-free builder that turns an encounter's CombatState +
  * optional character visual overrides into a structured, spoiler-safe
- * DiscordBattleMapPayload (`version: 1`): the grid viewport, background
- * identity, parsed terrain/props, visible tokens, a compact embed, and one
- * action row of three unique custom_id buttons. The rendered PNG is a
+ * DiscordBattleMapPayload (`version: 3`): the grid viewport, background
+ * identity, parsed terrain/props, visible tokens, semi-transparent
+ * overlays, a compact embed, and a token-inspector select row ABOVE a
+ * Refresh/Legend button row (BM-A4/BM-A5 shape — the BM-A5 amendment
+ * dropped the third regen button; BM-A6 added the tokenLayout contract +
+ * per-token centerX/centerY additively). The rendered PNG is a
  * CONSUMER concern (rpg-mcp-live / TomoriBot) — this module is the shared
  * JSON contract every consumer renders from.
  *
@@ -1097,8 +1100,8 @@ export function buildDiscordBattleMapPayload(
     };
 
     // Chunk P6: unique custom_ids across BOTH rows (the inspector select +
-    // the three buttons) — a collision would be a Discord 400 50035 at post
-    // time; fail here with the offender named.
+    // the Refresh/Legend buttons) — a collision would be a Discord 400 50035
+    // at post time; fail here with the offender named.
     const components = buildComponents(encounterId, tokens);
     assertUniqueDiscordCustomIds(components);
 
