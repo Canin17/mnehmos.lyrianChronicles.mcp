@@ -25,6 +25,7 @@ import { getDb, closeDb } from '../../../src/storage/index.js';
 import { CharacterRepository } from '../../../src/storage/repos/character.repo.js';
 import { ClassProgressionRepo } from '../../../src/storage/repos/class-progression.repo.js';
 import { InventoryRepository } from '../../../src/storage/repos/inventory.repo.js';
+import { computeLyrianBurdenSummary } from '../../../src/engine/lyrian/burden.js';
 import { atomic } from '../../../src/storage/unit-of-work.js';
 import { withErrorFlag } from '../../../src/utils/tool-response.js';
 
@@ -842,6 +843,229 @@ describe('Progressive Lyrian Character Creation (character_manage)', () => {
             expect(btInspect.slug).toBe('rich-parents');
             expect(btInspect.cost).toBe(300);
             expect(btInspect.buyingNote).toContain('Step 4');
+        });
+    });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // 6. Step 6 Equipment: Burden, Storage Zones (combat/pack/mount/airship),
+    //    Containers, Add/Remove/Move/Clear, Armor Preview & Commit Parity
+    // ═══════════════════════════════════════════════════════════════════════
+    describe('Step 6 equipment: burden, storage zones, containers, and cart editing', () => {
+        async function advanceToEquipment() {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId, step: 'race', primaryRace: 'chimera', playerChoice: 'Chimera' });
+            await call({ action: 'creation_step', draftId, step: 'race_detail', ancestry: 'catfolk', playerChoice: 'Catfolk' });
+            await call({ action: 'creation_step', draftId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId, step: 'derived_review', confirmStats: true, playerChoice: 'Confirmed' });
+            await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'rich-parents', confirmStep: true, playerChoice: 'Rich Parents (+3000 Clim)' });
+            await call({ action: 'creation_step', draftId, step: 'classes', confirmStep: true, playerChoice: 'Done classes' });
+            const toEq = await call({ action: 'creation_step', draftId, step: 'skills', confirmStep: true, playerChoice: 'Done skills' });
+            return { draftId: draftId as string, startStep: toEq };
+        }
+
+        it('tracks Combat Burden accurately for unequipped combat items, moving kits/items to pack/mount/airship, and container warnings', async () => {
+            const { draftId, startStep } = await advanceToEquipment();
+            expect(startStep.data.step).toBe('equipment');
+            expect(startStep.data.options.starterContainers.some((c: any) => c.slug === 'backpack')).toBe(true);
+            expect(startStep.data.options.starterContainers.some((c: any) => c.slug === 'adventurer-s-kit')).toBe(true);
+            expect(startStep.data.options.storageZones).toHaveLength(4);
+
+            // 1. Add 3x Cat Elixir in 'combat' (unequipped belt potions STILL count toward Combat Burden = 3!)
+            const addPotions = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                addItem: 'cat-elixir',
+                quantity: 3,
+                playerChoice: 'Buy 3 Cat Elixirs for combat belt',
+            });
+            expect(addPotions.isError).toBeFalsy();
+            expect(addPotions.data.draftSummary.budgets.combatBurden).toBe(3);
+            expect(addPotions.data.draftSummary.budgets.climSpent).toBe(600);
+
+            // 2. Partial remove: drop 1 Cat Elixir -> 2 remain, +200 Clim refunded, Combat Burden drops to 2
+            const removeOne = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                removeItem: 'cat-elixir',
+                quantity: 1,
+                playerChoice: 'Remove 1 Cat Elixir',
+            });
+            expect(removeOne.isError).toBeFalsy();
+            expect(removeOne.data.draftSummary.budgets.combatBurden).toBe(2);
+            expect(removeOne.data.draftSummary.budgets.climSpent).toBe(400);
+
+            // 3. Add Camping Kit in combat (burden 2, kit usableInCombat: true)
+            const addKit = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                addItem: 'camping-kit',
+                playerChoice: 'Buy Camping Kit',
+            });
+            expect(addKit.isError).toBeFalsy();
+            expect(addKit.data.draftSummary.budgets.combatBurden).toBe(4);
+            expect(addKit.data.draftSummary.budgets.burdenSummary.kitStatuses[0]).toMatchObject({
+                name: 'Camping Kit',
+                zone: 'combat',
+                usableInCombat: true,
+                retrieveApCost: 0,
+            });
+
+            // 4. Move Camping Kit to 'pack' -> 0 Combat Burden, 4 AP retrieve, triggers missing-backpack warning!
+            const stowKit = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                moveItem: 'camping-kit',
+                storageZone: 'pack',
+                playerChoice: 'Stow Camping Kit in backpack',
+            });
+            expect(stowKit.isError).toBeFalsy();
+            expect(stowKit.data.draftSummary.budgets.combatBurden).toBe(2);
+            expect(stowKit.data.draftSummary.budgets.burdenSummary.zones.pack.itemCount).toBe(1);
+            expect(stowKit.data.draftSummary.budgets.burdenSummary.kitStatuses[0]).toMatchObject({
+                name: 'Camping Kit',
+                zone: 'pack',
+                usableInCombat: false,
+                retrieveApCost: 4,
+            });
+            expect(stowKit.data.draftSummary.budgets.containerWarnings.some((w: string) => w.includes('Backpack'))).toBe(true);
+
+            // 5. Buy a Backpack (50 Clim, 0 Burden) -> clears missing-backpack warning!
+            const addBackpack = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                addItem: 'backpack',
+                playerChoice: 'Buy a Backpack for pack storage',
+            });
+            expect(addBackpack.isError).toBeFalsy();
+            expect(addBackpack.data.draftSummary.budgets.containersOwned.hasBackpack).toBe(true);
+            expect(addBackpack.data.draftSummary.budgets.containerWarnings.some((w: string) => w.includes('Backpack'))).toBe(false);
+
+            // 6. Equip Medium Armor in combat -> updates live Derived Stats (Guard +2, Evasion -4, Init -2) & Combat Burden +2!
+            const baseGuard = addBackpack.data.draftSummary.derivedStats.guard;
+            const baseEvasion = addBackpack.data.draftSummary.derivedStats.evasion;
+            const addArmor = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                addItem: 'armor--medium-',
+                storageZone: 'combat',
+                equipped: true,
+                playerChoice: 'Buy and equip Medium Armor',
+            });
+            expect(addArmor.isError).toBeFalsy();
+            expect(addArmor.data.draftSummary.budgets.combatBurden).toBe(4); // 2 elixirs + 2 armor
+            expect(addArmor.data.draftSummary.derivedStats.guard).toBe(baseGuard + 2);
+            expect(addArmor.data.draftSummary.derivedStats.evasion).toBe(baseEvasion - 4);
+
+            // Cannot equip an item while moving it into 'pack'
+            const badEquipInPack = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                moveItem: 'armor--medium-',
+                storageZone: 'pack',
+                equipped: true,
+                playerChoice: 'Try equipping armor in backpack',
+            });
+            expect(badEquipInPack.isError).toBe(true);
+            expect(badEquipInPack.data.message).toContain("Cannot equip");
+
+            // 7. Commit and verify exact SQLite storage_zone, equipped, and Burden parity!
+            await call({ action: 'creation_step', draftId, step: 'equipment', confirmStep: true, playerChoice: 'Equipment finalized' });
+            const committed = await call({
+                action: 'creation_commit',
+                draftId,
+                playerConfirmedSheet: true,
+                name: 'Packrat Ranger',
+            });
+            expect(committed.isError).toBeFalsy();
+            expect(committed.data.burdenSummary.combatBurden).toBe(4);
+            expect(committed.data.derivedStats.guard).toBe(baseGuard + 2);
+            expect(committed.data.derivedStats.evasion).toBe(baseEvasion - 4);
+
+            const inv = new InventoryRepository(getDb()).getInventoryWithDetails(committed.data.characterId);
+            const persistedKit = inv.items.find((i) => i.item.name === 'Camping Kit')!;
+            const persistedArmor = inv.items.find((i) => i.item.name === 'Armor (Medium)')!;
+            const persistedElixir = inv.items.find((i) => i.item.name === 'Cat Elixir')!;
+            expect(persistedKit.storageZone).toBe('pack');
+            expect(persistedKit.equipped).toBe(false);
+            expect(persistedArmor.storageZone).toBe('combat');
+            expect(persistedArmor.equipped).toBe(true);
+            expect(persistedElixir.storageZone).toBe('combat');
+            expect(persistedElixir.quantity).toBe(2);
+
+            // Engine burden summary on persisted SQLite rows matches draft & commit 100%!
+            const dbBurden = computeLyrianBurdenSummary(
+                inv.items.map((e) => ({
+                    itemId: e.item.id,
+                    name: e.item.name,
+                    type: e.item.type,
+                    quantity: e.quantity,
+                    weight: e.item.weight,
+                    storageZone: e.storageZone,
+                    burden: e.item.burden,
+                    isKit: e.item.isKit,
+                    isMaterial: e.item.isMaterial,
+                    properties: e.item.properties,
+                })),
+                10,
+            );
+            expect(dbBurden.combatBurden).toBe(committed.data.burdenSummary.combatBurden);
+            expect(dbBurden.zones.pack.itemCount).toBe(1);
+        });
+
+        it('detects over-burdened (Rooted) state, supports mount/airship storage, and clearEquipment refunds all Clim', async () => {
+            const { draftId } = await advanceToEquipment();
+
+            // Buy 11x Cat Elixirs in combat -> Combat Burden 11 > 10 => OVER BURDENED (Rooted)!
+            const heavy = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                addItem: 'cat-elixir',
+                quantity: 11,
+                storageZone: 'combat',
+                playerChoice: 'Buy 11 Cat Elixirs',
+            });
+            expect(heavy.isError).toBeFalsy();
+            expect(heavy.data.draftSummary.budgets.overBurdenLimit).toBe(true);
+            expect(heavy.data.draftSummary.budgets.burdenSummary.appliesRooted).toBe(true);
+            expect(heavy.data.draftSummary.budgets.containerWarnings.some((w: string) => w.includes('ROOTED'))).toBe(true);
+
+            // Buy a Mule and move Elixirs to 'mount' -> drops Combat Burden to 0, clears Rooted & mount warnings!
+            await call({ action: 'creation_step', draftId, step: 'equipment', addItem: 'mule', playerChoice: 'Buy Mule' });
+            const stowed = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                moveItem: 'cat-elixir',
+                storageZone: 'mount',
+                playerChoice: 'Put extra Elixirs in Mule saddlebags',
+            });
+            expect(stowed.isError).toBeFalsy();
+            expect(stowed.data.draftSummary.budgets.combatBurden).toBe(0);
+            expect(stowed.data.draftSummary.budgets.overBurdenLimit).toBe(false);
+            expect(stowed.data.draftSummary.budgets.containersOwned.hasMount).toBe(true);
+            expect(stowed.data.draftSummary.budgets.containerWarnings).toHaveLength(0);
+
+            // clearEquipment wipes cart & refunds 100% of Clim
+            const cleared = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'equipment',
+                clearEquipment: true,
+                playerChoice: 'Start equipment cart over',
+            });
+            expect(cleared.isError).toBeFalsy();
+            expect(cleared.data.draftSummary.equipment).toHaveLength(0);
+            expect(cleared.data.draftSummary.budgets.climSpent).toBe(0);
+            expect(cleared.data.draftSummary.budgets.climRemaining).toBe(6000);
         });
     });
 });

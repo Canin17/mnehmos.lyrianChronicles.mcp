@@ -50,9 +50,21 @@ import type {
     LyrianPrimaryRace,
 } from '../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats, type LyrianDerivedStats } from '../engine/lyrian/derived-stats.js';
+import { extractEquippedArmorLoadout } from '../engine/lyrian/armor.js';
 import { halve } from '../engine/lyrian/rules-math.js';
 import { validateSkillAllocation } from '../engine/lyrian/skill-caps.js';
-import { resolveLyrianBurden } from '../engine/lyrian/burden.js';
+import {
+    computeLyrianBurdenSummary,
+    isLyrianKit,
+    isLyrianMaterial,
+    normalizeLyrianStorageZone,
+    resolveLyrianBurden,
+    LYRIAN_MATERIAL_STACK_CAP,
+    LYRIAN_PACK_RETRIEVE_AP_COST,
+    type LyrianBurdenItem,
+    type LyrianBurdenSummary,
+    type LyrianStorageZone,
+} from '../engine/lyrian/burden.js';
 import {
     LYRIAN_MAIN_STAT_ARRAY,
     LYRIAN_SUB_STAT_ARRAY,
@@ -228,6 +240,9 @@ const FIELD_OWNER_STEP: Record<string, LyrianCreationStep[]> = {
     clearSkills: ['skills'],
     addItem: ['equipment'],
     removeItem: ['equipment'],
+    moveItem: ['equipment'],
+    storageZone: ['equipment'],
+    clearEquipment: ['equipment'],
     quantity: ['equipment'],
     equipped: ['equipment'],
     name: ['review'],
@@ -304,6 +319,12 @@ export interface DraftEquipmentEntry {
     quantity: number;
     burden: number;
     equipped: boolean;
+    /** Lyrian storage zone: 'combat' counts toward Combat Burden; 'pack'|'mount'|'airship' = 0 Combat Burden (4 AP to retrieve). */
+    storageZone: LyrianStorageZone;
+    isKit?: boolean;
+    isMaterial?: boolean;
+    type?: string;
+    subType?: string;
 }
 
 export interface DraftStepLogEntry {
@@ -402,6 +423,9 @@ export interface CreationStepInput {
     // Step 6
     addItem?: string;
     removeItem?: string;
+    moveItem?: string;
+    storageZone?: LyrianStorageZone;
+    clearEquipment?: boolean;
     quantity?: number;
     equipped?: boolean;
     // Step 7
@@ -466,7 +490,12 @@ function parseDraftState(record: CreationDraftRecord): LyrianCreationDraftState 
         interludeActions: Array.isArray(parsed.interludeActions) ? parsed.interludeActions : [],
         skills: parsed.skills && typeof parsed.skills === 'object' ? parsed.skills : {},
         expertises: Array.isArray(parsed.expertises) ? parsed.expertises : [],
-        equipment: Array.isArray(parsed.equipment) ? parsed.equipment : [],
+        equipment: Array.isArray(parsed.equipment)
+            ? parsed.equipment.map((e) => ({
+                ...e,
+                storageZone: normalizeLyrianStorageZone((e as Partial<DraftEquipmentEntry>).storageZone),
+            }))
+            : [],
         stepLog: Array.isArray(parsed.stepLog) ? parsed.stepLog : [],
     };
 }
@@ -617,6 +646,21 @@ function computeEffectiveStats(state: LyrianCreationDraftState): {
     if (effectiveMainStats && effectiveSubStats) {
         const budgets = computeDraftBudgets(state);
         const baseSpeed = state.ancestry ? (ANCESTRY_BASE_SPEED[state.ancestry.toLowerCase()] ?? 20) : 20;
+        // Include equipped combat-zone armor/shields in derived stats preview (Guard, Evasion/Init penalties, Block)!
+        const equippedLoadoutInput = state.equipment
+            .filter((e) => e.equipped && normalizeLyrianStorageZone(e.storageZone) === 'combat')
+            .map((e) => {
+                const catalogItem = findLyrianItem(e.sourceKey);
+                const engineItem = catalogItem ? toEngineLyrianItem(catalogItem) : null;
+                return {
+                    equipped: true,
+                    quantity: e.quantity,
+                    item: engineItem
+                        ? { name: engineItem.name, type: engineItem.type, properties: engineItem.properties }
+                        : { name: e.name, type: e.type },
+                };
+            });
+        const armorLoadout = extractEquippedArmorLoadout(equippedLoadoutInput);
         const computed = computeLyrianDerivedStats({
             ...effectiveMainStats,
             ...effectiveSubStats,
@@ -624,6 +668,12 @@ function computeEffectiveStats(state: LyrianCreationDraftState): {
             spiritCore: budgets.projectedSpiritCore,
             baseSpeed,
             baseBurdenLimit: budgets.burdenLimit,
+            equipmentGuard: armorLoadout.equipmentGuard,
+            armorEvasionPenalty: armorLoadout.armorEvasionPenalty,
+            armorInitPenalty: armorLoadout.armorInitPenalty,
+            armorBlockValue: armorLoadout.armorBlockValue,
+            shieldBlockBonus: armorLoadout.shieldBlockBonus,
+            armorProficient: armorLoadout.armorProficient,
         });
         // Ground-truth builder: Wide Circuits breakthroughs add +1 Max Mana each.
         const wideCircuitsBonus = countBreakthroughsMatching(state, (slug) => slug.startsWith('wide-circuits'));
@@ -651,6 +701,15 @@ export interface SpiritCoreBreakdown {
     astraResistance: number;
     skyboundCap: number;
     rule: string;
+}
+
+export interface DraftContainersOwned {
+    hasBackpack: boolean;
+    hasAdventurersKit: boolean;
+    hasMount: boolean;
+    hasFuelCartridgePack: boolean;
+    materialBags: string[];
+    containers: string[];
 }
 
 export interface DraftBudgetSummary {
@@ -684,6 +743,106 @@ export interface DraftBudgetSummary {
     combatBurden: number;
     totalBurden: number;
     overBurdenLimit: boolean;
+    burdenSummary: LyrianBurdenSummary;
+    containersOwned: DraftContainersOwned;
+    containerWarnings: string[];
+}
+
+const BACKPACK_SLUGS = new Set(['backpack', 'adventurer-s-kit', 'winged-backpack']);
+const MATERIAL_BAG_SLUGS = new Set(['food-bag', 'botany-bag', 'mining-bag']);
+const STARTER_CONTAINER_SLUGS = [
+    'backpack',
+    'adventurer-s-kit',
+    'camping-kit',
+    'winged-backpack',
+    'fuel-cartridge-pack',
+    'food-bag',
+    'botany-bag',
+    'mining-bag',
+    'mule',
+    'cart',
+    'horse',
+] as const;
+
+function analyzeDraftContainersAndBurden(
+    equipment: readonly DraftEquipmentEntry[],
+    burdenLimit: number,
+): {
+    burdenSummary: LyrianBurdenSummary;
+    totalBurden: number;
+    containersOwned: DraftContainersOwned;
+    containerWarnings: string[];
+} {
+    const burdenItems: LyrianBurdenItem[] = equipment.map((e) => {
+        const catalogItem = findLyrianItem(e.sourceKey);
+        const engineItem = catalogItem ? toEngineLyrianItem(catalogItem) : null;
+        return {
+            itemId: e.slug,
+            name: e.name,
+            type: engineItem?.type ?? e.type,
+            subType: catalogItem?.subType ?? e.subType,
+            quantity: e.quantity,
+            burden: e.burden,
+            storageZone: normalizeLyrianStorageZone(e.storageZone),
+            isKit: e.isKit ?? (engineItem ? isLyrianKit(engineItem) : undefined),
+            isMaterial: e.isMaterial ?? (engineItem ? isLyrianMaterial(engineItem) : undefined),
+            properties: engineItem?.properties,
+        };
+    });
+
+    const burdenSummary = computeLyrianBurdenSummary(burdenItems, burdenLimit);
+    const totalBurden = equipment.reduce((sum, e) => sum + e.burden * e.quantity, 0);
+
+    const hasBackpack = equipment.some((e) => BACKPACK_SLUGS.has(e.slug));
+    const hasAdventurersKit = equipment.some((e) => e.slug === 'adventurer-s-kit');
+    const hasMount = equipment.some((e) => {
+        const cat = findLyrianItem(e.sourceKey);
+        return (cat?.type ?? e.type) === 'Mount';
+    });
+    const hasFuelCartridgePack = equipment.some((e) => e.slug === 'fuel-cartridge-pack');
+    const materialBags = equipment.filter((e) => MATERIAL_BAG_SLUGS.has(e.slug)).map((e) => e.name);
+    const containers = equipment
+        .filter((e) => {
+            const cat = findLyrianItem(e.sourceKey);
+            return BACKPACK_SLUGS.has(e.slug)
+                || MATERIAL_BAG_SLUGS.has(e.slug)
+                || e.slug === 'fuel-cartridge-pack'
+                || (cat?.type ?? e.type) === 'Mount'
+                || (cat?.subType ?? e.subType) === 'Storage';
+        })
+        .map((e) => e.name);
+
+    const containerWarnings: string[] = [];
+    if (burdenSummary.isOverBurdened) {
+        containerWarnings.push(
+            `OVER BURDEN LIMIT (${burdenSummary.combatBurden}/${burdenSummary.burdenLimit}): you will be ROOTED in combat! `
+            + `Move non-essential items or kits into 'pack', 'mount', or 'airship' via moveItem + storageZone (0 Combat Burden, ${LYRIAN_PACK_RETRIEVE_AP_COST} AP to retrieve), or remove items via removeItem.`,
+        );
+    }
+    if (burdenSummary.zones.pack.itemCount > 0 && !hasBackpack) {
+        containerWarnings.push(
+            'You have item(s) stored in "pack" without owning a Backpack (50 Clim, 0 Burden), Adventurer\'s Kit (100 Clim, 1 Burden — includes Backpack + rope/torches/bedroll), or Winged Backpack. Consider buying one!',
+        );
+    }
+    if (burdenSummary.zones.mount.itemCount > 0 && !hasMount) {
+        containerWarnings.push(
+            'You have item(s) stored in "mount" without owning a Mount/Cart (e.g. Mule 1,000 Clim, Cart 500 Clim, Horse 2,000 Clim) — confirm with your GM if using a party mount.',
+        );
+    }
+
+    return {
+        burdenSummary,
+        totalBurden,
+        containersOwned: {
+            hasBackpack,
+            hasAdventurersKit,
+            hasMount,
+            hasFuelCartridgePack,
+            materialBags,
+            containers,
+        },
+        containerWarnings,
+    };
 }
 
 /** Simulate exact LyrianProgressionService duplicate-ability refunds across the draft's breakthroughs & classes. */
@@ -834,10 +993,11 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
         (slug) => slug === 'organized-inventory' || slug === 'organized-inventory-ii' || slug === 'organized-inventory-iii',
     );
     const burdenLimit = BASE_BURDEN_LIMIT + arachneBonus + orgInvBonus;
-    const combatBurden = state.equipment
-        .filter((e) => e.equipped)
-        .reduce((sum, e) => sum + e.burden * e.quantity, 0);
-    const totalBurden = state.equipment.reduce((sum, e) => sum + e.burden * e.quantity, 0);
+    const { burdenSummary, totalBurden, containersOwned, containerWarnings } = analyzeDraftContainersAndBurden(
+        state.equipment,
+        burdenLimit,
+    );
+    const combatBurden = burdenSummary.combatBurden;
 
     return {
         breakthroughPoolTotal: CREATION_BT_BUDGET,
@@ -869,7 +1029,10 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
         burdenLimit,
         combatBurden,
         totalBurden,
-        overBurdenLimit: combatBurden > burdenLimit,
+        overBurdenLimit: burdenSummary.isOverBurdened,
+        burdenSummary,
+        containersOwned,
+        containerWarnings,
     };
 }
 
@@ -1192,18 +1355,22 @@ function buildStepGuide(step: LyrianCreationStep, state: LyrianCreationDraftStat
         case 'equipment':
             return {
                 ...base,
-                whatThisStepIs: 'Buy starting weapons, armor, and adventuring gear using your starting Clim while keeping an eye on your Combat Burden Limit.',
+                whatThisStepIs: 'Buy starting weapons, armor, containers, kits, and adventuring gear using your starting Clim, and organize items between Combat Ready gear and non-combat storage (Backpack, Mount/Saddlebags, Airship).',
                 rules: [
-                    `Clim Budget: ${budgets.climRemaining}/${budgets.climTotal} Clim remaining | Combat Burden: ${budgets.combatBurden}/${budgets.burdenLimit} (exceeding Burden Limit inflicts Rooted in combat!).`,
-                    'Browse categories: Equipment (Weapons/Armor), Adventuring Essentials, Alchemy, Artifice, Crafting, Mount, Talisman.',
-                    'Story artifacts (Divine Arms, Astra Relics) are not purchasable at character creation.',
-                    'Interactive step: adding/removing items STAYS on Step 6 until you pass confirmStep: true.',
+                    `Clim Budget: ${budgets.climRemaining}/${budgets.climTotal} Clim remaining | Combat Burden: ${budgets.combatBurden}/${budgets.burdenLimit}${budgets.overBurdenLimit ? ' (OVER LIMIT — ROOTED!)' : ''} | Pack: ${budgets.burdenSummary.zones.pack.itemCount} item(s) | Mount: ${budgets.burdenSummary.zones.mount.itemCount} | Airship: ${budgets.burdenSummary.zones.airship.itemCount}.`,
+                    'STORAGE ZONES (RB §Burden): Only items in "combat" count toward Combat Burden (going over Burden Limit inflicts Rooted!). Items stored in "pack" (Backpack), "mount" (Saddlebags/Cart), or "airship" contribute 0 Combat Burden, but retrieving them in combat takes 4 AP.',
+                    'CONTAINERS: Buy a Backpack (50 Clim, 0 Burden) or Adventurer\'s Kit (100 Clim, 1 Burden — includes a Backpack + rope/torches/bedroll + holds up to 5 burden of Adventuring Essentials combat-ready for 0 burden!) to unlock non-combat pack storage. Mounts/Carts unlock saddlebag storage; Material Bags add +2,000 material capacity.',
+                    'KITS RULE: A kit carried in "combat" counts toward Combat Burden and is usable; a kit stored in "pack"/"mount"/"airship" has 0 Burden and cannot be used while stored (4 AP to retrieve).',
+                    'MATERIALS RULE: Materials carry 0 Burden in any zone and cap at 1,000 units per distinct material.',
+                    'ARMOR & SHIELDS: Equipping armor/shields in "combat" immediately updates your Guard, Evasion, Initiative, and Block Value in Derived Stats! (Story artifacts — Divine Arms, Astra Relics — cannot be bought at creation.)',
+                    'FULL CART EDITING: Use addItem (with quantity, storageZone, equipped), removeItem (partial or full quantity — refunds Clim), moveItem (move between combat/pack/mount/airship or toggle equipped), or clearEquipment: true. Step stays open until confirmStep: true.',
                 ],
                 whatToExplainToPlayer: [
-                    `Tell the player their Clim budget (${budgets.climRemaining} Clim remaining) and Burden Limit (${budgets.burdenLimit}), and suggest or search gear matching their classes/playstyle (use creation_status { draftId, query, category }).`,
-                    'Ask what equipment they want to buy — or if they are ready to move to Step 7: Review.',
+                    `Tell the player their Clim budget (${budgets.climRemaining} Clim remaining), Burden Limit (${budgets.burdenLimit}), and how Combat Burden vs Backpack/Mount/Airship storage works (4 AP to retrieve from pack).`,
+                    'Suggest starting essentials (weapon, armor/shield if relevant, Backpack or Adventurer\'s Kit, potions/kits) matching their classes — browse with creation_status { draftId, query, filterCategory }.',
+                    'Ask what gear they want to buy, remove, or stow in their backpack — or if they are ready for Step 7: Review.',
                 ],
-                howToSubmit: 'Browse with creation_status { draftId, query, category }. Add/remove with creation_step { draftId, step: "equipment", addItem | removeItem, quantity?, equipped?, playerChoice }. Pass confirmStep: true when ready for Step 7 Review.',
+                howToSubmit: 'Browse: creation_status { draftId, query, filterCategory }. Edit cart: creation_step { draftId, step: "equipment", addItem | removeItem | moveItem (+ storageZone: "combat"|"pack"|"mount"|"airship", equipped?) | clearEquipment, quantity?, playerChoice }. Pass confirmStep: true when ready for Step 7 Review.',
             };
 
         case 'review':
@@ -1523,12 +1690,40 @@ function buildStepOptions(
                         summary: full ? summarizeText(full.description, 120) : '',
                     };
                 });
+            const starterContainers = STARTER_CONTAINER_SLUGS
+                .map((slug) => findLyrianItem(slug))
+                .filter((item): item is NonNullable<typeof item> => Boolean(item))
+                .map((item) => {
+                    const engineItem = toEngineLyrianItem(item);
+                    const cost = item.cost ?? 0;
+                    return {
+                        slug: item.slug,
+                        name: item.name,
+                        type: item.type,
+                        subType: item.subType,
+                        cost,
+                        burden: resolveLyrianBurden(engineItem),
+                        affordable: cost <= budgets.climRemaining,
+                        summary: summarizeText(item.description, 150),
+                    };
+                });
+
             return {
                 climRemaining: budgets.climRemaining,
                 climTotal: budgets.climTotal,
                 combatBurden: budgets.combatBurden,
                 burdenLimit: budgets.burdenLimit,
                 overBurdenLimit: budgets.overBurdenLimit,
+                burdenSummary: budgets.burdenSummary,
+                containersOwned: budgets.containersOwned,
+                containerWarnings: budgets.containerWarnings,
+                storageZones: [
+                    { zone: 'combat', combatBurden: 'Counts toward Burden Limit', retrieveApCost: 0, note: 'Worn armor, wielded weapons, belt potions, carried kits.' },
+                    { zone: 'pack', combatBurden: '0 Combat Burden', retrieveApCost: LYRIAN_PACK_RETRIEVE_AP_COST, note: 'Stored in Backpack / Adventurer\'s Kit / Winged Backpack. Kits stored here cannot be used until retrieved (4 AP).' },
+                    { zone: 'mount', combatBurden: '0 Combat Burden', retrieveApCost: LYRIAN_PACK_RETRIEVE_AP_COST, note: 'Stored in saddlebags or cart on a Mount.' },
+                    { zone: 'airship', combatBurden: '0 Combat Burden', retrieveApCost: LYRIAN_PACK_RETRIEVE_AP_COST, note: 'Left aboard an Airship (usually inaccessible during field combat).' },
+                ],
+                starterContainers,
                 categories: ['Equipment', 'Adventuring Essentials', 'Alchemy', 'Artifice', 'Crafting', 'Mount', 'Talisman'],
                 query: query || null,
                 category: browse?.category ?? null,
@@ -2651,6 +2846,11 @@ export class LyrianCharacterCreationService {
 
             case 'equipment': {
                 const notes: string[] = [];
+                if (input.clearEquipment) {
+                    const count = state.equipment.length;
+                    state.equipment = [];
+                    notes.push(`Cleared equipment cart (${count} entry/entries removed; Clim refunded).`);
+                }
                 if (input.removeItem) {
                     const queryNorm = normalizedLookup(input.removeItem);
                     const idx = state.equipment.findIndex(
@@ -2658,12 +2858,13 @@ export class LyrianCharacterCreationService {
                     );
                     if (idx === -1) throw new Error(`Item '${input.removeItem}' is not in the equipment cart.`);
                     const qtyToRemove = input.quantity ?? state.equipment[idx].quantity;
+                    if (qtyToRemove < 1) throw new Error('quantity must be at least 1.');
                     if (qtyToRemove >= state.equipment[idx].quantity) {
                         const [removed] = state.equipment.splice(idx, 1);
-                        notes.push(`Removed ${removed.quantity}x ${removed.name} from equipment cart.`);
+                        notes.push(`Removed ${removed.quantity}x ${removed.name} (+${removed.unitCost * removed.quantity} Clim refunded).`);
                     } else {
                         state.equipment[idx].quantity -= qtyToRemove;
-                        notes.push(`Removed ${qtyToRemove}x ${state.equipment[idx].name} (${state.equipment[idx].quantity} remaining).`);
+                        notes.push(`Removed ${qtyToRemove}x ${state.equipment[idx].name} (+${state.equipment[idx].unitCost * qtyToRemove} Clim refunded; ${state.equipment[idx].quantity} remaining).`);
                     }
                 }
                 if (input.addItem) {
@@ -2689,10 +2890,40 @@ export class LyrianCharacterCreationService {
                     }
                     const engineItem = toEngineLyrianItem(item);
                     const burden = resolveLyrianBurden(engineItem);
-                    const equipped = input.equipped ?? (engineItem.type === 'weapon' || engineItem.type === 'armor');
-                    const existing = state.equipment.find((e) => e.slug === item.slug && e.equipped === equipped);
+                    const kit = isLyrianKit(engineItem);
+                    const material = isLyrianMaterial(engineItem);
+                    const targetZone: LyrianStorageZone = input.storageZone
+                        ? normalizeLyrianStorageZone(input.storageZone)
+                        : 'combat';
+
+                    if (targetZone !== 'combat' && input.equipped === true) {
+                        throw new Error(
+                            `Cannot equip '${item.name}' while stored in '${targetZone}'. Equip items in 'combat' zone, or omit equipped: true when stowing in '${targetZone}'.`,
+                        );
+                    }
+
+                    const equipped = targetZone === 'combat'
+                        ? (input.equipped ?? (engineItem.type === 'weapon' || engineItem.type === 'armor'))
+                        : false;
+
+                    // One row per item slug to match SQLite inventory_items (character_id, item_id) PK.
+                    const existing = state.equipment.find((e) => e.slug === item.slug);
+                    const nextQty = (existing?.quantity ?? 0) + quantity;
+                    if (material && nextQty > LYRIAN_MATERIAL_STACK_CAP) {
+                        throw new Error(
+                            `Material stack cap: '${item.name}' would reach ${nextQty} units (cap ${LYRIAN_MATERIAL_STACK_CAP} per distinct material).`,
+                        );
+                    }
+
                     if (existing) {
-                        existing.quantity += quantity;
+                        existing.quantity = nextQty;
+                        if (input.storageZone) {
+                            existing.storageZone = targetZone;
+                            if (targetZone !== 'combat') existing.equipped = false;
+                        }
+                        if (input.equipped !== undefined && existing.storageZone === 'combat') {
+                            existing.equipped = input.equipped;
+                        }
                     } else {
                         state.equipment.push({
                             sourceKey: item.slug,
@@ -2702,16 +2933,51 @@ export class LyrianCharacterCreationService {
                             quantity,
                             burden,
                             equipped,
+                            storageZone: targetZone,
+                            isKit: kit || undefined,
+                            isMaterial: material || undefined,
+                            type: item.type,
+                            subType: item.subType,
                         });
                     }
-                    notes.push(`Added ${quantity}x ${item.name} (${totalCost} Clim, burden ${burden * quantity}).`);
+                    notes.push(
+                        `Added ${quantity}x ${item.name} to '${targetZone}' (${totalCost} Clim; unit burden ${burden}${targetZone === 'combat' ? `, +${burden * quantity} Combat Burden` : ', 0 Combat Burden while stored'}).`,
+                    );
+                }
+                if (input.moveItem) {
+                    const queryNorm = normalizedLookup(input.moveItem);
+                    const entry = state.equipment.find(
+                        (e) => e.slug === queryNorm || normalizedLookup(e.name) === queryNorm || normalizedLookup(e.sourceKey) === queryNorm,
+                    );
+                    if (!entry) throw new Error(`Item '${input.moveItem}' is not in the equipment cart.`);
+                    if (input.storageZone === undefined && input.equipped === undefined) {
+                        throw new Error('moveItem requires storageZone ("combat"|"pack"|"mount"|"airship") and/or equipped (true|false).');
+                    }
+                    const nextZone = input.storageZone ? normalizeLyrianStorageZone(input.storageZone) : entry.storageZone;
+                    if (nextZone !== 'combat' && input.equipped === true) {
+                        throw new Error(`Cannot equip '${entry.name}' while stored in '${nextZone}'. Move it to 'combat' first.`);
+                    }
+                    const prevZone = entry.storageZone;
+                    entry.storageZone = nextZone;
+                    if (nextZone !== 'combat') {
+                        entry.equipped = false;
+                    } else if (input.equipped !== undefined) {
+                        entry.equipped = input.equipped;
+                    }
+                    notes.push(
+                        `Updated ${entry.name}: zone '${prevZone}' -> '${entry.storageZone}'${entry.equipped ? ' (equipped)' : ''}`
+                        + (entry.storageZone !== 'combat' ? ` (0 Combat Burden; ${LYRIAN_PACK_RETRIEVE_AP_COST} AP to retrieve in combat)` : '') + '.',
+                    );
                 }
                 if (input.confirmStep === true) {
+                    const postBudgets = computeDraftBudgets(state);
                     nextStep = 'review';
-                    notes.push('Equipment locked in! Moving to Step 7 (Identity, Review & Finalize).');
+                    notes.push(
+                        `Equipment locked in (Combat Burden ${postBudgets.combatBurden}/${postBudgets.burdenLimit}, ${postBudgets.climRemaining} Clim remaining)! Moving to Step 7 (Identity, Review & Finalize).`,
+                    );
                 } else if (notes.length === 0) {
                     throw new Error(
-                        'Step 6 (equipment) expects addItem, removeItem, or confirmStep: true to advance to Review.',
+                        'Step 6 (equipment) expects addItem, removeItem, moveItem (+ storageZone/equipped), clearEquipment: true, or confirmStep: true to advance to Review.',
                     );
                 }
                 stepNote = notes.join(' ');
@@ -3036,27 +3302,43 @@ export class LyrianCharacterCreationService {
             });
         }
 
-        // 6. Materialize & give Equipment + deduct Clim
-        const itemsGranted: Array<{ itemId: string; name: string; quantity: number; equipped: boolean; totalCost: number }> = [];
+        // 6. Materialize & persist Equipment with exact storageZone, equipped, slot, and quantity + deduct Clim
+        const itemsGranted: Array<{
+            itemId: string;
+            name: string;
+            quantity: number;
+            equipped: boolean;
+            storageZone: LyrianStorageZone;
+            totalCost: number;
+        }> = [];
         let totalItemCost = 0;
         for (const eq of state.equipment) {
             const mat = materializeLyrianItem(this.itemRepo, eq.sourceKey);
-            this.inventoryRepo.addItem(characterId, mat.item.id, eq.quantity);
-            if (eq.equipped) {
-                const slot = mat.item.type === 'armor'
-                    ? 'armor'
-                    : mat.item.type === 'weapon'
-                        ? 'main_hand'
-                        : 'equipped';
-                this.inventoryRepo.equipItem(characterId, mat.item.id, slot);
-            }
+            const zone = normalizeLyrianStorageZone(eq.storageZone);
+            const isEquipped = zone === 'combat' && eq.equipped;
+            const slot = isEquipped
+                ? (/shield/i.test(mat.item.name)
+                    ? 'off_hand'
+                    : mat.item.type === 'armor'
+                        ? 'armor'
+                        : mat.item.type === 'weapon'
+                            ? 'main_hand'
+                            : 'equipped')
+                : undefined;
+            this.inventoryRepo.setEntry(characterId, mat.item.id, {
+                quantity: eq.quantity,
+                equipped: isEquipped,
+                slot,
+                storageZone: zone,
+            });
             const cost = eq.unitCost * eq.quantity;
             totalItemCost += cost;
             itemsGranted.push({
                 itemId: mat.item.id,
                 name: mat.item.name,
                 quantity: eq.quantity,
-                equipped: eq.equipped,
+                equipped: isEquipped,
+                storageZone: zone,
                 totalCost: cost,
             });
         }
@@ -3103,6 +3385,7 @@ export class LyrianCharacterCreationService {
             discardedCreationBreakthroughExp: finalized.discardedExp,
             classesApplied,
             itemsGranted,
+            burdenSummary: budgets.burdenSummary,
             interludeActions: state.interludeActions,
             message: `Finalized and created Lyrian character "${finalCharacter.name}" (${race.name}${ancestry ? ` / ${ancestry.name}` : clan ? ` / ${clan.name}` : ''}) — Spirit Core ${finalSpiritCore} (Astra Resistance ${spiritCoreBreakdown.astraResistance}), ${finalCharacter.exp ?? 0} EXP remaining, ${finalCharacter.clim ?? 0} Clim remaining.`,
         };

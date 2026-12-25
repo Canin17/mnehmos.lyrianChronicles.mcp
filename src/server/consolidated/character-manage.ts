@@ -2687,15 +2687,21 @@ const CreationStepSchema = z.object({
         .describe('Step 5 (skills): Expertise list ({ skill, topic, points }; 1 skill point = 2 expertise points)'),
     clearSkills: z.boolean().optional()
         .describe('Step 5 (skills): Reset all draft skill & expertise allocations to 0'),
-    // Step 6: equipment
+    // Step 6: equipment (add / remove / move between storage zones / equip / clear)
     addItem: z.string().optional()
         .describe('Step 6 (equipment): Lyrian catalog item slug or name to purchase with starting Clim'),
     removeItem: z.string().optional()
-        .describe('Step 6 (equipment): Item slug or name to remove from the starting equipment cart'),
+        .describe('Step 6 (equipment): Item slug or name to remove from the starting equipment cart (partial via quantity, or full if omitted; refunds Clim)'),
+    moveItem: z.string().optional()
+        .describe('Step 6 (equipment): Item slug or name already in the cart to move between storage zones (combat | pack | mount | airship) and/or toggle equipped'),
+    storageZone: LyrianStorageZoneSchema.optional()
+        .describe('Step 6 (equipment): Storage zone for addItem or moveItem — "combat" (counts toward Combat Burden), "pack" (Backpack, 0 Combat Burden, 4 AP to retrieve), "mount" (Saddlebags/Cart, 0 Combat Burden), or "airship" (0 Combat Burden)'),
+    clearEquipment: z.boolean().optional()
+        .describe('Step 6 (equipment): Clear all items from the equipment cart and refund 100% of spent Clim'),
     quantity: z.number().int().min(1).optional()
-        .describe('Step 6 (equipment): Quantity to add or remove (default 1)'),
+        .describe('Step 6 (equipment): Quantity to add or remove (default 1 for addItem; full stack for removeItem)'),
     equipped: z.boolean().optional()
-        .describe('Step 6 (equipment): Whether the item is equipped / carried in combat (counts toward Combat Burden)'),
+        .describe('Step 6 (equipment): Whether a combat-zone item is equipped/worn (armor/shields immediately update Guard/Evasion/Init in Derived Stats; items stored in pack/mount/airship cannot be equipped)'),
     // Step 7: review
     name: z.string().min(1).optional()
         .describe('Step 7 (review): Character\'s final name'),
@@ -2807,6 +2813,9 @@ async function handleCreationStep(args: z.infer<typeof CreationStepSchema>): Pro
         clearSkills: args.clearSkills,
         addItem: args.addItem,
         removeItem: args.removeItem,
+        moveItem: args.moveItem,
+        storageZone: args.storageZone,
+        clearEquipment: args.clearEquipment,
         quantity: args.quantity,
         equipped: args.equipped,
         name: args.name,
@@ -3083,7 +3092,7 @@ Use the **Progressive Lyrian Chronicles v0.13.3 Character Builder** (ground trut
    - Step 3 (\`breakthroughs\`): Spend 300 creation-only breakthrough EXP (+ Human +100 shared; free 300 pool NEVER adds to Spirit Core; unspent creation pool EXP is lost after Step 3). Browse with \`creation_status\`, add/remove freely, advance with \`confirmStep: true\`.
    - Step 4 (\`classes\`): Spend 1,000 real EXP (+ Human remainder, - Slow Starter) & 3 IP. **KEY BUILD MATH:** Mastering a Tier 1 class costs 800 EXP + 1 IP (100 unlock + 7×100 steps), leaving 200 EXP + 2 IP — enough to immediately **unlock a Tier 2 class** (200 EXP + 1 IP, getting its Key Abilities) with 1 spare IP for Job/Train! You can ALSO spend Step 4 real EXP on **extra Breakthroughs** (\`addBreakthrough\`, 0 IP, adds 1:1 to Spirit Core), OR mix 2–3 Tier 1 classes! Use \`creation_status\` with \`targetClass\`, \`buildGoal\`, \`inspectClass\`, or \`inspectBreakthrough\` (read-only) to help the player plan builds. Advance with \`confirmStep: true\`.
    - Step 5 (\`skills\`): Spend 10 starting skill points (+ any Class Step 2 grants); 1 skill pt = +1 main skill OR +2 expertise points. Advance with \`confirmStep: true\`.
-   - Step 6 (\`equipment\`): Spend 3000 Clim (+ Rich Parents +3000, + Job +300) watching Burden Limit. Advance with \`confirmStep: true\`.
+   - Step 6 (\`equipment\`): Spend 3,000 Clim (+ Rich Parents +3,000, + Job +300) and organize gear across Lyrian storage zones (\`combat\` counts toward Burden Limit 10 [+2 Arachne, +1 Organized Inventory]; \`pack\` / \`mount\` / \`airship\` = 0 Combat Burden, 4 AP to retrieve). Supports \`addItem\`, \`removeItem\` (partial or full), \`moveItem\` + \`storageZone\`/\`equipped\`, and \`clearEquipment\`. Starter containers like \`Backpack\` (50 Clim, 0 Burden) or \`Adventurer's Kit\` (100 Clim, 1 Burden) unlock pack storage. Advance with \`confirmStep: true\`.
    - Step 7 (\`review\`): Set Name/background/details, show the COMPLETE sheet to the player, and wait for explicit approval.
 4. Call \`creation_commit\` with \`playerConfirmedSheet: true\` ONLY after the player confirms the Step 7 Review sheet. (Use \`creation_back\` anytime the player wants to revisit an earlier step; \`creation_cancel\` to abandon.)
 - Note: Direct \`create\` is for NPCs, GM quick-spawns, or pre-built imports — NOT for rushing a player's character creation.
@@ -3419,6 +3428,9 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         clearSkills: z.boolean().optional(),
         addItem: z.string().optional(),
         removeItem: z.string().optional(),
+        moveItem: z.string().optional(),
+        storageZone: LyrianStorageZoneSchema.optional(),
+        clearEquipment: z.boolean().optional(),
         quantity: z.number().int().min(1).optional(),
         equipped: z.boolean().optional(),
         gender: z.string().optional(),
@@ -3921,6 +3933,7 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                     } : {}),
                     ...(budgets ? {
                         'Budgets': `BT ${budgets.breakthroughPoolRemaining}/${budgets.breakthroughPoolTotal} EXP · Class/Real ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP · ${budgets.ipRemaining}/${budgets.ipTotal} IP · Skills ${budgets.skillPointsRemaining}/${budgets.skillPointsTotal} · Clim ${budgets.climRemaining}/${budgets.climTotal}`,
+                        'Burden & Zones': `Combat ${budgets.combatBurden}/${budgets.burdenLimit}${budgets.overBurdenLimit ? ' (OVER LIMIT — ROOTED!)' : ''} · Pack ${budgets.burdenSummary?.zones?.pack?.itemCount ?? 0} · Mount ${budgets.burdenSummary?.zones?.mount?.itemCount ?? 0} · Airship ${budgets.burdenSummary?.zones?.airship?.itemCount ?? 0}`,
                         'Projected Spirit Core': `${budgets.projectedSpiritCore} SC (Astra Resistance ${budgets.spiritCoreBreakdown?.astraResistance ?? Math.floor((budgets.projectedSpiritCore ?? 0) / 500)}; free 300 BT pool adds 0 SC)`,
                     } : {}),
                 });

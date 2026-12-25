@@ -130,6 +130,11 @@ export function canonicalLyrianBurden(item: LyrianBurdenItem): number | undefine
     // Materials carry no burden; the 1000-unit stack cap governs them (RB L1092-1094).
     if (isLyrianMaterial(item)) return 0;
 
+    // Non-combat storage containers (e.g., plain Backpack — subType "Storage",
+    // catalog burden: null) carry 0 Combat Burden (explicit burden: 1 on items
+    // like Fuel Cartridge Pack / Winged Backpack is already handled above).
+    if (subType === 'storage') return 0;
+
     // Modifications & attachments are not the item they modify: "Camo Mod
     // (Light Armor, A-slot)" must not resolve as Light armor burden 1
     // (H2-15 / observer BUG-19 — combat burden read 7 instead of 6). The
