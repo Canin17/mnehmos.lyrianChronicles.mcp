@@ -367,5 +367,139 @@ describe('Lyrian Keywords, Abilities, Skills & Progressive Combat', () => {
             expect(participant('hero').isHiding).toBe(false);
             expect(res.keywordRules.some((k: any) => k.slug === 'healing')).toBe(true);
         });
+
+        it('matches rulebook-0.13.3: Grapple attack lock/redirect (L864), Wound -2 Evasion (L941), Eye -10 Search (L941), Ranged AoO (L676), and Preview DR parity', async () => {
+            await setupEncounter();
+            const db = getDb();
+            const charRepo = new CharacterRepository(db);
+            const itemRepo = new ItemRepository(db);
+            const invRepo = new InventoryRepository(db);
+
+            // 1a. Attack directed at grappled hero redirects to goblin (NO reaction pause!)
+            participant('hero').grappledBy = 'goblin';
+            participant('goblin').grapplingTargetId = 'hero';
+            engine().getState()!.participants.push({
+                id: 'bandit',
+                name: 'Bandit',
+                initiative: 3,
+                hp: 20,
+                maxHp: 20,
+                isEnemy: true,
+                ap: 6,
+                maxAp: 6,
+                rp: 1,
+                maxRp: 1,
+                evasion: 8,
+                guard: 0,
+                conditions: [],
+                resistances: [],
+                vulnerabilities: [],
+                immunities: [],
+                mainStats: { power: 4, focus: 8, agility: 2, toughness: 2 },
+                position: { x: 2, y: 0 },
+            } as any);
+            const gobHpBefore = participant('goblin').hp;
+            const heroHpBefore = participant('hero').hp;
+            const redir = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'bandit',
+                targetId: 'hero',
+            }, ctx));
+            expect(redir.error, JSON.stringify(redir)).toBeFalsy();
+            expect(redir.pendingReaction).toBeFalsy();
+            expect(redir.weaponMod).toContain('Redirected from grappled target Hero');
+            expect(participant('hero').hp).toBe(heroHpBefore);
+            expect(participant('goblin').hp).toBeLessThan(gobHpBefore);
+
+            // 1b. Grappled victim cannot make attacks (RB L864)
+            participant('hero').grappledBy = 'goblin';
+            participant('goblin').grapplingTargetId = 'hero';
+            participant('hero').ap = 6;
+            const grappledAtk = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+            }, ctx));
+            expect(grappledAtk.error).toBe(true);
+            expect(grappledAtk.message).toMatch(/grappled/i);
+
+            // Clear grapple for next checks
+            participant('hero').grappledBy = null;
+            participant('goblin').grapplingTargetId = null;
+
+            // 2. Ranged AoO (L676): range > 5 triggers meleeOpportunityAttackers even on plain attack
+            participant('hero').ap = 6;
+            participant('hero').position = { x: 0, y: 0 };
+            participant('goblin').position = { x: 1, y: 0 };
+            const ranged = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'bandit',
+                range: 30,
+                skipReactionWindow: true,
+            }, ctx));
+            expect(ranged.meleeOpportunityAttackers).toContain('goblin');
+
+            // 3. Eye Injury (L941): -10 on sight-based Search check
+            participant('hero').injuries = ['eye'];
+            participant('hero').ap = 6;
+            const search = parseResult(await handleCombatAction({
+                action: 'search',
+                encounterId: eid,
+                actorId: 'hero',
+                perceptionBonus: 12,
+            }, ctx));
+            expect(search.perceptionBonus).toBe(2); // 12 - 10
+
+            // 4. Wound Injury (L941): -2 Evasion + Preview DR parity with armor mod
+            charRepo.create({
+                id: 'hero',
+                name: 'Hero',
+                hp: 40,
+                maxHp: 40,
+                mainStats: { power: 5, focus: 5, agility: 3, toughness: 3 },
+                createdAt: FIXED_TIMESTAMP,
+                updatedAt: FIXED_TIMESTAMP,
+            } as any);
+            itemRepo.create({
+                id: 'hero-slash-dr',
+                name: 'Armor (Slash DR)',
+                type: 'armor',
+                value: 2550,
+                weight: 2,
+                properties: { mod: { id: 'slash-dr', name: 'Reinforced', element: 'Slashing', dr: 5 } },
+                createdAt: FIXED_TIMESTAMP,
+                updatedAt: FIXED_TIMESTAMP,
+            });
+            invRepo.setEntry('hero', 'hero-slash-dr', { quantity: 1, equipped: true, slot: 'armor', storageZone: 'combat' });
+            participant('hero').injuries = ['wound'];
+            participant('hero').evasion = 10;
+            participant('hero').hp = 40;
+            participant('hero').rp = 3;
+            participant('goblin').ap = 6;
+
+            const pause = parseResult(await handleCombatAction({
+                action: 'heavy_attack',
+                encounterId: eid,
+                actorId: 'goblin',
+                targetId: 'hero',
+            }, ctx));
+            expect(pause.pendingReaction).toBe(true);
+            const projectedNone = pause.reactionOptions.find((o: any) => o.reaction === 'none').projectedHpLoss;
+            const resolved = parseResult(await handleCombatAction({
+                action: 'heavy_attack',
+                encounterId: eid,
+                actorId: 'goblin',
+                targetId: 'hero',
+                pendingAttackId: pause.pendingAttackId,
+                defenderReaction: 'none',
+            }, ctx));
+            // Exact HP loss matches the preview shown BEFORE the player chose!
+            expect(resolved.damage).toBe(projectedNone);
+            expect(40 - participant('hero').hp).toBe(projectedNone);
+        });
     });
 });

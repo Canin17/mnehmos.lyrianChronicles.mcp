@@ -823,7 +823,26 @@ function executeLyrianAttack(
 
     const actor = findParticipant(state, input.actorId);
     if (!input.targetId) throw new Error(`${actionName} requires targetId`);
-    const target = findParticipant(state, input.targetId);
+    let target = findParticipant(state, input.targetId);
+
+    // RB L864 (Grapple): "rendering the target incapable of any attacks."
+    if (actor.grappledBy != null) {
+        throw new Error(
+            `${actor.name} is grappled by ${actor.grappledBy} and cannot make attacks (RB L864). `
+            + 'Use grapple with escapeWith ("ap" or "rp") to build escape power to 8.',
+        );
+    }
+
+    // RB L864 (Grapple): "Any attacks directed at the target instead deals damage to you,
+    // and you cannot defend against these attacks."
+    let redirectedFromGrappleTarget: string | null = null;
+    if (target.grappledBy != null) {
+        const grappler = state.participants.find((p) => p.id === target.grappledBy);
+        if (grappler && grappler.hp > 0) {
+            redirectedFromGrappleTarget = target.name;
+            target = grappler;
+        }
+    }
 
     const attackType: LyrianAttackType =
         input.attackType
@@ -933,9 +952,13 @@ function executeLyrianAttack(
     if (trickAttack && apCost > 2) trickAttack = false;
 
     // --- Cover (P6.6) ------------------------------------------------------
-    let effectiveEvasion = target.evasion ?? 0;
+    // RB L941 (Wound Injury): "Everytime you take damage, you take an additional 1 damage
+    // and your Evasion rating is reduced by 2."
+    const targetInjuries = new Set(target.injuries ?? []);
+    const woundEvasionPenalty = targetInjuries.has('wound') ? 2 : 0;
+    let effectiveEvasion = Math.max(0, (target.evasion ?? 0) - woundEvasionPenalty);
     let effectiveGuard = target.guard ?? 0;
-    let dodgeEvasion = target.dodgeEvasion ?? 0;
+    let dodgeEvasion = Math.max(0, (target.dodgeEvasion ?? 0) - woundEvasionPenalty);
     let inFullCover = false;
     let coverCanon: string | null = null;
     let coverDefense: LyrianCoverDefenseResult | null = null;
@@ -965,7 +988,11 @@ function executeLyrianAttack(
     }
 
     const meleeOpportunityAttackers: string[] = [];
-    if (actionName === 'thrown_attack' && actor.position) {
+    // RB L676: "Attacks made with a ranged weapon, or any ability with a range bigger than 5ft ...
+    // Using a ranged attack provokes an attack of opportunity from enemies in melee weapon range.
+    // This can happen multiple times per turn."
+    const isRangedAttack = actionName === 'thrown_attack' || (input.range !== undefined && input.range > 5);
+    if (isRangedAttack && actor.position) {
         const actorPos = actor.position;
         for (const p of state.participants) {
             if (p.id === actor.id || p.hp <= 0 || !p.position) continue;
@@ -991,6 +1018,11 @@ function executeLyrianAttack(
         frozenDice.push(dice.rollDie(baseProfile.diceSides));
     }
 
+    // Hydrate target equipped armor DR BEFORE previews so reaction prompt matches final HP loss!
+    const armorModDrs = getEquippedArmorModDrs(target.id);
+    const damageReductions = armorModDrs.map((d) => ({ type: d.type, amount: d.amount }));
+    const woundIncoming = targetInjuries.has('wound') ? 1 : 0;
+
     // Preview outcome without mutating HP so defender sees EXACT rolled damage BEFORE deciding RP!
     const previewNoReaction = resolveLyrianAttack({
         attacker: {
@@ -1015,6 +1047,8 @@ function executeLyrianAttack(
             resistances: target.resistances,
             vulnerabilities: target.vulnerabilities,
             immunities: target.immunities,
+            damageReductions: damageReductions.length > 0 ? damageReductions : undefined,
+            incomingDamageBonus: woundIncoming,
             inFullCover,
             conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
         },
@@ -1048,6 +1082,8 @@ function executeLyrianAttack(
             resistances: target.resistances,
             vulnerabilities: target.vulnerabilities,
             immunities: target.immunities,
+            damageReductions: damageReductions.length > 0 ? damageReductions : undefined,
+            incomingDamageBonus: woundIncoming,
             inFullCover,
             conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
         },
@@ -1081,6 +1117,8 @@ function executeLyrianAttack(
             resistances: target.resistances,
             vulnerabilities: target.vulnerabilities,
             immunities: target.immunities,
+            damageReductions: damageReductions.length > 0 ? damageReductions : undefined,
+            incomingDamageBonus: woundIncoming,
             inFullCover,
             conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
         },
@@ -1094,7 +1132,6 @@ function executeLyrianAttack(
 
     const reactionRpCost = target.freeDefenseActive === true ? 0 : (trickAttack ? 2 : 1);
     const declared = target.declaredDefense;
-    const armorModDrs = getEquippedArmorModDrs(target.id);
     const matchingDr = armorModDrs.find((d) => d.type === resolvedDamageType.toLowerCase());
 
     const pendingId = `atk-${state.round}-${(state.pendingAttacks?.length ?? 0) + 1}`;
@@ -1142,19 +1179,23 @@ function executeLyrianAttack(
     // Canon: "After seeing the damage, the defender may choose how they wish to react."
     // Defaults ON for PC defenders with affordable RP and no pre-declared reaction so the LLM
     // cannot steamroll past a player's Dodge / Block / RP decision!
-    const canAffordReaction = target.freeDefenseActive === true || (target.rp ?? 0) >= reactionRpCost;
+    // RB L864: a grappler absorbing a redirected attack "cannot defend against these attacks".
+    const canAffordReaction = !redirectedFromGrappleTarget && (target.freeDefenseActive === true || (target.rp ?? 0) >= reactionRpCost);
     const shouldPauseForReaction =
-        input.awaitReaction === true
-        || (
-            state.progressiveReactions !== false
-            && input.skipReactionWindow !== true
-            && input.defenderReaction === undefined
-            && declared !== 'dodge'
-            && declared !== 'block'
-            && target.isEnemy === false
-            && !targetWasDowned
-            && canAffordReaction
-            && previewNoReaction.accuracy.hit
+        !redirectedFromGrappleTarget
+        && (
+            input.awaitReaction === true
+            || (
+                state.progressiveReactions !== false
+                && input.skipReactionWindow !== true
+                && input.defenderReaction === undefined
+                && declared !== 'dodge'
+                && declared !== 'block'
+                && target.isEnemy === false
+                && !targetWasDowned
+                && canAffordReaction
+                && previewNoReaction.accuracy.hit
+            )
         );
 
     if (shouldPauseForReaction) {
@@ -1239,13 +1280,14 @@ function executeLyrianAttack(
     }
 
     // --- Immediate resolution (existing behavior) --------------------------
-    const reactionChoice: LyrianDefenseReaction | undefined =
-        input.defenderReaction
-        ?? (declared === 'dodge' || declared === 'block' ? declared : undefined);
+    const reactionChoice: LyrianDefenseReaction | undefined = redirectedFromGrappleTarget
+        ? 'none'
+        : (input.defenderReaction
+            ?? (declared === 'dodge' || declared === 'block' ? declared : undefined));
     let reactionRpPaid = 0;
     let reactionSource: 'none' | 'at-attack' | 'declared' = 'none';
 
-    if (reactionChoice !== undefined) {
+    if (reactionChoice !== undefined && !redirectedFromGrappleTarget) {
         if (input.defenderReaction !== undefined) {
             reactionRpPaid = resolveReactionPayment(actor, target, actionName, trickAttack, reactionChoice, apCost);
             reactionSource = reactionChoice === 'none' ? 'none' : 'at-attack';
@@ -1255,6 +1297,11 @@ function executeLyrianAttack(
         target.declaredDefense = null;
     }
 
+    const combinedNote = [
+        weaponModNote,
+        redirectedFromGrappleTarget ? `Redirected from grappled target ${redirectedFromGrappleTarget} — grappler cannot defend (RB L864)` : undefined,
+    ].filter(Boolean).join(' · ') || undefined;
+
     return finalizePendingLyrianAttack(
         engine,
         state,
@@ -1262,7 +1309,7 @@ function executeLyrianAttack(
         reactionChoice ?? 'none',
         reactionSource,
         reactionRpPaid,
-        weaponModNote,
+        combinedNote,
         coverDefense,
     );
 }
@@ -2042,9 +2089,13 @@ export function executeLyrianCombatAction(
             // hidden enemies in a 20x20ft area within 30ft range. For every +5
             // bonus you have in Perception, the range increases by 10ft."
             spendAp(actor, LYRIAN_STEALTH_ACTION_AP_COST, action);
-            const perceptionBonus = input.perceptionBonus !== undefined
+            const basePerceptionBonus = input.perceptionBonus !== undefined
                 ? input.perceptionBonus
                 : characterSkillBonus(actor.id, 'perception');
+            // RB L941 (Eye Injury): "Reduces any sight-related checks by 10 and reduces your hit rate by 3."
+            const perceptionBonus = new Set(actor.injuries ?? []).has('eye')
+                ? basePerceptionBonus - 10
+                : basePerceptionBonus;
             const rangeFt = 30 + 10 * Math.floor(Math.max(0, perceptionBonus) / 5);
             // Lore audit #9 (RB L856): the search covers a 20x20ft area within
             // range — not a radius around the actor. The area defaults to the
