@@ -210,7 +210,15 @@ export const lyrianActionExtraFields = {
     skipReactionWindow: z.boolean().optional()
         .describe('Explicitly bypass the progressive RP/Guard reaction pause and resolve immediately (GM override / automated fixtures).'),
     pendingAttackId: z.string().optional()
-        .describe('ID of an open pending attack awaiting a defender reaction (returned when an attack pauses). Resolved via dodge, block, or re-calling the attack with defenderReaction.'),
+        .describe('ID of an open pending attack/push awaiting a defender reaction (returned when an action pauses). Resolved via dodge, block, push+resist, cancelPendingAttack, or re-calling the attack with defenderReaction.'),
+    cancelPendingAttack: z.boolean().optional()
+        .describe('FILO reaction cancellation (RB L522): cancel pendingAttackId (e.g. defender moved out of range via a reaction ability) and refund the attacker AP/RP/Mana.'),
+    incomingDamage: z.number().int().min(0).optional()
+        .describe('Block (RB L632): spend 1 RP (0 with Defend) to Block non-attack damage (AoE save, trap, Burning, falling) using Block Guard.'),
+    nonLethal: z.boolean().optional()
+        .describe('Unarmed attack (RB L1208): non-lethal strike — dropping a target to 0 HP renders them Downed instead of killing Grunts.'),
+    drawWeapon: z.boolean().optional()
+        .describe('Small Weapons (Hidden Weapon, RB L1227): mark drawing the weapon this attack to trigger the 1/combat Trick Attack.'),
     coverTier: z.string().optional()
         .describe('Defender cover tier (none/low/high/full; legacy aliases normalize) — P6.6 cover defense'),
     mountId: z.string().optional().describe('Mount roster slug (P6.10: horse, boar, wolf, pegasus, wyvern, giant-dragonfly)'),
@@ -623,12 +631,43 @@ function finalizePendingLyrianAttack(
         state.pendingAttacks = state.pendingAttacks.filter((p) => p.id !== pending.id);
     }
 
+    // Apply weapon group passive adjustments that modify HP post-resolver:
+    //   - Axes (Wild Swing, RB L1227): on a miss, deal 4 (Light) or 8 (Heavy/Precise) reduced by Guard (min 1; no on-damage).
+    //   - Bludgeoning (Hollow Blow, RB L1227): +2 (Light/Precise) or +4 (Heavy) bonus damage when target Blocks.
+    //   - Heavy Blades / 2H Longsword (Overpower / Versatile, RB L1227): extra unmaximized crit die (kept even if Blocked).
+    let passiveHpDelta = 0;
+    const passiveNotes: string[] = [];
+    if (!resolution.accuracy.hit && pending.wildSwingDamage && pending.wildSwingDamage > 0) {
+        const wildDmg = Math.max(1, pending.wildSwingDamage - pending.effectiveGuard);
+        passiveHpDelta += wildDmg;
+        passiveNotes.push(`Wild Swing (Axe miss): ${wildDmg} damage (${pending.wildSwingDamage} - Guard ${pending.effectiveGuard}, min 1; no on-damage)`);
+    }
+    if (resolution.accuracy.hit && reactionChoice === 'block' && pending.hollowBlowBonus && pending.hollowBlowBonus > 0) {
+        passiveHpDelta += pending.hollowBlowBonus;
+        passiveNotes.push(`Hollow Blow (Bludgeoning vs Block): +${pending.hollowBlowBonus} damage`);
+    }
+    if (resolution.accuracy.hit && resolution.critical && pending.overpowerCritDice) {
+        const sides = pending.overpowerCritDice === '1d12' ? 12 : 4;
+        const critExtra = engine.lyrianDice().rollDie(sides);
+        passiveHpDelta += critExtra;
+        passiveNotes.push(`Crit Bonus (${pending.overpowerCritDice}): +${critExtra} extra damage (kept even if Blocked)`);
+    }
+
     // --- Apply ---------------------------------------------------------------
     const hpBefore = target.hp;
     if (resolution.pools.temp) {
         target.tempHp = Math.max(0, (target.tempHp ?? 0) - resolution.pools.temp.absorbed);
     }
-    target.hp = resolution.hpAfter;
+    let nextHp = resolution.hpAfter;
+    if (passiveHpDelta > 0) {
+        const tempLeft = target.tempHp ?? 0;
+        const tempAbsorb = Math.min(tempLeft, passiveHpDelta);
+        if (tempAbsorb > 0) target.tempHp = tempLeft - tempAbsorb;
+        nextHp -= (passiveHpDelta - tempAbsorb);
+    }
+    target.hp = nextHp;
+    const totalHpLost = hpBefore - target.hp;
+    const isNowDowned = target.hp <= 0;
 
     // Canon: "Expose is removed once the target is critically hit (regardless of if they defend or not)."
     let exposeRemoved = false;
@@ -640,8 +679,14 @@ function finalizePendingLyrianAttack(
         }
     }
 
-    if (resolution.downed) {
-        engine.applyLyrianDownedTransitions(target.id);
+    if (isNowDowned) {
+        // RB L1208: non-lethal unarmed attacks knock targets Downed instead of killing Grunts.
+        if (pending.nonLethal && target.unitTier === 'grunt') {
+            target.isDowned = true;
+            passiveNotes.push('Non-lethal Unarmed: Grunt knocked unconscious (Downed) instead of slain (RB L1208)');
+        } else {
+            engine.applyLyrianDownedTransitions(target.id);
+        }
         try {
             const concDb = getDb();
             breakConcentration(
@@ -653,7 +698,12 @@ function finalizePendingLyrianAttack(
             // Non-DB participants (mounts, tokens) have no character row.
         }
     }
-    actor.isHiding = false;
+    // RB L1228: Set of Missiles does NOT break Hiding when attacking from stealth.
+    if (!pending.isSetOfMissiles) {
+        actor.isHiding = false;
+    } else if (actor.isHiding === true) {
+        passiveNotes.push('Set of Missiles: stealth preserved (RB L1228)');
+    }
     target.attackedSinceLastTurn = true;
     trackLyrianAction(actor, pending.actionName);
 
@@ -668,8 +718,8 @@ function finalizePendingLyrianAttack(
 
     // --- Report --------------------------------------------------------------
     const outcome = resolution.accuracy.hit
-        ? (resolution.hpLost > 0 ? `hits ${target.name} for ${resolution.hpLost} damage` : `hits ${target.name} (0 damage after pools)`)
-        : `misses ${target.name}`;
+        ? (totalHpLost > 0 ? `hits ${target.name} for ${totalHpLost} damage` : `hits ${target.name} (0 damage after pools)`)
+        : (totalHpLost > 0 ? `misses ${target.name} (Wild Swing deals ${totalHpLost} damage)` : `misses ${target.name}`);
     const report: LyrianActionReport = {
         lyrianAction: true,
         action: pending.actionName,
@@ -681,7 +731,7 @@ function finalizePendingLyrianAttack(
         damageType: pending.damageType,
         hit: resolution.accuracy.hit,
         critical: resolution.critical,
-        damage: resolution.hpLost,
+        damage: totalHpLost,
         reaction: reactionChoice,
         reactionSource,
         trickAttack: pending.trickAttack,
@@ -693,10 +743,12 @@ function finalizePendingLyrianAttack(
         exposeRemoved,
         pendingAttackId: pending.id,
         weaponMod: weaponModNote ?? null,
+        weaponPassiveNotes: passiveNotes,
         message: `${actor.name} ${outcome}`,
         effect: `${pending.attackType} attack (${pending.damageType}) on ${target.name}: ${outcome}`
             + (pending.trickAttack ? ' (Trick Attack — double RP to react)' : '')
-            + (exposeRemoved ? ' [Expose consumed on crit]' : ''),
+            + (exposeRemoved ? ' [Expose consumed on crit]' : '')
+            + (passiveNotes.length > 0 ? ` [${passiveNotes.join('; ')}]` : ''),
     };
 
     let output = `⚔️ LYRIAN ${pending.attackType.toUpperCase()} ATTACK — ${actor.name} → ${target.name}\n`;
@@ -728,6 +780,9 @@ function finalizePendingLyrianAttack(
     } else if (reactionSource === 'pending_reaction') {
         output += `  ${target.name} reacted to pending attack ${pending.id} with ${reactionChoice}\n`;
     }
+    if (passiveNotes.length > 0) {
+        output += `  Weapon Passives: ${passiveNotes.join(' · ')}\n`;
+    }
     output += `Costs: ${pending.apSpent} AP spent (${actor.ap ?? 0} remaining)`;
     if (reactionRpPaid > 0) {
         output += ` | ${target.name} paid ${reactionRpPaid} RP to ${reactionChoice}`;
@@ -745,7 +800,7 @@ function finalizePendingLyrianAttack(
                 hpBefore, hpAfter: target.hp, maxHp: target.maxHp,
             },
             defeated: target.hp <= 0,
-            damage: resolution.hpLost,
+            damage: totalHpLost,
             message: report.message,
             detailedBreakdown: output,
         },
@@ -806,7 +861,7 @@ function executeLyrianAttack(
     const state = requireState(engine);
     requireLyrianRuleset(state, actionName);
 
-    // ─── Phase 2: Resolve an already-open pending attack reaction ───────────
+    // ─── Phase 2: Resolve or Cancel an already-open pending attack reaction ─
     if (input.pendingAttackId) {
         const pending = (state.pendingAttacks ?? []).find((p) => p.id === input.pendingAttackId);
         if (!pending) {
@@ -816,6 +871,35 @@ function executeLyrianAttack(
         }
         const actor = findParticipant(state, pending.attackerId);
         const target = findParticipant(state, pending.targetId);
+
+        // RB L522-524 (FILO Reaction Cancellation): refund exact AP/RP/Mana if target invalidated the attack!
+        if (input.cancelPendingAttack === true) {
+            state.pendingAttacks = (state.pendingAttacks ?? []).filter((p) => p.id !== pending.id);
+            actor.ap = Math.min(actor.maxAp ?? 99, (actor.ap ?? 0) + pending.apSpent);
+            actor.rp = Math.min(actor.maxRp ?? 99, (actor.rp ?? 0) + pending.rpSpent);
+            const manaRefund = pending.abilityMeta?.manaSpent ?? 0;
+            if (manaRefund > 0) {
+                actor.mana = Math.min(actor.maxMana ?? 99, (actor.mana ?? 0) + manaRefund);
+            }
+            const report: LyrianActionReport = {
+                lyrianAction: true,
+                action: pending.actionName,
+                success: true,
+                apSpent: 0,
+                rpSpent: 0,
+                cancelled: true,
+                pendingAttackId: pending.id,
+                refunded: { ap: pending.apSpent, rp: pending.rpSpent, mana: manaRefund },
+                message: `Pending attack ${pending.id} cancelled — refunded ${pending.apSpent} AP`
+                    + (pending.rpSpent ? `, ${pending.rpSpent} RP` : '')
+                    + (manaRefund ? `, ${manaRefund} Mana` : '')
+                    + ` to ${actor.name} (RB L522).`,
+                effect: `Attack cancelled by reaction; full cost refunded to ${actor.name}.`,
+            };
+            return simpleResult(actionName, actor, report,
+                `↩️ FILO REACTION CANCEL — ${pending.id}\n${report.message}`);
+        }
+
         const reactionChoice: LyrianDefenseReaction = input.defenderReaction ?? 'none';
         const reactionRpPaid = resolveReactionPayment(actor, target, pending.actionName, pending.trickAttack, reactionChoice, 0);
         return finalizePendingLyrianAttack(engine, state, pending, reactionChoice, 'pending_reaction', reactionRpPaid);
@@ -879,15 +963,36 @@ function executeLyrianAttack(
         apCost = LYRIAN_ATTACK_ACTION_AP[attackType];
     }
 
-    // --- Weapon profile (P8.4) ---------------------------------------------
-    if (input.weaponGroup) {
-        const weaponGroup = input.weaponGroup;
+    // --- Weapon profile (P8.4) + Weapon Group Passives (RB L1226-1243) -------
+    const WEAPON_GROUP_ALIASES: Record<string, string> = {
+        pickaxe: 'axe',
+        sickle: 'axe',
+        hori: 'small',
+        smiths_hammer: 'bludgeoning',
+        'smiths-hammer': 'bludgeoning',
+    };
+    const canonicalWeaponGroup = input.weaponGroup
+        ? (WEAPON_GROUP_ALIASES[input.weaponGroup.toLowerCase()] ?? input.weaponGroup.toLowerCase())
+        : undefined;
+    let wildSwingDamage = 0;
+    let hollowBlowBonus = 0;
+    let overpowerCritDice: '1d4' | '1d12' | undefined;
+    let isSetOfMissiles = false;
+    let isShotgun = false;
+    let weaponFlatDamageBonus = 0;
+    let armorPierceGuardDelta = 0;
+    let smallWeaponTrickBonus = false;
+    const distanceFtForPassives = (actor.position && target.position)
+        ? lyrianDistanceFt(actor.position, target.position)
+        : undefined;
+
+    if (canonicalWeaponGroup) {
         const profile = resolveWeaponAttackProfile({
             weapon: {
-                group: weaponGroup as LyrianWeaponGroupId | 'unarmed' | 'improvised',
+                group: canonicalWeaponGroup as LyrianWeaponGroupId | 'unarmed' | 'improvised',
                 isTwoHanded: input.isTwoHanded
             },
-            isProficient: input.isProficient ?? characterWeaponProficiency(actor.id, weaponGroup),
+            isProficient: input.isProficient ?? characterWeaponProficiency(actor.id, canonicalWeaponGroup),
             attackType,
             dualWieldUsedThisTurn: actor.dualWieldUsedThisTurn ?? false
         });
@@ -895,17 +1000,55 @@ function executeLyrianAttack(
         if (profile.hasPinpoint) keywords.pinpoint = true;
         isTwoHandedMelee = profile.isTwoHanded && profile.effectiveRangeFt === null;
         damageProfile = profile.damage;
+
+        // Twinblade (Twin Strike, RB L1227) allows dual-wield even though it is Two-Handed!
         if (input.dualWield) {
-            if (!profile.canUseDualWieldOffhand) {
+            const canDualWield = profile.canUseDualWieldOffhand
+                || (canonicalWeaponGroup === 'twinblade' && attackType === 'light' && !(actor.dualWieldUsedThisTurn ?? false));
+            if (!canDualWield) {
                 throw new Error(
-                    'Dual Wield requires a basic light attack with a One-Handed weapon, unused this turn ' +
+                    'Dual Wield requires a basic light attack with a One-Handed weapon (or Twinblade), unused this turn ' +
                     '("another light attack with the second weapon for 0 AP")'
                 );
             }
             apCost = DUAL_WIELD_OFFHAND_AP_COST;
         }
+
+        // Signature weapon group passives (only when proficient!)
+        if (profile.isProficient) {
+            if (canonicalWeaponGroup === 'katana') keywords.keen = true;
+            if (canonicalWeaponGroup === 'axe') wildSwingDamage = attackType === 'light' ? 4 : 8;
+            if (canonicalWeaponGroup === 'bludgeoning') hollowBlowBonus = attackType === 'heavy' ? 4 : 2;
+            if (canonicalWeaponGroup === 'heavy_blade') overpowerCritDice = attackType === 'heavy' ? '1d12' : '1d4';
+            if (canonicalWeaponGroup === 'longsword' && profile.isTwoHanded) overpowerCritDice = '1d4';
+            if (canonicalWeaponGroup === 'crossbow' && (distanceFtForPassives === undefined || distanceFtForPassives <= 30)) {
+                armorPierceGuardDelta = profile.isTwoHanded ? 2 : 1;
+            }
+            if (canonicalWeaponGroup === 'musket') armorPierceGuardDelta = 1;
+            if (canonicalWeaponGroup === 'shotgun') isShotgun = true;
+            if (canonicalWeaponGroup === 'set_of_missiles') isSetOfMissiles = true;
+            if (canonicalWeaponGroup === 'whip' && distanceFtForPassives === 10) weaponFlatDamageBonus += 1;
+            if (canonicalWeaponGroup === 'giant_scissors' && (target.guard ?? 0) === 0) weaponFlatDamageBonus += 1;
+            if (canonicalWeaponGroup === 'small' && input.drawWeapon === true && !actor.smallWeaponTrickUsedThisCombat) {
+                smallWeaponTrickBonus = true;
+                actor.smallWeaponTrickUsedThisCombat = true;
+            }
+            // Dueling Weapons (RB L1227): 3 non-Heavy attacks on 1 target in a turn -> next Dodge/Block costs 0 RP!
+            if (canonicalWeaponGroup === 'dueling') {
+                if (attackType === 'heavy') {
+                    actor.duelingTargetId = null;
+                    actor.duelingCount = 0;
+                } else if (actor.duelingTargetId === target.id) {
+                    actor.duelingCount = (actor.duelingCount ?? 0) + 1;
+                    if (actor.duelingCount >= 3) actor.freeDefenseActive = true;
+                } else {
+                    actor.duelingTargetId = target.id;
+                    actor.duelingCount = 1;
+                }
+            }
+        }
     } else if (input.dualWield) {
-        throw new Error('Dual Wield requires a weaponGroup (One-Handed light attack)');
+        throw new Error('Dual Wield requires a weaponGroup (One-Handed light attack or Twinblade)');
     }
 
     if (damageProfile === undefined && typeof input.damage === 'number') {
@@ -941,15 +1084,18 @@ function executeLyrianAttack(
     spendRp(actor, rpCost, actionName);
     if (input.dualWield) actor.dualWieldUsedThisTurn = true;
 
-    // --- Trick Attack (P6.4) -----------------------------------------------
-    let trickAttack = actor.isHiding === true;
+    // --- Trick Attack (P6.4) + Stealth Melee Window (RB L570) + Hidden Weapon (RB L1227) ---
+    const isRangedForStealth = actionName === 'thrown_attack' || (input.range !== undefined && input.range > 5);
+    const usedStealthWindow = actor.stealthMeleeWindow === true && !isRangedForStealth;
+    if (actor.stealthMeleeWindow) actor.stealthMeleeWindow = false;
+    let trickAttack = actor.isHiding === true || usedStealthWindow || smallWeaponTrickBonus;
     if (trickAttack) {
         const watched = state.participants.some(
             watcher => watcher.id !== actor.id && isInsideOverwatchCone(watcher, actor.position)
         );
-        if (watched) trickAttack = false;
+        if (watched && !smallWeaponTrickBonus) trickAttack = false;
     }
-    if (trickAttack && apCost > 2) trickAttack = false;
+    if (trickAttack && apCost > 2 && !smallWeaponTrickBonus) trickAttack = false;
 
     // --- Cover (P6.6) ------------------------------------------------------
     // RB L941 (Wound Injury): "Everytime you take damage, you take an additional 1 damage
@@ -957,7 +1103,7 @@ function executeLyrianAttack(
     const targetInjuries = new Set(target.injuries ?? []);
     const woundEvasionPenalty = targetInjuries.has('wound') ? 2 : 0;
     let effectiveEvasion = Math.max(0, (target.evasion ?? 0) - woundEvasionPenalty);
-    let effectiveGuard = target.guard ?? 0;
+    let effectiveGuard = Math.max(0, (target.guard ?? 0) - armorPierceGuardDelta);
     let dodgeEvasion = Math.max(0, (target.dodgeEvasion ?? 0) - woundEvasionPenalty);
     let inFullCover = false;
     let coverCanon: string | null = null;
@@ -988,11 +1134,9 @@ function executeLyrianAttack(
     }
 
     const meleeOpportunityAttackers: string[] = [];
-    // RB L676: "Attacks made with a ranged weapon, or any ability with a range bigger than 5ft ...
-    // Using a ranged attack provokes an attack of opportunity from enemies in melee weapon range.
-    // This can happen multiple times per turn."
+    // RB L676: ranged attacks provoke AoO from melee-range enemies — EXCEPT Shotgun (Point Blank, RB L1233)!
     const isRangedAttack = actionName === 'thrown_attack' || (input.range !== undefined && input.range > 5);
-    if (isRangedAttack && actor.position) {
+    if (isRangedAttack && !isShotgun && actor.position) {
         const actorPos = actor.position;
         for (const p of state.participants) {
             if (p.id === actor.id || p.hp <= 0 || !p.position) continue;
@@ -1003,7 +1147,7 @@ function executeLyrianAttack(
 
     const actorInjuries = new Set(actor.injuries ?? []);
     const accuracyBonus = (actorInjuries.has('eye') ? -3 : 0) + weaponMod.focusBonus;
-    const damageBonus = weaponMod.powerBonus;
+    const damageBonus = weaponMod.powerBonus + weaponFlatDamageBonus;
     const attackerPower = actor.mainStats?.power ?? 0;
     const attackerFocus = actor.mainStats?.focus ?? 0;
 
@@ -1173,13 +1317,18 @@ function executeLyrianAttack(
         hitIfDodge: previewDodge.accuracy.hit,
         criticalIfNoReaction: previewNoReaction.critical,
         createdAtRound: state.round,
+        weaponGroup: canonicalWeaponGroup,
+        nonLethal: input.nonLethal === true && canonicalWeaponGroup === 'unarmed',
+        isSetOfMissiles,
+        wildSwingDamage: wildSwingDamage || undefined,
+        hollowBlowBonus: hollowBlowBonus || undefined,
+        overpowerCritDice,
     };
 
     // --- Progressive RP / Guard Reaction Gate ------------------------------
     // Canon: "After seeing the damage, the defender may choose how they wish to react."
-    // Defaults ON for PC defenders with affordable RP and no pre-declared reaction so the LLM
-    // cannot steamroll past a player's Dodge / Block / RP decision!
-    // RB L864: a grappler absorbing a redirected attack "cannot defend against these attacks".
+    // Defaults ON for PCs, allied NPCs, AND Heroic/Boss enemies with affordable RP (Grunts stay immediate per RB L500).
+    const isStrategicDefender = target.isEnemy === false || target.unitTier === 'heroic' || target.unitTier === 'boss';
     const canAffordReaction = !redirectedFromGrappleTarget && (target.freeDefenseActive === true || (target.rp ?? 0) >= reactionRpCost);
     const shouldPauseForReaction =
         !redirectedFromGrappleTarget
@@ -1191,7 +1340,7 @@ function executeLyrianAttack(
                 && input.defenderReaction === undefined
                 && declared !== 'dodge'
                 && declared !== 'block'
-                && target.isEnemy === false
+                && isStrategicDefender
                 && !targetWasDowned
                 && canAffordReaction
                 && previewNoReaction.accuracy.hit
@@ -1353,6 +1502,9 @@ export function executeLyrianCombatAction(
     switch (action) {
         // ─── P7.4: Lyrian ability uses (resolveLyrianAbility pipeline) ───────
         case 'use_ability':
+            if (input.pendingAttackId) {
+                return executeLyrianAttack(engine, input, 'use_ability');
+            }
             return executeLyrianAbilityUse(engine, input);
 
         // ─── Attacks ────────────────────────────────────────────────────────
@@ -1381,6 +1533,41 @@ export function executeLyrianCombatAction(
                 const attacker = findParticipant(state, pending.attackerId);
                 const reactionRpPaid = resolveReactionPayment(attacker, actor, pending.actionName, pending.trickAttack, action, 0);
                 return finalizePendingLyrianAttack(engine, state, pending, action, 'pending_reaction', reactionRpPaid);
+            }
+            // RB L632: "you may use the Block reaction in general when taking damage even if
+            // the damage didn't come from an attack."
+            if (action === 'block' && input.incomingDamage !== undefined) {
+                const cost = actor.freeDefenseActive === true ? 0 : 1;
+                spendRp(actor, cost, action);
+                const consumedFree = actor.freeDefenseActive === true;
+                if (consumedFree) actor.freeDefenseActive = false;
+                const blockGuard = actor.blockGuard ?? ((actor.mainStats?.toughness ?? 0) * 2);
+                const afterGuard = Math.max(0, input.incomingDamage - blockGuard);
+                const hpBefore = actor.hp;
+                const tempLeft = actor.tempHp ?? 0;
+                const tempAbsorb = Math.min(tempLeft, afterGuard);
+                if (tempAbsorb > 0) actor.tempHp = tempLeft - tempAbsorb;
+                const hpLoss = afterGuard - tempAbsorb;
+                actor.hp = hpBefore - hpLoss;
+                if (actor.hp <= 0) {
+                    engine.applyLyrianDownedTransitions(actor.id);
+                }
+                const report: LyrianActionReport = {
+                    lyrianAction: true,
+                    action,
+                    success: true,
+                    apSpent: 0,
+                    rpSpent: cost,
+                    freeDefenseConsumed: consumedFree,
+                    incomingDamage: input.incomingDamage,
+                    blockGuard,
+                    damage: hpLoss,
+                    message: `${actor.name} Blocks ${input.incomingDamage} non-attack damage (Guard ${blockGuard}) → takes ${hpLoss} HP loss`,
+                    effect: `Non-attack Block (RB L632): ${input.incomingDamage} - Guard ${blockGuard} = ${afterGuard} (${hpLoss} HP loss)`,
+                };
+                return simpleResult(action, actor, report,
+                    `🛡️ LYRIAN BLOCK (non-attack) — ${actor.name}\n${report.effect}\n` +
+                    `Costs: ${cost} RP spent (${actor.rp ?? 0} remaining)`);
             }
             // Otherwise pre-declare Dodge / Block for the next incoming attack
             const cost = actor.freeDefenseActive === true ? 0 : 1;
@@ -1465,6 +1652,12 @@ export function executeLyrianCombatAction(
             // movement that says otherwise — it keeps its own cover logic.)
             const lostHiding = actor.isHiding === true;
             actor.isHiding = false;
+            // RB L570: "After you move, if you moved next to a target in melee range,
+            // you may make a single melee attack against them and still be considered in stealth
+            // for that attack ... being revealed through the Overwatch action removes this."
+            if (lostHiding && !revealedByOverwatch) {
+                actor.stealthMeleeWindow = true;
+            }
             const report: LyrianActionReport = {
                 lyrianAction: true, action, success: true,
                 apSpent: moveResult.apSpent, rpSpent: 0,
@@ -1571,6 +1764,40 @@ export function executeLyrianCombatAction(
             requireLyrianRuleset(state, action);
             // "Push: 2 AP - 5ft: You push a target that's the same size as you
             // or smaller than you 5ft. The target may spend 1 RP to not get pushed."
+            // Resolve an already-open pending push resist decision (RB L854)
+            if (input.pendingAttackId) {
+                const pendingPush = (state.pendingAttacks ?? []).find(
+                    (p) => p.id === input.pendingAttackId && p.kind === 'push',
+                );
+                if (!pendingPush) {
+                    throw new Error(`Pending push '${input.pendingAttackId}' not found.`);
+                }
+                const pushTarget = findParticipant(state, pendingPush.targetId);
+                state.pendingAttacks = (state.pendingAttacks ?? []).filter((p) => p.id !== pendingPush.id);
+                let pushResisted = false;
+                if (input.resist === true) {
+                    if ((pushTarget.rp ?? 0) < 1) {
+                        throw new Error(`${pushTarget.name} needs 1 RP to resist Push.`);
+                    }
+                    pushTarget.rp = (pushTarget.rp ?? 0) - 1;
+                    pushResisted = true;
+                } else if (pendingPush.pushDestination) {
+                    pushTarget.position = pendingPush.pushDestination;
+                }
+                const report: LyrianActionReport = {
+                    lyrianAction: true, action, success: true,
+                    apSpent: pendingPush.apSpent, rpSpent: pushResisted ? 1 : 0,
+                    resisted: pushResisted,
+                    pendingAttackId: pendingPush.id,
+                    message: pushResisted
+                        ? `${pushTarget.name} spends 1 RP to resist ${pendingPush.attackerName}'s Push`
+                        : `${pendingPush.attackerName} pushes ${pushTarget.name} 5ft`,
+                    effect: pushResisted ? 'Push resisted (1 RP)' : `Pushed ${pushTarget.name} 5ft away`,
+                };
+                return simpleResult(action, actor, report,
+                    `🫳 LYRIAN PUSH — ${pendingPush.attackerName} → ${pushTarget.name}\n${report.effect}`);
+            }
+
             if (!input.targetId) throw new Error('Push requires targetId');
             const target = findParticipant(state, input.targetId);
             if (sizeRank(target) > sizeRank(actor)) {
@@ -1582,6 +1809,78 @@ export function executeLyrianCombatAction(
                 throw new Error('Push requires positions on both creatures (the push direction is away from the pusher)');
             }
             spendAp(actor, LYRIAN_PUSH_AP_COST, action);
+            const dx = Math.sign(target.position.x - actor.position.x);
+            const dy = Math.sign(target.position.y - actor.position.y);
+            const pushDest = {
+                x: target.position.x + (dx === 0 && dy === 0 ? 1 : dx),
+                y: target.position.y + dy,
+                ...(target.position.z !== undefined ? { z: target.position.z } : {}),
+            };
+            const isStrategicPushTarget = target.isEnemy === false || target.unitTier === 'heroic' || target.unitTier === 'boss';
+            if (
+                input.resist === undefined
+                && input.skipReactionWindow !== true
+                && state.progressiveReactions !== false
+                && isStrategicPushTarget
+                && (target.rp ?? 0) >= 1
+            ) {
+                const pushId = `push-${state.round}-${(state.pendingAttacks?.length ?? 0) + 1}`;
+                state.pendingAttacks = [
+                    ...(state.pendingAttacks ?? []),
+                    {
+                        id: pushId,
+                        kind: 'push',
+                        actionName: 'push',
+                        attackerId: actor.id,
+                        attackerName: actor.name,
+                        targetId: target.id,
+                        targetName: target.name,
+                        attackType: 'light',
+                        isTwoHandedMelee: false,
+                        damageType: 'physical',
+                        keywords: {},
+                        apSpent: LYRIAN_PUSH_AP_COST,
+                        rpSpent: 0,
+                        trickAttack: false,
+                        reactionRpCost: 1,
+                        accuracyRoll: 0,
+                        accuracyBonus: 0,
+                        damageBonus: 0,
+                        attackerPower: 0,
+                        attackerFocus: 0,
+                        damageDice: [],
+                        rawDamageTotal: 0,
+                        damageFormula: 'push',
+                        effectiveEvasion: 0,
+                        dodgeEvasion: 0,
+                        effectiveGuard: 0,
+                        blockGuard: 0,
+                        inFullCover: false,
+                        coverCanon: null,
+                        defenderDr: 0,
+                        defenderDrNote: null,
+                        targetWasDowned: false,
+                        meleeOpportunityAttackers: [],
+                        hitIfNoReaction: true,
+                        hitIfDodge: false,
+                        criticalIfNoReaction: false,
+                        createdAtRound: state.round,
+                        pushDestination: pushDest,
+                    },
+                ];
+                const report: LyrianActionReport = {
+                    lyrianAction: true, action, success: true,
+                    pendingReaction: true, pendingAttackId: pushId,
+                    apSpent: LYRIAN_PUSH_AP_COST, rpSpent: 0,
+                    reactionRpCost: 1,
+                    message: `⏸️ Awaiting ${target.name}'s decision to spend 1 RP to resist ${actor.name}'s Push`,
+                    effect: `STOP — ask ${target.name}: spend 1 RP to resist Push (resist: true) or be pushed 5ft (resist: false).`,
+                };
+                return simpleResult(action, actor, report,
+                    `> ⏸️ **STOP — WAIT FOR ${target.name.toUpperCase()}'S PUSH RESIST CHOICE**\n`
+                    + `${actor.name} used Push (2 AP). ${target.name} (${target.rp ?? 0} RP) may spend **1 RP** to resist.\n`
+                    + `Pending ID: \`${pushId}\``);
+            }
             let resisted = false;
             if (input.resist === true) {
                 if ((target.rp ?? 0) >= 1) {

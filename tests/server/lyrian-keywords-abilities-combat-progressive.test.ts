@@ -25,6 +25,7 @@ import { CharacterRepository } from '../../src/storage/repos/character.repo.js';
 import { ItemRepository } from '../../src/storage/repos/item.repo.js';
 import { InventoryRepository } from '../../src/storage/repos/inventory.repo.js';
 import { getLyrianCatalog } from '../../src/content/lyrian-catalog.js';
+import { resolveLyrianFall } from '../../src/engine/combat/lyrian-movement.js';
 import type { CombatEngine, CombatParticipant } from '../../src/engine/combat/engine.js';
 import { FIXED_TIMESTAMP } from '../fixtures.js';
 
@@ -361,6 +362,7 @@ describe('Lyrian Keywords, Abilities, Skills & Progressive Combat', () => {
                 actorId: 'hero',
                 targetId: 'hero',
                 abilityName: healAb!.name,
+                skipReactionWindow: true,
             }, ctx));
             expect(res.success).toBe(true);
             expect(res.lostHiding).toBe(true);
@@ -500,6 +502,205 @@ describe('Lyrian Keywords, Abilities, Skills & Progressive Combat', () => {
             // Exact HP loss matches the preview shown BEFORE the player chose!
             expect(resolved.damage).toBe(projectedNone);
             expect(40 - participant('hero').hp).toBe(projectedNone);
+        });
+
+        it('executes Weapon Group Passives (Axe Wild Swing, Bludgeoning Hollow Blow, Shotgun Point Blank, Set of Missiles, Dueling, Non-lethal Unarmed)', async () => {
+            await setupEncounter();
+            // 1. Axe Wild Swing: guaranteed miss (evasion 99) still deals max(1, 4 - Guard) = 3 damage!
+            participant('goblin').evasion = 99;
+            participant('goblin').guard = 1;
+            participant('goblin').hp = 30;
+            participant('hero').ap = 6;
+            const axeMiss = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                weaponGroup: 'axe',
+                skipReactionWindow: true,
+            }, ctx));
+            expect(axeMiss.hit).toBe(false);
+            expect(axeMiss.damage).toBe(3); // 4 - 1 Guard
+            expect(participant('goblin').hp).toBe(27);
+
+            // 2. Bludgeoning Hollow Blow: Heavy vs Block adds +4 bonus damage
+            participant('goblin').evasion = 0;
+            participant('goblin').guard = 0;
+            participant('goblin').blockGuard = 0;
+            participant('goblin').hp = 40;
+            participant('hero').ap = 6;
+            const bludgeon = parseResult(await handleCombatAction({
+                action: 'heavy_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                weaponGroup: 'bludgeoning',
+                defenderReaction: 'block',
+            }, ctx));
+            expect(bludgeon.weaponPassiveNotes.some((n: string) => n.includes('Hollow Blow'))).toBe(true);
+
+            // 3. Shotgun Point Blank: no melee AoO even adjacent at range 15
+            participant('hero').ap = 6;
+            participant('hero').position = { x: 0, y: 0 };
+            participant('goblin').position = { x: 1, y: 0 };
+            const shot = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                weaponGroup: 'shotgun',
+                range: 15,
+                skipReactionWindow: true,
+            }, ctx));
+            expect(shot.meleeOpportunityAttackers).toHaveLength(0);
+
+            // 4. Set of Missiles: preserves Hiding when attacking from stealth
+            participant('hero').ap = 6;
+            participant('hero').isHiding = true;
+            const missiles = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                weaponGroup: 'set_of_missiles',
+                skipReactionWindow: true,
+            }, ctx));
+            expect(participant('hero').isHiding).toBe(true);
+            expect(missiles.weaponPassiveNotes.some((n: string) => n.includes('stealth preserved'))).toBe(true);
+
+            // 5. Dueling Weapons: 3 non-Heavy attacks on same target -> freeDefenseActive = true!
+            participant('hero').ap = 6;
+            participant('hero').isHiding = false;
+            participant('hero').freeDefenseActive = false;
+            for (let i = 0; i < 3; i += 1) {
+                await handleCombatAction({
+                    action: 'light_attack',
+                    encounterId: eid,
+                    actorId: 'hero',
+                    targetId: 'goblin',
+                    weaponGroup: 'dueling',
+                    skipReactionWindow: true,
+                }, ctx);
+            }
+            expect(participant('hero').freeDefenseActive).toBe(true);
+
+            // 6. Non-lethal Unarmed: dropping a Grunt to 0 HP knocks them Downed instead of slain!
+            participant('goblin').hp = 1;
+            participant('goblin').isDowned = false;
+            participant('goblin').isDead = false;
+            participant('hero').ap = 6;
+            const nl = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                weaponGroup: 'unarmed',
+                nonLethal: true,
+                skipReactionWindow: true,
+            }, ctx));
+            expect(nl.weaponPassiveNotes.some((n: string) => n.includes('Non-lethal'))).toBe(true);
+            expect(participant('goblin').isDowned).toBe(true);
+            expect(participant('goblin').isDead).not.toBe(true);
+        });
+
+        it('supports Stealth Melee Window (L570), Boss auto-pause, FILO cancel refund (L522), non-attack Block (L632), Push resist pause (L854), and Jump/Fall helpers (L540)', async () => {
+            await setupEncounter();
+            // 1. Stealth Melee Window: move out of cover while Hiding (no Overwatch) -> next melee attack gets Trick Attack!
+            participant('hero').isHiding = true;
+            participant('hero').ap = 6;
+            participant('hero').position = { x: 0, y: 0 };
+            participant('goblin').position = { x: 1, y: 0 };
+            await handleCombatAction({
+                action: 'move',
+                encounterId: eid,
+                actorId: 'hero',
+                targetPosition: { x: 1, y: 1 },
+            }, ctx);
+            expect(participant('hero').isHiding).toBe(false);
+            expect(participant('hero').stealthMeleeWindow).toBe(true);
+
+            const sneakStrike = parseResult(await handleCombatAction({
+                action: 'light_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                skipReactionWindow: true,
+            }, ctx));
+            expect(sneakStrike.trickAttack).toBe(true);
+            expect(participant('hero').stealthMeleeWindow).toBe(false);
+
+            // 2. Boss auto-pause + FILO cancel refunds exact AP!
+            participant('goblin').unitTier = 'boss';
+            participant('goblin').rp = 3;
+            participant('goblin').evasion = 0;
+            participant('hero').ap = 4;
+            const bossPause = parseResult(await handleCombatAction({
+                action: 'heavy_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+            }, ctx));
+            expect(bossPause.pendingReaction).toBe(true);
+            expect(participant('hero').ap).toBe(2);
+
+            const cancelled = parseResult(await handleCombatAction({
+                action: 'heavy_attack',
+                encounterId: eid,
+                actorId: 'hero',
+                targetId: 'goblin',
+                pendingAttackId: bossPause.pendingAttackId,
+                cancelPendingAttack: true,
+            }, ctx));
+            expect(cancelled.cancelled).toBe(true);
+            expect(cancelled.refunded.ap).toBe(2);
+            expect(participant('hero').ap).toBe(4);
+            expect(engine().getState()!.pendingAttacks).toHaveLength(0);
+
+            // 3. Non-attack Block (RB L632): 15 incoming - 10 blockGuard = 5 HP loss, 1 RP spent
+            participant('hero').hp = 40;
+            participant('hero').rp = 3;
+            participant('hero').blockGuard = 10;
+            participant('hero').freeDefenseActive = false;
+            const nonAtkBlock = parseResult(await handleCombatAction({
+                action: 'block',
+                encounterId: eid,
+                actorId: 'hero',
+                incomingDamage: 15,
+            }, ctx));
+            expect(nonAtkBlock.damage).toBe(5);
+            expect(participant('hero').hp).toBe(35);
+            expect(participant('hero').rp).toBe(2);
+
+            // 4. Push 1-RP Resist Pause (RB L854)
+            participant('goblin').ap = 4;
+            participant('goblin').position = { x: 0, y: 0 };
+            participant('hero').position = { x: 1, y: 0 };
+            const pushPause = parseResult(await handleCombatAction({
+                action: 'push',
+                encounterId: eid,
+                actorId: 'goblin',
+                targetId: 'hero',
+            }, ctx));
+            expect(pushPause.pendingReaction).toBe(true);
+            const pushResist = parseResult(await handleCombatAction({
+                action: 'push',
+                encounterId: eid,
+                actorId: 'goblin',
+                targetId: 'hero',
+                pendingAttackId: pushPause.pendingAttackId,
+                resist: true,
+            }, ctx));
+            expect(pushResist.resisted).toBe(true);
+            expect(participant('hero').rp).toBe(1);
+            expect(participant('hero').position).toEqual({ x: 1, y: 0 });
+
+            // 5. Existing canonical Falling resolver (RB L544-546)
+            const jumpFall = resolveLyrianFall({ fallFt: 50, intentionalJump: true, rollDie: () => 4 });
+            expect(jumpFall.effectiveFallFt).toBe(20);
+            expect(jumpFall.damage.diceCount).toBe(2);
+            expect(jumpFall.damage.total).toBe(8);
+            expect(jumpFall.prone).toBe(false);
+            expect(resolveLyrianFall({ fallFt: 30, rollDie: () => 3 }).prone).toBe(true);
         });
     });
 });

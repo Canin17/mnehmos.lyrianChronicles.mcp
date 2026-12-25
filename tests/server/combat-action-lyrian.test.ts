@@ -220,7 +220,7 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             // one). "When a character gets Downed, they lose Concentration."
             participant('boss').hp = 1;
             participant('boss').evasion = 0;
-            const data = await act('light_attack', { actorId: 'hero', targetId: 'boss' });
+            const data = await act('light_attack', { actorId: 'hero', targetId: 'boss', skipReactionWindow: true });
             expect(data.success).toBe(true);
             expect(participant('boss').isDowned).toBe(true);
             // No concentration_manage check_auto needed.
@@ -890,7 +890,7 @@ describe('combat_action Lyrian actions (P6.7)', () => {
             participant('boss').guard = 0;
             participant('boss').evasion = 0;
 
-            const data = await act('attack', { actorId: 'hero', targetId: 'boss' });
+            const data = await act('attack', { actorId: 'hero', targetId: 'boss', skipReactionWindow: true });
 
             // The Lyrian report, not the 5e attack result.
             expect(data.success).toBe(true);

@@ -54,6 +54,7 @@ import type {
     CombatState
 } from '../../engine/combat/engine.js';
 import { resolveLyrianAbility, detectAttackIntent } from '../../engine/magic/ability-resolver.js';
+import { resolveLyrianAttack, type LyrianAttackKeywords } from '../../engine/combat/lyrian-attack-resolver.js';
 import { getAbility, registerPresetEnemyAbilities } from '../../engine/magic/ability-database.js';
 import { aggregateConditionModifiers, removeLyrianCondition } from '../../engine/combat/lyrian-conditions.js';
 import { breakConcentration, startConcentration } from '../../engine/magic/concentration.js';
@@ -205,6 +206,7 @@ export function executeLyrianAbilityUse(
         isProne: actorConditionModifiers.prone,
         overchargeAp: input.overchargeAp,
         overchargeMana: input.overchargeMana,
+        reaction: input.defenderReaction,
         attack: attackDeclared ? {
             attackType: input.attackType,
             damageType: input.damageType,
@@ -264,6 +266,177 @@ export function executeLyrianAbilityUse(
     actor.usedSecretArtThisEncounter = cooldown.usedSecretArtThisEncounter;
     actor.usedMiracleThisEncounter = cooldown.usedMiracleThisEncounter;
     actor.circuitReductionUsed = cooldown.circuitReductionUsed;
+
+    // --- Progressive RP / Guard Reaction Gate for single-target attack abilities (RB L593) ---
+    // If an attack ability hits a PC / allied NPC / Heroic / Boss target who has affordable RP
+    // and no pre-declared reaction, freeze the exact roll & damage and pause BEFORE deducting HP!
+    const singleAttack = (resolution.attacks?.length === 1 && targets.length === 1) ? resolution.attacks[0]! : undefined;
+    const singleTarget = singleAttack ? targets[0]! : undefined;
+    if (singleAttack && singleTarget) {
+        const isStrategic = singleTarget.isEnemy === false || singleTarget.unitTier === 'heroic' || singleTarget.unitTier === 'boss';
+        const trickAttack = actor.isHiding === true && resources.apSpent <= 2;
+        const reactionRpCost = singleTarget.freeDefenseActive === true ? 0 : (trickAttack ? 2 : 1);
+        const canAfford = singleTarget.freeDefenseActive === true || (singleTarget.rp ?? 0) >= reactionRpCost;
+        const shouldPause =
+            input.awaitReaction === true
+            || (
+                state.progressiveReactions !== false
+                && input.skipReactionWindow !== true
+                && input.defenderReaction === undefined
+                && singleTarget.declaredDefense !== 'dodge'
+                && singleTarget.declaredDefense !== 'block'
+                && isStrategic
+                && singleTarget.isDowned !== true
+                && canAfford
+                && singleAttack.attack.accuracy.hit
+            );
+        if (shouldPause) {
+            const frozenAtk = singleAttack.attack;
+            const atkType = (input.attackType ?? (frozenAtk.damageFormula.includes('4d6') || frozenAtk.damageFormula.includes('5d6') ? 'heavy' : 'light')) as 'light' | 'heavy' | 'precise';
+            const atkDmgType = resolution.effectHints?.detectedDamageType ?? input.damageType ?? 'arcane';
+            const kwFlags: Record<string, boolean | number | undefined> = {};
+            for (const kr of resolution.keywordRules ?? []) {
+                if (kr.slug === 'sure-hit') kwFlags.sureHit = true;
+                else if (kr.slug === 'lock-on') kwFlags.lockOn = true;
+                else if (kr.slug === 'lockstep') kwFlags.lockstep = true;
+                else if (kr.slug === 'full-pierce') kwFlags.fullPierce = true;
+                else if (kr.slug === 'half-pierce') kwFlags.halfPierce = true;
+                else if (kr.slug === 'pinpoint') kwFlags.pinpoint = true;
+                else if (kr.slug === 'block-crush') kwFlags.blockCrush = true;
+                else if (kr.slug === 'crushing') kwFlags.crushing = true;
+                else if (kr.slug === 'shieldbreaker') kwFlags.shieldbreaker = true;
+                else if (kr.slug === 'expose') kwFlags.expose = 1;
+            }
+            const rollD20 = frozenAtk.accuracy.roll ?? 10;
+            const frozenDice = [...frozenAtk.diceRolls];
+            const makePreview = (rxn: 'dodge' | 'block' | 'none') => {
+                let idx = 0;
+                return resolveLyrianAttack({
+                    attacker: {
+                        power: actor.mainStats?.power ?? 0,
+                        focus: actor.mainStats?.focus ?? 0,
+                        attackType: atkType,
+                        isTwoHandedMelee: input.isTwoHanded ?? false,
+                        damageType: atkDmgType,
+                        keywords: kwFlags as LyrianAttackKeywords,
+                        conditionModifiers: actorConditionModifiers,
+                    },
+                    defender: {
+                        evasion: singleTarget.evasion ?? 0,
+                        dodgeEvasion: singleTarget.dodgeEvasion ?? 0,
+                        guard: singleTarget.guard ?? 0,
+                        blockGuard: singleTarget.blockGuard ?? 0,
+                        hp: singleTarget.hp,
+                        tempHp: singleTarget.tempHp ?? 0,
+                        resistances: singleTarget.resistances,
+                        vulnerabilities: singleTarget.vulnerabilities,
+                        immunities: singleTarget.immunities,
+                        conditionModifiers: aggregateConditionModifiers(singleTarget.lyrianConditions ?? []),
+                    },
+                    reaction: rxn,
+                    rollD20: () => rollD20,
+                    rollDie: (sides) => frozenDice[idx++] ?? dice.rollDie(sides),
+                });
+            };
+            const pNone = makePreview('none');
+            const pDodge = makePreview('dodge');
+            const pBlock = makePreview('block');
+            const pendingId = `ab-${state.round}-${(state.pendingAttacks?.length ?? 0) + 1}`;
+            state.pendingAttacks = [
+                ...(state.pendingAttacks ?? []),
+                {
+                    id: pendingId,
+                    kind: 'ability_attack',
+                    actionName: 'use_ability',
+                    attackerId: actor.id,
+                    attackerName: actor.name,
+                    targetId: singleTarget.id,
+                    targetName: singleTarget.name,
+                    attackType: atkType,
+                    isTwoHandedMelee: input.isTwoHanded ?? false,
+                    damageType: atkDmgType,
+                    keywords: kwFlags,
+                    apSpent: resources.apSpent,
+                    rpSpent: resources.rpSpent,
+                    trickAttack,
+                    reactionRpCost,
+                    accuracyRoll: rollD20,
+                    accuracyBonus: 0,
+                    damageBonus: 0,
+                    attackerPower: actor.mainStats?.power ?? 0,
+                    attackerFocus: actor.mainStats?.focus ?? 0,
+                    damageDice: frozenDice,
+                    rawDamageTotal: frozenAtk.rolledDamage,
+                    damageFormula: frozenAtk.damageFormula,
+                    effectiveEvasion: singleTarget.evasion ?? 0,
+                    dodgeEvasion: singleTarget.dodgeEvasion ?? 0,
+                    effectiveGuard: singleTarget.guard ?? 0,
+                    blockGuard: singleTarget.blockGuard ?? 0,
+                    inFullCover: false,
+                    coverCanon: null,
+                    defenderDr: 0,
+                    defenderDrNote: null,
+                    targetWasDowned: false,
+                    meleeOpportunityAttackers: [],
+                    hitIfNoReaction: pNone.accuracy.hit,
+                    hitIfDodge: pDodge.accuracy.hit,
+                    criticalIfNoReaction: pNone.critical,
+                    createdAtRound: state.round,
+                    abilityMeta: { abilityName, familyKey: resolution.familyKey, manaSpent: resources.manaSpent },
+                },
+            ];
+            let lostHiding = false;
+            if (actor.isHiding === true && (resolution.effectHints?.breaksHiding ?? true)) {
+                actor.isHiding = false;
+                lostHiding = true;
+            }
+            const reactionOptions = [
+                { reaction: 'dodge', rpCost: reactionRpCost, dodgeEvasion: singleTarget.dodgeEvasion ?? 0, wouldHit: pDodge.accuracy.hit, projectedHpLoss: pDodge.hpLost },
+                { reaction: 'block', rpCost: reactionRpCost, blockGuard: singleTarget.blockGuard ?? 0, wouldHit: true, projectedHpLoss: pBlock.hpLost },
+                { reaction: 'none', rpCost: 0, wouldHit: pNone.accuracy.hit, projectedHpLoss: pNone.hpLost },
+            ];
+            const report: LyrianActionReport = {
+                lyrianAction: true,
+                action: 'use_ability',
+                success: true,
+                pendingReaction: true,
+                pendingAttackId: pendingId,
+                ability: abilityName,
+                apSpent: resources.apSpent,
+                rpSpent: resources.rpSpent,
+                manaSpent: resources.manaSpent,
+                trickAttack,
+                lostHiding,
+                reactionRpCost,
+                rawDamageTotal: frozenAtk.rolledDamage,
+                damageFormula: frozenAtk.damageFormula,
+                reactionOptions,
+                keywordRules: resolution.keywordRules,
+                effectHints: resolution.effectHints,
+                message: `⏸️ Awaiting ${singleTarget.name}'s reaction to ${actor.name}'s ${abilityName} (${frozenAtk.rolledDamage} raw ${atkDmgType} damage)`,
+                effect: `STOP — ask ${singleTarget.name} before applying damage! Dodge (${reactionRpCost} RP), Block (${reactionRpCost} RP), or Do Nothing (0 RP).`,
+            };
+            const output =
+                `> ⏸️ **STOP — WAIT FOR ${singleTarget.name.toUpperCase()}'S REACTION (${abilityName})**\n`
+                + `> ${actor.name} used **${abilityName}** (${atkDmgType}) against **${singleTarget.name}**.\n`
+                + `> Incoming Raw Damage: **${frozenAtk.rolledDamage}** (${frozenAtk.damageFormula})${frozenAtk.critical ? ' (**CRITICAL HIT** unless Blocked!)' : ''}\n`
+                + `> Pending Attack ID: \`${pendingId}\` — resolve via \`dodge\`, \`block\`, \`defenderReaction: "none"\`, or \`cancelPendingAttack: true\`.`;
+            return {
+                report,
+                result: {
+                    type: 'attack',
+                    success: true,
+                    actor: { id: actor.id, name: actor.name },
+                    target: { id: singleTarget.id, name: singleTarget.name, hpBefore: singleTarget.hp, hpAfter: singleTarget.hp, maxHp: singleTarget.maxHp },
+                    defeated: false,
+                    damage: 0,
+                    message: report.message,
+                    detailedBreakdown: output,
+                },
+                output,
+            };
+        }
+    }
 
     // --- Apply attacks (HP + Expose crit consumption + Downed transitions) ---
     const exposeRemovedFrom: string[] = [];

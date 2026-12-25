@@ -244,7 +244,7 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
             participant('boss').hp = 1;
             participant('boss').evasion = 0;
 
-            const res = await useAbility('Fireball', { targetIds: ['boss'] });
+            const res = await useAbility('Fireball', { targetIds: ['boss'], skipReactionWindow: true });
             expect(res.success).toBe(true);
             expect(participant('boss').isDowned).toBe(true);
             // "When a character gets Downed, they lose Concentration." —
@@ -700,7 +700,7 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
             // The Goblin (enemy side) casts Fireball with NO declared targets:
             // the pre-fix default was "every other participant" — including
             // its own ally the Boss.
-            const res = await act('use_ability', { actorId: 'goblin', abilityName: 'Fireball' });
+            const res = await act('use_ability', { actorId: 'goblin', abilityName: 'Fireball', skipReactionWindow: true });
             expect(res.success).toBe(true);
             expect(res.attacks.map((attack: any) => attack.targetId)).toEqual(['hero']);
         });
@@ -723,7 +723,7 @@ describe('P7.4 — Lyrian ability wiring (use_ability, concentration, Domain/Son
 
         it('BUG-09: Isolated Strike — preset attack ability resolves Sure Hit through P6.5', async () => {
             const res = await act('use_ability', {
-                actorId: 'goblin', abilityName: 'Isolated Strike', targetIds: ['hero'],
+                actorId: 'goblin', abilityName: 'Isolated Strike', targetIds: ['hero'], skipReactionWindow: true,
             });
             expect(res.success).toBe(true);
             expect(res.attacks).toHaveLength(1);

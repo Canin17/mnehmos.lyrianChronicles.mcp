@@ -196,6 +196,13 @@ export interface CombatParticipant extends LyrianParticipantState {
     isStabilized?: boolean;       // Unconscious but won't die
     /** @deprecated 5e death saves — Lyrian uses Downed/Mortally Wounded (P6.1). Kept at P12.4: legacy death saves AND the Lyrian downed lifecycle share it — applyLyrianDownedTransitions writes it for grunt instant death; combat-handlers/combat-manage read it. */
     isDead?: boolean;             // Permanently defeated
+    /** RB L570: single melee attack after moving out of cover retains stealth/Trick Attack unless spotted by Overwatch. */
+    stealthMeleeWindow?: boolean;
+    /** RB L1227 Dueling Weapons: single-target non-Heavy attack counter for the current turn. */
+    duelingTargetId?: string | null;
+    duelingCount?: number;
+    /** RB L1227 Small Weapons (Hidden Weapon): 1/combat Trick Attack on draw. */
+    smallWeaponTrickUsedThisCombat?: boolean;
     // COMBAT STATS (Auto-resolution)
     /**
      * Armor Class. Used by the attack resolver. If omitted, the engine falls
@@ -287,6 +294,7 @@ export interface CombatState {
 
 export interface PendingLyrianAttack {
     id: string;
+    kind?: 'attack' | 'push' | 'ability_attack';
     actionName: string;
     attackerId: string;
     attackerName: string;
@@ -331,6 +339,17 @@ export interface PendingLyrianAttack {
     hitIfDodge: boolean;
     criticalIfNoReaction: boolean;
     createdAtRound: number;
+    // Weapon passive & combat-rule metadata frozen at roll time
+    weaponGroup?: string;
+    nonLethal?: boolean;
+    isSetOfMissiles?: boolean;
+    wildSwingDamage?: number;
+    hollowBlowBonus?: number;
+    overpowerCritDice?: '1d4' | '1d12';
+    // Optional Push pending-resist metadata (RB L854)
+    pushDestination?: { x: number; y: number; z?: number };
+    // Optional use_ability metadata (for refunds & follow-up reporting)
+    abilityMeta?: { abilityName: string; familyKey?: string; manaSpent: number };
 }
 
 /**
@@ -1885,6 +1904,9 @@ export class CombatEngine {
         if (lyrianRegen?.rpZero) participant.rp = 0; // Stun: "RP is set to 0"
         participant.freeDefenseActive = false;
         participant.dualWieldUsedThisTurn = false;
+        participant.stealthMeleeWindow = false;
+        participant.duelingTargetId = null;
+        participant.duelingCount = 0;
         // P6.2 Surprise: "0 RP until they take their first turn in the battle
         // or are attacked once" — taking the turn restores RP. (The engine
         // processes start-of-turn on advance; the round-1 index-0
