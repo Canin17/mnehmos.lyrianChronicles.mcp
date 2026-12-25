@@ -81,7 +81,8 @@ const ListSchema = z.object({
 
 const GetSchema = z.object({
     action: z.literal('get'),
-    sceneId: z.string().describe('Scene ID')
+    sceneId: z.string().describe('Scene ID'),
+    includeSpoilers: z.boolean().optional().describe('Admin/debug: return raw scene row even when unrevealed')
 });
 
 const CurrentSchema = z.object({
@@ -119,7 +120,8 @@ const PromptSecretSchema = z.object({
 const ListAssetsSchema = z.object({
     action: z.literal('list_assets'),
     sceneId: z.string().optional().describe('Scene to list assets for'),
-    worldId: z.string().optional().describe('List assets across every scene in the world (used when sceneId is omitted)')
+    worldId: z.string().optional().describe('List assets across revealed scenes in the world (used when sceneId is omitted)'),
+    includeUnrevealed: z.boolean().optional().default(false).describe('Admin/debug: include assets from unrevealed scenes')
 });
 
 const ShowAssetSchema = z.object({
@@ -301,6 +303,14 @@ async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
     if (!scene) {
         return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
     }
+    if (!getDisclosure(scene).revealed && !args.includeSpoilers) {
+        return {
+            actionType: 'get',
+            spoilerSafe: true,
+            scene: sceneRoadmapRow(scene, 0),
+            message: `Scene "${scene.id}" is unrevealed — call reveal_scene when the party reaches it (or pass includeSpoilers: true for raw GM inspection).`
+        };
+    }
     return { actionType: 'get', scene };
 }
 
@@ -353,6 +363,12 @@ async function handleRevealScene(args: z.infer<typeof RevealSceneSchema>): Promi
     if (!scene) {
         return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
     }
+    // Check for out-of-order jumps (non-blocking — players may legitimately bypass optional scenes).
+    const roadmap = outlineRows(repo, scene.worldId);
+    const targetRow = roadmap.find(r => r.id === scene.id);
+    const skipped = targetRow
+        ? roadmap.filter(r => r.order < targetRow.order && !r.revealed).map(r => `${r.order}: ${r.title ?? r.id}`)
+        : [];
     const d = getDisclosure(scene);
     const updated = repo.updateEngineState(scene.id, {
         ...scene.engineState,
@@ -363,7 +379,10 @@ async function handleRevealScene(args: z.infer<typeof RevealSceneSchema>): Promi
         success: true,
         sceneId: scene.id,
         scene: buildSceneView(updated),
-        message: `Scene "${updated.title ?? updated.id}" revealed. Sealed entries (loot/chests/rewards) stay masked until reveal_secret.`
+        ...(skipped.length > 0 ? {
+            pacingWarning: `Skipping ahead — earlier scene(s) remain unrevealed: ${skipped.join(', ')}. Only advance when the party actually reaches this scene.`
+        } : {}),
+        message: `Scene "${updated.title ?? updated.id}" revealed. Narrate ONLY the opening setting, then STOP and wait for the players to act. Sealed entries (beats/dmNotes/skillChecks/loot/rewards/combat) stay masked until reveal_secret.`
     };
 }
 
@@ -386,6 +405,7 @@ async function handleRevealSecret(args: z.infer<typeof RevealSecretSchema>): Pro
         };
     }
     const d = getDisclosure(scene);
+    const wasUnrevealed = !d.revealed;
     const revealedSecrets = d.revealedSecrets.includes(args.secretId)
         ? d.revealedSecrets
         : [...d.revealedSecrets, args.secretId];
@@ -400,6 +420,9 @@ async function handleRevealSecret(args: z.infer<typeof RevealSecretSchema>): Pro
         secretId: args.secretId,
         contents: entry.contents,
         scene: buildSceneView(updated),
+        ...(wasUnrevealed ? {
+            pacingWarning: 'This scene was not yet revealed before opening this secret. Do not narrate future-scene beats before the party arrives.'
+        } : {}),
         message: `Sealed entry "${args.secretId}" revealed — exact contents above; later reads stay unmasked.`
     };
 }
@@ -478,9 +501,20 @@ async function handleListAssets(args: z.infer<typeof ListAssetsSchema>): Promise
         if (!scene) {
             return { error: true, code: 'NOT_FOUND', message: `Scene "${args.sceneId}" not found.` };
         }
+        if (!getDisclosure(scene).revealed && !args.includeUnrevealed) {
+            return {
+                actionType: 'list_assets',
+                success: true,
+                count: 0,
+                assets: [],
+                unrevealedScene: true,
+                message: `Scene "${args.sceneId}" is unrevealed — call reveal_scene when the party reaches it before listing its assets (or pass includeUnrevealed: true).`
+            };
+        }
         scenes = [scene];
     } else if (args.worldId) {
-        scenes = repo.listAll(args.worldId);
+        scenes = repo.listAll(args.worldId)
+            .filter(s => args.includeUnrevealed || getDisclosure(s).revealed);
     } else {
         return {
             error: true,
@@ -495,14 +529,15 @@ async function handleListAssets(args: z.infer<typeof ListAssetsSchema>): Promise
     const assets: object[] = [];
     for (const scene of scenes) {
         for (const { asset, revealed } of parseAssetEntries(scene.engineState.assets).assets) {
+            const isPlayer = asset.audience === 'player';
             assets.push({
                 sceneId: scene.id,
                 assetId: asset.id,
                 title: asset.name,
                 kind: asset.kind,
                 audience: asset.audience,
-                triggerHint: asset.triggerHint,
-                contextForLlm: asset.contextForLlm,
+                triggerHint: isPlayer ? asset.triggerHint : undefined,
+                contextForLlm: isPlayer ? asset.contextForLlm : undefined,
                 revealed,
                 hasMedia: Boolean(asset.source && asset.source.trim())
             });
@@ -551,6 +586,18 @@ async function handleShowAsset(args: z.infer<typeof ShowAssetSchema>): Promise<o
             title: asset.name,
             kind: asset.kind,
             suggestion: 'Describe it in prose, or show_asset a player-audience asset instead.'
+        };
+    }
+    // HARD GUARD: never post a handout, battle map, or token from an
+    // unrevealed scene — prevents handing out later-act assets early.
+    if (!getDisclosure(scene).revealed) {
+        return {
+            error: true,
+            code: 'SCENE_NOT_REVEALED',
+            message: `Cannot show asset "${asset.name}" from unrevealed scene "${scene.id}".`,
+            sceneId: scene.id,
+            assetId: asset.id,
+            suggestion: 'Call scene_manage action "reveal_scene" when the party reaches this scene, then show_asset.'
         };
     }
     // Mark revealed (persists) before either return path: the asset has been
@@ -663,15 +710,28 @@ async function handleSeedModule(args: z.infer<typeof SeedModuleSchema>): Promise
     // Scene 1 is the disclosed starting scene: the seeders return sceneIds in
     // narrative order and mark only it revealed at seed time.
     const scene1 = summary.sceneIds[0] ? repo.findById(summary.sceneIds[0]) : null;
+    // Onboarding gate (non-blocking): if no PCs exist yet, remind the GM to
+    // run progressive character creation BEFORE narrating Scene 1.
+    const pcCount = new CharacterRepository(db).countPlayerCharacters();
+    const needsCharacterCreation = pcCount === 0;
+    const onboardingHint = needsCharacterCreation ? {
+        needsCharacterCreation: true,
+        hint: 'No player characters exist in this campaign yet. Do NOT invent, rush, or auto-create PCs — start the progressive Lyrian v0.13.3 builder (character_manage action: "creation_start") and walk the player ONE step per message through creation BEFORE starting Scene 1.'
+    } : undefined;
     return {
         actionType: 'seed_module',
         success: true,
         module: premade.id,
         worldId: summary.worldId,
         summary,
+        needsCharacterCreation,
+        pcCount,
+        ...(onboardingHint ? { onboardingHint } : {}),
         currentScene: scene1 ? buildSceneView(scene1) : null,
         outline,
-        message: `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). currentScene is the disclosed Scene 1 — narrate it to the players; outline is the spoiler-free roadmap for every scene. Advance with reveal_scene and open sealed caches with reveal_secret. Re-running seed_module is idempotent.`
+        message: needsCharacterCreation
+            ? `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). STOP: no player characters exist yet — run character_manage action "creation_start" (ONE step per message) BEFORE starting Scene 1. Once PCs exist, narrate ONLY currentScene's opening setting, then STOP and wait for the players. Do NOT call get/reveal_scene on future scenes ahead of play. Re-running seed_module is idempotent.`
+            : `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). currentScene is the disclosed Scene 1 — narrate ONLY its opening setting, then STOP and wait for the players to act. outline is the spoiler-free roadmap; do NOT call get(includeSpoilers) or reveal_scene on future scenes ahead of play, and open sealed caches/notes only when triggered with reveal_secret. Re-running seed_module is idempotent.`
     };
 }
 
@@ -692,7 +752,7 @@ const definitions: Record<SceneAction, ActionDefinition> = {
         schema: GetSchema,
         handler: handleGet,
         aliases: ['fetch', 'read'],
-        description: 'Fetch a single scene by id (raw).'
+        description: 'Fetch a single scene by id (spoiler-safe roadmap row for unrevealed scenes unless includeSpoilers: true; raw when revealed).'
     },
     current: {
         schema: CurrentSchema,
@@ -795,19 +855,21 @@ export const SceneManageTool = {
 🖼️ MODULE ASSETS (spoiler-safe media — premade handouts/maps/tokens):
   Assets ride scene engineState.assets (ModuleAssetSchema: id, module, name,
   kind, audience player|gm_only, source?, triggerHint?, contextForLlm?).
-  - 'list_assets' → sceneId or worldId scope: rows of { sceneId, assetId,
+  - 'list_assets' → sceneId or worldId scope (revealed scenes only by default;
+    includeUnrevealed: true for admin inspection): rows of { sceneId, assetId,
     title, kind, audience, triggerHint, contextForLlm, revealed, hasMedia }.
     Raw media URLs/paths are NEVER listed — gm_only media is not postable.
   - 'show_asset' → sceneId + assetId: returns the player-safe discordAsset
     payload ({ version: 1, assetId, title, caption, kind, url?, localPath?,
     audience: "player" }) and marks the asset revealed. HARD GUARD: gm_only
-    assets are refused ("GM-only asset cannot be posted to player chat");
+    assets are refused ("GM-only asset cannot be posted to player chat"), and
+    assets on unrevealed scenes are refused ("SCENE_NOT_REVEALED");
     assets without configured media return missingMedia: true +
     contextForLlm so you can describe them instead.
 
 ⏪ AUDIT:
   - 'list' recent scenes (spoiler-safe; includeSpoilers: true for raw rows)
-  - 'get' one by id (raw)
+  - 'get' one by id (unrevealed scenes return roadmap row unless includeSpoilers: true)
   - 'current' to preview what a given character's next invoke will see
 
 📦 PREMAD MODULES (run a bundled adventure — Fort Caen + 3 others):
@@ -815,10 +877,10 @@ export const SceneManageTool = {
   - 'seed_module' → module id (+ optional partySize 1-12, default 4) runs the
     module seeder INTO the active campaign DB (idempotent — safe to re-run)
     and returns { worldId, summary, currentScene (the disclosed Scene 1),
-    outline (spoiler-free roadmap of every scene), message }.
+    outline (spoiler-free roadmap of every scene), needsCharacterCreation, message }.
   - If the scene ledger is empty and players ask to play a premade module
     (e.g., Fort Caen), call seed_module FIRST — do NOT spawn combat presets
-    directly.
+    directly. STOP after narrating Scene 1's opening setting and wait for the players.
 
 Actions: set, list, get, current, outline, reveal_scene, reveal_secret, prompt_secret, list_assets, show_asset, list_modules, seed_module
 Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/latest→current, roadmap→outline, reveal/enter_scene→reveal_scene, reveal_container/reveal_item/open_chest→reveal_secret, chest_prompt/secret_card→prompt_secret, assets/media→list_assets, post_asset/show_image→show_asset, modules/premades→list_modules, load_module/start_module/init_module→seed_module`,
@@ -831,6 +893,7 @@ Aliases: commit/set_scene/frame/narrate_scene→set, recent/history→list, now/
         secretId: z.string().optional(),
         assetId: z.string().optional(),
         includeSpoilers: z.boolean().optional(),
+        includeUnrevealed: z.boolean().optional(),
         title: z.string().optional(),
         whenLabel: z.string().optional(),
         placeLabel: z.string().optional(),

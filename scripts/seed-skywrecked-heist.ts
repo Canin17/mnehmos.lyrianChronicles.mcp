@@ -957,16 +957,29 @@ function buildPlayerBriefNote(boot: SkywreckedHeistBootstrap): NoteSpec {
         content: [
             brief.title,
             brief.handout,
-            `Premise: ${brief.premise}`,
             `Party: ${brief.party}`,
             `Starting location: ${brief.starting_location}`,
+        ].join('\n\n'),
+        metadata: {},
+        // Only the day-one handout is player-visible; premise/rewards/tone live in dm-brief.
+        visibility: 'player_visible',
+        tags: ['skywrecked-heist', 'player-brief', 'skywrecked-heist:player-brief'],
+    };
+}
+
+function buildDmBriefNote(boot: SkywreckedHeistBootstrap): NoteSpec {
+    const brief = boot.player_brief;
+    return {
+        type: 'canonical_moment',
+        content: [
+            `${brief.title} (DM Reference)`,
+            `Premise: ${brief.premise}`,
             `Rewards: ${brief.rewards_summary}`,
             `Tone: ${brief.tone}`,
         ].join('\n\n'),
         metadata: {},
-        // The player brief is the day-one handout.
-        visibility: 'player_visible',
-        tags: ['skywrecked-heist', 'player-brief', 'skywrecked-heist:player-brief'],
+        visibility: 'dm_only',
+        tags: ['skywrecked-heist', 'dm-brief', 'skywrecked-heist:dm-brief'],
     };
 }
 
@@ -977,6 +990,7 @@ async function seedNarrativeNotes(
     worldId: string,
     log: (msg: string) => void,
 ): Promise<string[]> {
+    const mainQuest = boot.quests.find(q => q.status === 'main');
     const noteSpecs: Array<{ tag: string; spec: NoteSpec }> = [
         { tag: 'skywrecked-heist:settlement', spec: buildSettlementNote(boot) },
         ...boot.factions.map(faction => ({
@@ -984,6 +998,11 @@ async function seedNarrativeNotes(
             spec: buildFactionNote(faction, npcIdToCharId),
         })),
         { tag: 'skywrecked-heist:player-brief', spec: buildPlayerBriefNote(boot) },
+        { tag: 'skywrecked-heist:dm-brief', spec: buildDmBriefNote(boot) },
+        ...(mainQuest ? [{
+            tag: 'skywrecked-heist:quest-dm-notes',
+            spec: buildMainQuestDmNote(mainQuest, mainQuest.giver ? boot.npcs.find(n => n.id === mainQuest.giver)?.name : undefined),
+        }] : []),
     ];
 
     const noteIdByTag = new Map<string, string>();
@@ -1165,13 +1184,31 @@ async function seedSkillEncounter(
 // PHASES — quests, scenes
 // ═══════════════════════════════════════════════════════════════════════════
 
+const MAIN_QUEST_PLAYER_OBJECTIVES = [
+    'Board the Vengeance Gale.',
+    'Assess the hazards aboard the skyship.',
+    'Locate and retrieve the Skyhelm Controller.',
+    'Handle any emergencies threatening the vessel.',
+    'Get off — or out with — the ship alive.',
+] as const;
+
 function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | undefined): string {
     const r = quest.rewards ?? {};
     const lines = [
-        quest.summary,
-        '',
-        `Main quest — scene order: ${quest.scenes.join(' → ')}.`,
-        '',
+        "Lady Fyerra Volund hires the party to board her stolen prototype skyship The Vengeance Gale and recover the Skyhelm Controller from the mutinous crew calling themselves the Land Pirates.",
+    ];
+    if (r.negotiated_fee) {
+        lines.push('', `Offered fee: ${r.negotiated_fee.clim_per_pc} Clim per PC on success.`);
+    }
+    lines.push('', `Client: ${giverName ?? quest.giver}.`);
+    return lines.join('\n');
+}
+
+function buildMainQuestDmNote(quest: BootstrapQuest, giverName: string | undefined): NoteSpec {
+    const r = quest.rewards ?? {};
+    const lines = [
+        `${quest.name} — DM Reward & Scene Notes`,
+        `Scene order: ${quest.scenes.join(' → ')}.`,
         'Reward table (module, as printed; 5,000 Clim per PC is the negotiated fee):',
     ];
     if (r.negotiated_fee) {
@@ -1187,8 +1224,14 @@ function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | un
         }
     }
     lines.push('- EXP / Interlude Points: the module prints none (mid-to-high module); progression comes from play.');
-    lines.push('', `Giver: ${giverName ?? quest.giver}.`);
-    return lines.join('\n');
+    lines.push(`Giver: ${giverName ?? quest.giver}.`);
+    return {
+        type: 'canonical_moment',
+        content: lines.join('\n'),
+        metadata: {},
+        visibility: 'dm_only',
+        tags: ['skywrecked-heist', 'quest-dm-notes', 'skywrecked-heist:quest-dm-notes'],
+    };
 }
 
 function buildGemThreadDescription(quest: BootstrapQuest): string {
@@ -1238,7 +1281,7 @@ function seedQuests(
             objectives: quest.objectives?.length
                 ? quest.objectives.map((description, i) => ({
                     id: `${quest.id}-obj-${i + 1}`,
-                    description,
+                    description: isMain ? (MAIN_QUEST_PLAYER_OBJECTIVES[i] ?? description) : description,
                     type: isMain ? (MAIN_QUEST_OBJECTIVE_TYPES[i] ?? 'custom') : 'custom',
                     target: isMain ? (MAIN_QUEST_OBJECTIVE_TARGETS[i] ?? '') : quest.id,
                     required: 1,
@@ -1263,11 +1306,14 @@ function seedQuests(
     return questIds;
 }
 
+/**
+ * Player-safe scene opening prose ONLY — beats and dm_notes ride in
+ * engineState (sealed conventional keys) so Turn-0 narration and agent
+ * slices never leak hidden checks, loot, twists, or future beats.
+ */
 function buildSceneNarration(scene: BootstrapScene): string {
-    const parts = [scene.setting];
-    if (scene.beats?.length) parts.push(`Beats:\n${scene.beats.map(b => `- ${b}`).join('\n')}`);
-    if (scene.dm_notes?.length) parts.push(`DM notes:\n${scene.dm_notes.map(n => `- ${n}`).join('\n')}`);
-    return parts.join('\n\n');
+    const disc = SCENE_DISCLOSURE[scene.id];
+    return disc?.openingNarration ?? scene.setting;
 }
 
 interface SealedMeta {
@@ -1279,61 +1325,152 @@ interface SealedMeta {
 // ═══════════════════════════════════════════════════════════════════════════
 // TURN-0 PROGRESSIVE DISCLOSURE (P2)
 //
-// Authored per-scene disclosure: a spoiler-free hook (title + place +
-// high-level prompt — no rosters, twists, stats, or monologues) for the
-// scene_manage outline/list roadmap, and label/teaser metadata for the
-// scene's loot/rewards caches. buildSceneEngineState turns these into
-// engineState.hook + engineState.sealed entries (P1 format); Scene 1 seeds
-// revealed (the starting scene), later scenes stay sealed until the DM
-// calls reveal_scene / reveal_secret.
+// Authored per-scene disclosure: a spoiler-free hook + roadmapTitle
+// (no rosters, twists, stats, or monologues) for the scene_manage
+// outline/list roadmap, and label/teaser metadata for the scene's
+// loot/rewards caches.
 // ═══════════════════════════════════════════════════════════════════════════
 
 export const SCENE_DISCLOSURE: Record<string, {
     hook: string;
+    roadmapTitle?: string;
+    roadmapPlaceLabel?: string;
+    openingNarration?: string;
     sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
 }> = {
     'scene-1-mission-briefing': {
-        hook: "The Guild Hall's secure chamber: Fyerra hires the party to take back her stolen prototype skyship.",
+        hook: "The Guild Hall's secure chamber: Lady Fyerra waits with a blueprint and a high-risk job.",
     },
     'scene-2-infiltration': {
-        hook: 'The mountain-pass outpost: board the hovering Vengeance Gale and find the Skyhelm Controller.',
+        hook: 'The mountain-pass outpost: the Vengeance Gale hovers ahead — find a way aboard.',
     },
     'scene-3-treasure-room-secret': {
-        hook: "Below the Captain's Quarters: explore the lower hold — the pirates hid something worth guarding.",
+        roadmapTitle: 'Lower Hold',
+        roadmapPlaceLabel: 'Lower Deck',
+        openingNarration: "Beneath the Captain's Quarters and behind the cargo hold sits a reinforced vault door, marked with melted lock sigils and covered in crude pirate graffiti.",
+        hook: 'Below deck: explore the lower interior of the ship.',
         sealed: {
             loot: {
                 id: 'treasure-vault',
-                label: 'The Treasure Room',
-                teaser: 'Crates of stolen goods, wrapped artifacts, and one humming gem on a cracked pedestal.',
+                label: 'Vault contents',
+                teaser: 'Crates of stolen goods, wrapped artifacts, and a pedestal behind the vault door.',
             },
         },
     },
     'scene-4-crew-confrontation': {
-        hook: "The Vengeance Gale's deck: the full Land Pirates crew makes a stand amid the fuses.",
+        hook: "The Vengeance Gale's deck: the crew stands watch atop the raised platform.",
     },
     'scene-5-bomb-puzzle': {
-        hook: 'The engine compartment: the Skycore bomb is armed — disarm it under fire before the countdown ends.',
+        roadmapTitle: 'Engine Compartment',
+        hook: 'The rear lower deck: orange runes crackle around the thrumming Skycore Reactor.',
     },
     'scene-6-escape-sequence': {
-        hook: 'The control bridge: the heist ends — decide who keeps the ship and what Fyerra pays.',
+        roadmapTitle: 'The Bridge',
+        hook: 'The control bridge: decide how to handle the wounded ship and what comes next.',
         sealed: {
             rewards: {
                 id: 'escape-payout',
-                label: 'Escape payout',
+                label: 'Heist payout',
                 teaser: "The heist's payout — the terms depend on what the party keeps.",
             },
         },
     },
     'scene-7-ember-and-crown': {
-        hook: "The Guild grounds: Fyerra returns for her ship — the Crown's agents are watching the outcome.",
+        roadmapTitle: 'Back at the Guild',
+        hook: "The Guild grounds: Fyerra awaits the party's return.",
         sealed: {
             rewards: {
                 id: 'crown-offer',
-                label: "The Crown's offer",
+                label: 'Final terms',
                 teaser: "Fyerra's final terms for the ship — hand over, refuse, or negotiate.",
             },
         },
     },
+};
+
+const SCENE_ASSETS: Record<string, Array<Record<string, unknown>>> = {
+    'scene-2-infiltration': [
+        {
+            id: 'swh-map-flying-ship-decks',
+            module: 'skywrecked-heist',
+            name: 'Flying Ship (Decks).jpg',
+            kind: 'battle_map',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/Flying Ship (Decks).jpg',
+            triggerHint: 'When the party boards Deck 1 of the Vengeance Gale.',
+            contextForLlm: 'Unlabeled deck plan of the prototype skyship The Vengeance Gale.',
+        },
+        {
+            id: 'swh-map-dm-ship',
+            module: 'skywrecked-heist',
+            name: 'dm ship map.png',
+            kind: 'battle_map',
+            audience: 'gm_only',
+            source: 'assets/skywrecked-heist/dm ship map.png',
+        },
+    ],
+    'scene-4-crew-confrontation': [
+        {
+            id: 'swh-token-captain-slarix',
+            module: 'skywrecked-heist',
+            name: 'Captain.png',
+            kind: 'token',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/Captain.png',
+            triggerHint: 'When Captain Slarix appears on deck.',
+            contextForLlm: 'Captain Slarix, the Emberwake (salamander leader).',
+        },
+        {
+            id: 'swh-token-flintbun',
+            module: 'skywrecked-heist',
+            name: 'bomber rabbit.png',
+            kind: 'token',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/bomber rabbit.png',
+            triggerHint: 'When Flintbun Quickpaw appears.',
+            contextForLlm: 'Flintbun Quickpaw (rabbitfolk bomb artist).',
+        },
+        {
+            id: 'swh-token-skree',
+            module: 'skywrecked-heist',
+            name: 'Harpy.png',
+            kind: 'token',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/Harpy.png',
+            triggerHint: 'When Skree the Cloud-Eye appears.',
+            contextForLlm: 'Skree the Cloud-Eye (harpy navigator).',
+        },
+        {
+            id: 'swh-token-glup',
+            module: 'skywrecked-heist',
+            name: 'slime pir.png',
+            kind: 'token',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/slime pir.png',
+            triggerHint: 'When First Mate Glup appears.',
+            contextForLlm: 'First Mate Glup (slimefolk).',
+        },
+        {
+            id: 'swh-token-tank-pi',
+            module: 'skywrecked-heist',
+            name: 'tank pi.png',
+            kind: 'token',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/tank pi.png',
+            triggerHint: 'When Ogaru enters the fray.',
+            contextForLlm: 'Oni crew member token (inferred mapping — verify when binaries are supplied).',
+        },
+        {
+            id: 'swh-token-cook',
+            module: 'skywrecked-heist',
+            name: 'cook.png',
+            kind: 'token',
+            audience: 'player',
+            source: 'assets/skywrecked-heist/cook.png',
+            triggerHint: 'When the ship cook appears.',
+            contextForLlm: 'Crew cook token (inferred mapping — verify when binaries are supplied).',
+        },
+    ],
 };
 
 function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string, string>): Record<string, unknown> {
@@ -1346,13 +1483,18 @@ function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string,
     // the live starting scene, later scenes stay sealed until reveal_scene.
     const disc = SCENE_DISCLOSURE[scene.id];
     state.hook = disc.hook;
+    if (disc.roadmapTitle) state.roadmapTitle = disc.roadmapTitle;
+    if (disc.roadmapPlaceLabel) state.roadmapPlaceLabel = disc.roadmapPlaceLabel;
     state.disclosure = { revealed: scene.order === 1, revealedSecrets: [] };
-    // Verbatim module data (SPEC step 6): per-check DCs (Lyrian skill +
-    // Sub Stat + DC), combat rosters, branching outcomes — conventional
-    // sealed keys, masked until revealed by name. Loot + rewards ride P1
-    // sealed entries instead: teaser now, exact payload on reveal_secret.
+    // Verbatim module data (SPEC step 6): per-check DCs, beats, dmNotes,
+    // combat rosters, branching outcomes — conventional sealed keys, masked
+    // until revealed by name. Loot + rewards ride P1 sealed entries.
+    if (scene.beats?.length) state.beats = scene.beats;
+    if (scene.dm_notes?.length) state.dmNotes = scene.dm_notes;
     if (scene.skill_checks) state.skillChecks = scene.skill_checks;
     if (scene.combat) state.combat = scene.combat;
+    const assets = SCENE_ASSETS[scene.id];
+    if (assets?.length) state.assets = assets;
     const sealed: Array<SealedMeta & { contents: unknown }> = [];
     if (scene.loot && disc.sealed?.loot) sealed.push({ ...disc.sealed.loot, contents: scene.loot });
     if (scene.rewards && disc.sealed?.rewards) sealed.push({ ...disc.sealed.rewards, contents: scene.rewards });

@@ -24,6 +24,9 @@ import { fileURLToPath } from 'node:url';
 
 import { closeDb, getDb } from '../../src/storage/index.js';
 import { handleSceneManage } from '../../src/server/consolidated/scene-manage.js';
+import { handleSessionManage } from '../../src/server/consolidated/session-manage.js';
+import { handleQuestManage } from '../../src/server/consolidated/quest-manage.js';
+import { ModuleAssetSchema } from '../../src/schema/module-asset.js';
 import { SceneRepository } from '../../src/storage/repos/scene.repo.js';
 import { SCENE_DISCLOSURE as FORT_CAEN_DISCLOSURE, seedFortCaen } from '../../scripts/seed-fort-caen.js';
 import { SCENE_DISCLOSURE as AGM_DISCLOSURE, seedAGraveMistake } from '../../scripts/seed-a-grave-mistake.js';
@@ -52,7 +55,13 @@ interface SealedMeta {
     teaser: string;
 }
 
-type DisclosureTable = Record<string, { hook: string; sealed?: { loot?: SealedMeta; rewards?: SealedMeta } }>;
+type DisclosureTable = Record<string, {
+    hook: string;
+    roadmapTitle?: string;
+    roadmapPlaceLabel?: string;
+    openingNarration?: string;
+    sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
+}>;
 
 interface PremadeCase {
     label: string;
@@ -242,8 +251,20 @@ describe('premades — Turn-0 spoiler-free disclosure', () => {
                 expect(current.payload.scene.id).toBe(summary.sceneIds[0]);
                 expect(current.payload.scene.revealed).toBe(true);
                 expect(current.payload.scene.hook).toBe(premade.disclosure[summary.sceneIds[0]].hook);
-                expect(current.payload.scene.narration.startsWith((boot.scenes as any[]).find((s: any) => s.order === 1).setting)).toBe(true);
-                // Scene 1's own skill checks stay masked (conventional sealed key).
+                const scene1Boot = (boot.scenes as any[]).find((s: any) => s.order === 1);
+                const expectedOpening = premade.disclosure[summary.sceneIds[0]].openingNarration ?? scene1Boot.setting;
+                expect(current.payload.scene.narration).toBe(expectedOpening);
+                // Scene 1's own beats, dmNotes, and skill checks stay masked (conventional sealed keys).
+                expect(current.payload.scene.engineState.beats).toEqual({
+                    sealed: true,
+                    name: 'beats',
+                    teaser: expect.any(String),
+                });
+                expect(current.payload.scene.engineState.dmNotes).toEqual({
+                    sealed: true,
+                    name: 'dmNotes',
+                    teaser: expect.any(String),
+                });
                 expect(current.payload.scene.engineState.skillChecks).toEqual({
                     sealed: true,
                     name: 'skillChecks',
@@ -329,6 +350,97 @@ describe('premades — Turn-0 spoiler-free disclosure', () => {
                 expect(next.payload.scene.narration.startsWith(scene2.setting)).toBe(true);
                 const outline = await sceneCall({ action: 'outline', worldId: summary.worldId });
                 expect(outline.payload.scenes.find((s: any) => s.id === scene2.id).revealed).toBe(true);
+            });
+
+            it('Turn-0 tool guards: get, list_assets, show_asset, session_manage, quest_manage, briefs & assets', async () => {
+                const boot = loadBootstrap(premade.bundle);
+                const summary = await premade.seed();
+                const sceneRepo = new SceneRepository(getDb());
+
+                // 1. Every wired scene asset conforms to ModuleAssetSchema.
+                let totalAssets = 0;
+                for (const sceneId of summary.sceneIds) {
+                    const row = sceneRepo.findById(sceneId)!;
+                    const assets = (row.engineState.assets ?? []) as unknown[];
+                    for (const asset of assets) {
+                        const parsed = ModuleAssetSchema.safeParse(asset);
+                        expect(parsed.success, `${premade.bundle}:${sceneId} asset invalid`).toBe(true);
+                        totalAssets++;
+                    }
+                }
+                expect(totalAssets).toBeGreaterThan(0);
+
+                // 2. Unrevealed scene `get` returns roadmap row unless includeSpoilers: true.
+                const scene2 = (boot.scenes as any[]).find(s => s.order === 2);
+                const gatedGet = await sceneCall({ action: 'get', sceneId: scene2.id });
+                expect(gatedGet.payload.spoilerSafe).toBe(true);
+                expect(gatedGet.payload.scene.narration).toBeUndefined();
+                expect(gatedGet.payload.scene.engineState).toBeUndefined();
+                const rawGet = await sceneCall({ action: 'get', sceneId: scene2.id, includeSpoilers: true });
+                expect(rawGet.payload.spoilerSafe).toBeUndefined();
+                expect(typeof rawGet.payload.scene.narration).toBe('string');
+
+                // 3. list_assets hides unrevealed scenes by default; show_asset refuses them.
+                const turn0Assets = await sceneCall({ action: 'list_assets', worldId: summary.worldId });
+                for (const row of turn0Assets.payload.assets) {
+                    expect(row.sceneId).toBe(summary.sceneIds[0]);
+                }
+                const unrevealedAssetScene = summary.sceneIds.slice(1).find(id => {
+                    const a = sceneRepo.findById(id)!.engineState.assets as Array<{ audience?: string }> | undefined;
+                    return a?.some(x => x.audience === 'player');
+                });
+                if (unrevealedAssetScene) {
+                    const hiddenList = await sceneCall({ action: 'list_assets', sceneId: unrevealedAssetScene });
+                    expect(hiddenList.payload.count).toBe(0);
+                    expect(hiddenList.payload.unrevealedScene).toBe(true);
+                    const playerAsset = (sceneRepo.findById(unrevealedAssetScene)!.engineState.assets as Array<{ id: string; audience: string }>)
+                        .find(a => a.audience === 'player')!;
+                    const refused = await sceneCall({ action: 'show_asset', sceneId: unrevealedAssetScene, assetId: playerAsset.id });
+                    expect(refused.payload.error).toBe(true);
+                    expect(refused.payload.code).toBe('SCENE_NOT_REVEALED');
+                }
+
+                // 4. session_manage:get_context hides dm_only notes by default.
+                const sessRes = await handleSessionManage({
+                    action: 'get_context',
+                    worldId: summary.worldId,
+                    includeNarrative: true,
+                    narrativeLimit: 50,
+                }, ctx) as any;
+                const sessText = sessRes.content[0].text as string;
+                const sessMatch = sessText.match(/<!-- SESSION_MANAGE_JSON\n([\s\S]*?)\nSESSION_MANAGE_JSON -->/);
+                const sessPayload = JSON.parse(sessMatch![1]);
+                expect(sessPayload.narrative.length).toBe(1);
+                expect(sessPayload.narrative[0].content).toContain(boot.player_brief.title);
+                expect(sessPayload.narrative[0].content).not.toContain('Premise:');
+                expect(sessPayload.narrative[0].content).not.toContain('Rewards:');
+
+                // 5. quest_manage hides prerequisite-locked secret/background quests by default.
+                const qList = await handleQuestManage({ action: 'list', worldId: summary.worldId }, ctx) as any;
+                const qListPayload = JSON.parse(qList.content[0].text.match(/<!-- \w+_JSON\n([\s\S]*?)\n\w+_JSON -->/)?.[1] ?? qList.content[0].text);
+                expect(qListPayload.count).toBe(1);
+                const qListAll = await handleQuestManage({ action: 'list', worldId: summary.worldId, includeLocked: true }, ctx) as any;
+                const qListAllPayload = JSON.parse(qListAll.content[0].text.match(/<!-- \w+_JSON\n([\s\S]*?)\n\w+_JSON -->/)?.[1] ?? qListAll.content[0].text);
+                expect(qListAllPayload.count).toBe(2);
+                const qJournal = await handleQuestManage({ action: 'discord_journal', worldId: summary.worldId, tab: 'available' }, ctx) as any;
+                const qJournalPayload = JSON.parse(qJournal.content[0].text.match(/<!-- \w+_JSON\n([\s\S]*?)\n\w+_JSON -->/)?.[1] ?? qJournal.content[0].text);
+                expect(qJournalPayload.count).toBe(1);
+                const lockedId = qListAllPayload.quests.find((q: any) => q.id !== qListPayload.quests[0].id).id;
+                const qLockedGet = await handleQuestManage({ action: 'get', questId: lockedId }, ctx) as any;
+                const qLockedPayload = JSON.parse(qLockedGet.content[0].text.match(/<!-- \w+_JSON\n([\s\S]*?)\n\w+_JSON -->/)?.[1] ?? qLockedGet.content[0].text);
+                expect(qLockedPayload.locked).toBe(true);
+                expect(qLockedPayload.quest.name).toBe('Locked Quest');
+
+                // 6. seed_module surfaces the character creation gate when 0 PCs exist.
+                const seeded = await sceneCall({ action: 'seed_module', module: premade.bundle });
+                expect(seeded.payload.needsCharacterCreation).toBe(true);
+                expect(seeded.payload.onboardingHint?.needsCharacterCreation).toBe(true);
+
+                // 7. Out-of-order reveal_scene attaches a non-blocking pacingWarning.
+                const scene3 = (boot.scenes as any[]).find(s => s.order === 3);
+                const jumped = await sceneCall({ action: 'reveal_scene', sceneId: scene3.id });
+                expect(jumped.payload.success).toBe(true);
+                expect(jumped.payload.pacingWarning).toContain('Skipping ahead');
             });
         });
     }

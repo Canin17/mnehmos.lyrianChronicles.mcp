@@ -895,16 +895,29 @@ function buildPlayerBriefNote(boot: FortCaenBootstrap): NoteSpec {
         content: [
             brief.title,
             brief.handout,
-            `Premise: ${brief.premise}`,
             `Party: ${brief.party}`,
             `Starting location: ${brief.starting_location}`,
+        ].join('\n\n'),
+        metadata: {},
+        // Only the day-one handout is player-visible; premise/rewards/tone live in dm-brief.
+        visibility: 'player_visible',
+        tags: ['fort-caen', 'player-brief', 'fort-caen:player-brief'],
+    };
+}
+
+function buildDmBriefNote(boot: FortCaenBootstrap): NoteSpec {
+    const brief = boot.player_brief;
+    return {
+        type: 'canonical_moment',
+        content: [
+            `${brief.title} (DM Reference)`,
+            `Premise: ${brief.premise}`,
             `Rewards: ${brief.rewards_summary}`,
             `Tone: ${brief.tone}`,
         ].join('\n\n'),
         metadata: {},
-        // The player brief is the day-one handout.
-        visibility: 'player_visible',
-        tags: ['fort-caen', 'player-brief', 'fort-caen:player-brief'],
+        visibility: 'dm_only',
+        tags: ['fort-caen', 'dm-brief', 'fort-caen:dm-brief'],
     };
 }
 
@@ -915,6 +928,7 @@ async function seedNarrativeNotes(
     worldId: string,
     log: (msg: string) => void,
 ): Promise<string[]> {
+    const mainQuest = boot.quests.find(q => q.status === 'main');
     const noteSpecs: Array<{ tag: string; spec: NoteSpec }> = [
         { tag: 'fort-caen:settlement', spec: buildSettlementNote(boot) },
         ...boot.factions.map(faction => ({
@@ -922,6 +936,11 @@ async function seedNarrativeNotes(
             spec: buildFactionNote(faction, npcIdToCharId),
         })),
         { tag: 'fort-caen:player-brief', spec: buildPlayerBriefNote(boot) },
+        { tag: 'fort-caen:dm-brief', spec: buildDmBriefNote(boot) },
+        ...(mainQuest ? [{
+            tag: 'fort-caen:quest-dm-notes',
+            spec: buildMainQuestDmNote(mainQuest, mainQuest.giver ? boot.npcs.find(n => n.id === mainQuest.giver)?.name : undefined),
+        }] : []),
     ];
 
     const noteIdByTag = new Map<string, string>();
@@ -1106,13 +1125,25 @@ async function seedSkillEncounter(
 // PHASES — quests, scenes
 // ═══════════════════════════════════════════════════════════════════════════
 
+const MAIN_QUEST_PLAYER_OBJECTIVES = [
+    'Locate the missing caravan north of Fort Caen.',
+    'Determine what happened to the caravan and its guards.',
+    'Neutralize whatever threat is behind the disappearances.',
+] as const;
+
 function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | undefined): string {
-    const r = quest.rewards ?? {};
-    const lines = [
+    return [
         quest.summary,
         '',
-        `Main quest — scene order: ${quest.scenes.join(' → ')}.`,
-        '',
+        `Terms: Speak with ${giverName ?? quest.giver} at the Bread and Beer Tavern for payment terms and details.`,
+    ].join('\n');
+}
+
+function buildMainQuestDmNote(quest: BootstrapQuest, giverName: string | undefined): NoteSpec {
+    const r = quest.rewards ?? {};
+    const lines = [
+        `${quest.name} — DM Reward & Scene Notes`,
+        `Scene order: ${quest.scenes.join(' → ')}.`,
         'Reward table (module, as printed; 300 gold → 300 Clim per ADR-006 Decision #2):',
     ];
     if (r.locate_caravan) {
@@ -1133,8 +1164,14 @@ function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | un
     if (r.interlude_points !== undefined) {
         lines.push(`- ${r.interlude_points} Interlude Point for the party.`);
     }
-    lines.push('', `Giver: ${giverName ?? quest.giver}.`);
-    return lines.join('\n');
+    lines.push(`Giver: ${giverName ?? quest.giver}.`);
+    return {
+        type: 'canonical_moment',
+        content: lines.join('\n'),
+        metadata: {},
+        visibility: 'dm_only',
+        tags: ['fort-caen', 'quest-dm-notes', 'fort-caen:quest-dm-notes'],
+    };
 }
 
 function buildBountyDescription(quest: BootstrapQuest): string {
@@ -1185,7 +1222,7 @@ function seedQuests(
             objectives: quest.objectives?.length
                 ? quest.objectives.map((description, i) => ({
                     id: `${quest.id}-obj-${i + 1}`,
-                    description,
+                    description: isMain ? (MAIN_QUEST_PLAYER_OBJECTIVES[i] ?? description) : description,
                     type: MAIN_QUEST_OBJECTIVE_TYPES[i] ?? 'custom',
                     target: MAIN_QUEST_OBJECTIVE_TARGETS[i] ?? '',
                     required: 1,
@@ -1220,11 +1257,22 @@ function seedQuests(
     return questIds;
 }
 
+/**
+ * Player-safe scene opening prose ONLY — beats and dm_notes ride in
+ * engineState (sealed conventional keys) so Turn-0 narration and agent
+ * slices never leak hidden checks, loot, twists, or future beats.
+ */
 function buildSceneNarration(scene: BootstrapScene): string {
-    const parts = [scene.setting];
-    if (scene.beats?.length) parts.push(`Beats:\n${scene.beats.map(b => `- ${b}`).join('\n')}`);
-    if (scene.dm_notes?.length) parts.push(`DM notes:\n${scene.dm_notes.map(n => `- ${n}`).join('\n')}`);
-    return parts.join('\n\n');
+    const disc = SCENE_DISCLOSURE[scene.id];
+    return disc?.openingNarration ?? scene.setting;
+}
+
+/** Scene participants visible on entry — hides Perception-gated lurkers on Turn 0. */
+function visibleSceneNpcs(scene: BootstrapScene): string[] {
+    if (scene.id === 'scene-1-bread-and-beer-briefing') {
+        return scene.npcs.filter(id => id !== 'female-merchant');
+    }
+    return scene.npcs;
 }
 
 interface SealedMeta {
@@ -1236,48 +1284,54 @@ interface SealedMeta {
 // ═══════════════════════════════════════════════════════════════════════════
 // TURN-0 PROGRESSIVE DISCLOSURE (P2)
 //
-// Authored per-scene disclosure: a spoiler-free hook (title + place +
-// high-level prompt — no rosters, twists, stats, or monologues) for the
-// scene_manage outline/list roadmap, and label/teaser metadata for the
-// scene's loot/rewards caches. buildSceneEngineState turns these into
-// engineState.hook + engineState.sealed entries (P1 format); Scene 1 seeds
-// revealed (the starting scene), later scenes stay sealed until the DM
-// calls reveal_scene / reveal_secret.
+// Authored per-scene disclosure: a spoiler-free hook + roadmapTitle
+// (no rosters, twists, stats, or monologues) for the scene_manage
+// outline/list roadmap, and label/teaser metadata for the scene's
+// loot/rewards caches. buildSceneEngineState turns these into
+// engineState.hook + engineState.sealed entries; Scene 1 seeds revealed
+// (the starting scene), later scenes stay sealed until reveal_scene.
 // ═══════════════════════════════════════════════════════════════════════════
 
 export const SCENE_DISCLOSURE: Record<string, {
     hook: string;
+    roadmapTitle?: string;
+    roadmapPlaceLabel?: string;
+    openingNarration?: string;
     sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
 }> = {
     'scene-1-bread-and-beer-briefing': {
-        hook: 'Bread and Beer Tavern: a missing-caravan job, festival season, and a reward on the table.',
+        hook: 'Bread and Beer Tavern: a missing-caravan job, festival season, and a guard captain waiting inside.',
     },
     'scene-2-the-investigation': {
-        hook: 'Fort Caen markets: buy gear, ask locals, and follow the trail north to the last caravan site.',
+        hook: 'Fort Caen markets: prepare gear, ask around town, and follow the road north.',
     },
     'scene-3-ambush-in-the-woods': {
-        hook: 'The broken caravan site: the wreckage tells a story — and the woods are not empty.',
+        roadmapTitle: 'The Broken Caravan',
+        hook: 'The northern forest: the road leads to a quiet clearing where the caravan stopped.',
         sealed: {
             rewards: {
                 id: 'ambush-spoils',
-                label: 'Ambush spoils',
-                teaser: 'Spoils of the ambush: EXP, a Clim purse, and scavengable goods from the wreck.',
+                label: 'Clearing spoils',
+                teaser: 'Recoverable goods and supplies amid the wreckage.',
             },
         },
     },
     'scene-4-the-mystery-unravels': {
-        hook: 'The caravan site: examine the wreckage and the fallen, then chase whatever led onward.',
+        hook: 'The caravan site: inspect what remains and decide what to follow next.',
     },
     'scene-5-climax-meeting-hooge': {
-        hook: 'The hobgoblin camp: the party reaches the camp heart and its smug chieftain.',
+        roadmapTitle: 'The Trail Ends',
+        roadmapPlaceLabel: 'Northern Forest Clearing',
+        hook: 'Deep in the woods: the trail ends at a campfire and the leader behind the raids.',
     },
     'scene-6-epilogue': {
-        hook: 'Fort Caen town square: present the outcome to Mickey and the crowd at sunset.',
+        roadmapTitle: 'Return to Fort Caen',
+        hook: 'Fort Caen town square: return at sunset to report the outcome.',
         sealed: {
             loot: {
                 id: 'hooge-spoils',
-                label: "Hooge's spoils",
-                teaser: "The chieftain's stolen arms, a modified war horn, and recovered goods.",
+                label: 'Recovered camp spoils',
+                teaser: 'Stolen arms, a modified war horn, and recovered goods.',
             },
             rewards: {
                 id: 'epilogue-rewards',
@@ -1288,23 +1342,42 @@ export const SCENE_DISCLOSURE: Record<string, {
     },
 };
 
+const SCENE_ASSETS: Record<string, Array<Record<string, unknown>>> = {
+    'scene-1-bread-and-beer-briefing': [
+        {
+            id: 'fort-caen-player-brief',
+            module: 'fort-caen',
+            name: 'Player brief (trimmed day-one handout)',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'Session start, before Scene 1 begins.',
+            contextForLlm: 'Adventurers summoned to Fort Caen as the Gao Festival approaches; caravans are vanishing and Guard Captain Mickey Dastardly awaits at the Bread and Beer.',
+        },
+    ],
+};
+
 function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string, string>): Record<string, unknown> {
     const state: Record<string, unknown> = {
         order: scene.order,
         locationId: scene.location,
-        npcs: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
+        npcs: visibleSceneNpcs(scene).map(id => npcIdToCharId.get(id) ?? id),
     };
     // Progressive disclosure (P2): hook = the Turn-0 roadmap line; Scene 1 is
     // the live starting scene, later scenes stay sealed until reveal_scene.
     const disc = SCENE_DISCLOSURE[scene.id];
     state.hook = disc.hook;
+    if (disc.roadmapTitle) state.roadmapTitle = disc.roadmapTitle;
+    if (disc.roadmapPlaceLabel) state.roadmapPlaceLabel = disc.roadmapPlaceLabel;
     state.disclosure = { revealed: scene.order === 1, revealedSecrets: [] };
-    // Verbatim module data (SPEC step 6): per-check DCs (Lyrian skill +
-    // Sub Stat + DC), combat rosters, branching outcomes — conventional
-    // sealed keys, masked until revealed by name. Loot + rewards ride P1
-    // sealed entries instead: teaser now, exact payload on reveal_secret.
+    // Verbatim module data (SPEC step 6): per-check DCs, beats, dmNotes,
+    // combat rosters, branching outcomes — conventional sealed keys, masked
+    // until revealed by name. Loot + rewards ride P1 sealed entries instead.
+    if (scene.beats?.length) state.beats = scene.beats;
+    if (scene.dm_notes?.length) state.dmNotes = scene.dm_notes;
     if (scene.skill_checks) state.skillChecks = scene.skill_checks;
     if (scene.combat) state.combat = scene.combat;
+    const assets = SCENE_ASSETS[scene.id];
+    if (assets?.length) state.assets = assets;
     const sealed: Array<SealedMeta & { contents: unknown }> = [];
     if (scene.loot && disc.sealed?.loot) sealed.push({ ...disc.sealed.loot, contents: scene.loot });
     if (scene.rewards && disc.sealed?.rewards) sealed.push({ ...disc.sealed.rewards, contents: scene.rewards });
@@ -1353,7 +1426,7 @@ function seedScenes(
             placeLabel: locationNameById.get(scene.location) ?? null,
             narration: buildSceneNarration(scene),
             engineState: buildSceneEngineState(scene, npcIdToCharId),
-            participants: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
+            participants: visibleSceneNpcs(scene).map(id => npcIdToCharId.get(id) ?? id),
             previousSceneId,
             // Staggered deterministic timestamps: Scene 1 gets the NEWEST
             // created_at so listRecent() (ORDER BY created_at DESC) surfaces

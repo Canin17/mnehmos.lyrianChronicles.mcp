@@ -65,7 +65,7 @@ export interface CreateSceneInput {
 
 /** Conventional spoiler keys masked until individually revealed by name. */
 export const SEALED_ENGINE_KEYS = [
-    'combat', 'rewards', 'loot', 'dmNotes', 'skillChecks', 'skillEncounter', 'branchingOutcomes'
+    'combat', 'rewards', 'loot', 'dmNotes', 'beats', 'skillChecks', 'skillEncounter', 'branchingOutcomes'
 ] as const;
 
 export interface SceneDisclosure {
@@ -126,12 +126,26 @@ export function sceneOrder(scene: Scene, fallbackIndex: number): number {
     return typeof o === 'number' && Number.isFinite(o) ? o : fallbackIndex;
 }
 
+/** Spoiler-safe title for the roadmap: roadmapTitle while unrevealed, else scene.title. */
+export function sceneRoadmapTitle(scene: Scene): string | null {
+    if (getDisclosure(scene).revealed) return scene.title;
+    const safeTitle = scene.engineState.roadmapTitle;
+    return typeof safeTitle === 'string' && safeTitle.trim() ? safeTitle.trim() : scene.title;
+}
+
+/** Spoiler-safe place label for the roadmap: roadmapPlaceLabel while unrevealed, else scene.placeLabel. */
+export function sceneRoadmapPlaceLabel(scene: Scene): string | null {
+    if (getDisclosure(scene).revealed) return scene.placeLabel;
+    const safePlace = scene.engineState.roadmapPlaceLabel;
+    return typeof safePlace === 'string' && safePlace.trim() ? safePlace.trim() : scene.placeLabel;
+}
+
 export function sceneRoadmapRow(scene: Scene, fallbackIndex: number): SceneRoadmapRow {
     return {
         id: scene.id,
         order: sceneOrder(scene, fallbackIndex),
-        title: scene.title,
-        placeLabel: scene.placeLabel,
+        title: sceneRoadmapTitle(scene),
+        placeLabel: sceneRoadmapPlaceLabel(scene),
         hook: sceneHook(scene),
         revealed: getDisclosure(scene).revealed
     };
@@ -146,7 +160,7 @@ export function maskEngineState(scene: Scene): Record<string, unknown> {
     const { revealedSecrets } = getDisclosure(scene);
     const out: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(scene.engineState)) {
-        if (key === 'disclosure') continue;
+        if (key === 'disclosure' || key === 'roadmapTitle' || key === 'roadmapPlaceLabel') continue;
         if ((SEALED_ENGINE_KEYS as readonly string[]).includes(key) && !revealedSecrets.includes(key)) {
             out[key] = { sealed: true, name: key, teaser: sealedTeaser(key) };
             continue;

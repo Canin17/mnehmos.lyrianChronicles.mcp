@@ -255,7 +255,7 @@ describe('seedFortCaen', () => {
         expect(sceneRepo.findById('scene-4-the-mystery-unravels')!.engineState.skillEncounter.id)
             .toBe('goblin-chase');
         expect(sceneRepo.findById('scene-1-bread-and-beer-briefing')!.participants)
-            .toEqual([summary.npcIds[0], summary.npcIds[1]]);
+            .toEqual([summary.npcIds[0]]);
 
         // ── Catalog cross-check ──────────────────────────────────────────────
         expect(getLyrianCatalog().provenance.rulesVersion).toBe('0.13.3');

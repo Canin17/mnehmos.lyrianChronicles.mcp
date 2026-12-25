@@ -118,7 +118,8 @@ const SessionManageInputSchema = z.object({
     includeParty: z.boolean().optional().default(true).describe('Include party details'),
     includeQuests: z.boolean().optional().default(true).describe('Include active quests'),
     includeWorld: z.boolean().optional().default(true).describe('Include world state'),
-    includeNarrative: z.boolean().optional().default(true).describe('Include recent narrative'),
+    includeNarrative: z.boolean().optional().default(true).describe('Include recent player-visible narrative'),
+    includeDmNotes: z.boolean().optional().default(false).describe('Include dm_only narrative notes (default false — Turn-0 safe)'),
     includeCombat: z.boolean().optional().default(true).describe('Include active combat'),
     narrativeLimit: z.number().int().min(1).max(50).optional().default(10).describe('Max narrative entries'),
 
@@ -466,15 +467,29 @@ async function handleGetContext(input: SessionManageInput, _ctx: SessionContext)
         }
     }
 
-    // Get recent narrative (using direct SQL since no repo exists)
+    // Get recent narrative (using direct SQL since no repo exists).
+    // Default to player_visible notes scoped to worldId so Turn-0 get_context
+    // never dumps dm_only faction/settlement spoilers.
     if (input.includeNarrative) {
         try {
+            const clauses: string[] = [];
+            const params: unknown[] = [];
+            if (input.worldId) {
+                clauses.push('world_id = ?');
+                params.push(input.worldId);
+            }
+            if (!input.includeDmNotes) {
+                clauses.push(`visibility = 'player_visible'`);
+            }
+            const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+            params.push(input.narrativeLimit || 10);
             const narratives = db.prepare(`
                 SELECT id, type, content, created_at
                 FROM narrative_notes
+                ${where}
                 ORDER BY created_at DESC
                 LIMIT ?
-            `).all(input.narrativeLimit || 10) as Array<{ id: string; type: string; content: string; created_at: string }>;
+            `).all(...params) as Array<{ id: string; type: string; content: string; created_at: string }>;
             context.narrative = narratives.map((n: { created_at: string; type: string; content: string }) => ({
                 timestamp: n.created_at,
                 type: n.type,

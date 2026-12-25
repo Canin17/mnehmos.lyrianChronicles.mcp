@@ -146,11 +146,13 @@ describe('seedTheWebOfLies', () => {
         expect(haldrenSheet.name).toBe('Haldren Valeryn');
         expect(haldrenSheet.race).toBe('High Fae');
         expect(haldrenSheet.primaryRace).toBe('fae');
-        expect(haldrenSheet.characterClass).toBe('Summoner');
+        expect(haldrenSheet.characterClass).toBe('Herbalist');
         expect(haldrenSheet.characterType).toBe('npc');
         expect(haldrenSheet.factionId).toBe('riannon-institute-of-alchemy');
         expect(haldrenSheet.hp).toBe(20); // profile-only engine HP floor
-        expect(haldrenSheet.behavior).toContain('The Summoner');
+        expect(haldrenSheet.behavior).toContain('Renowned herbalist researcher');
+        expect(haldrenSheet.behavior).not.toContain('Malias Cain');
+        expect(haldrenSheet.behavior).not.toContain('Murderous Imposter');
         expect(haldrenSheet.behavior).toContain('Quest (quest-herbalists-expedition)');
         const enriSheet = charRepo.findById('the-web-of-lies-npc-enri-maruege') as any;
         expect(enriSheet.race).toBe('Catfolk');
@@ -176,10 +178,11 @@ describe('seedTheWebOfLies', () => {
         const haldrenSecrets = agentRepo.listSecrets(haldrenAgent!.id).map(s => s.content).join('\n');
         expect(haldrenSecrets).toContain('Personality:');
         expect(haldrenSecrets).toContain('Voice cues:');
-        expect(haldrenSecrets).toContain('True identity: Malias Cain');
+        expect(haldrenSecrets).toContain('COVER IDENTITY');
+        expect(haldrenSecrets).toContain('Malias Cain');
         expect(haldrenSecrets).toContain('Faerie Flash II');
-        expect(haldrenSecrets).toContain('Curse of Arachnera');
-        expect(haldrenSecrets).toContain('Drop everything you have');
+        expect(haldrenSecrets).not.toContain('Curse of Arachnera');
+        expect(haldrenSecrets).toContain('demand they drop everything');
         const enriSecrets = agentRepo.listSecrets(enriAgent!.id).map(s => s.content).join('\n');
         expect(enriSecrets).toContain('Produced by the Merchants Guild');
         expect(enriSecrets).toContain('Night Vision');
@@ -284,8 +287,13 @@ describe('seedTheWebOfLies', () => {
         expect(mainQuest.rewards.experience).toBe(200);
         expect(mainQuest.rewards.interludePoints).toBe(0);
         expect(mainQuest.description).toContain('750 Clim per PC');
-        expect(mainQuest.description).toContain('200 Experience Points');
-        expect(mainQuest.description).toContain('Summoner Captured / Arachnera Slain');
+        expect(mainQuest.description).not.toContain('Summoner Captured / Arachnera Slain');
+        const questDmNote = db()
+            .prepare("SELECT content, visibility FROM narrative_notes WHERE tags LIKE '%the-web-of-lies:quest-dm-notes%'")
+            .get() as { content: string; visibility: string };
+        expect(questDmNote.visibility).toBe('dm_only');
+        expect(questDmNote.content).toContain('200 Experience Points');
+        expect(questDmNote.content).toContain('Summoner Captured / Arachnera Slain');
         expect(mainQuest.giver).toBe('the-web-of-lies-npc-haldren-valeryn');
         const maliceQuest = questRepo.findById('quest-ancient-malice')!;
         expect(maliceQuest.prerequisites).toEqual(['quest-herbalists-expedition']);
@@ -311,7 +319,6 @@ describe('seedTheWebOfLies', () => {
             .toEqual([
                 'the-web-of-lies-npc-haldren-valeryn',
                 'the-web-of-lies-npc-enri-maruege',
-                'the-web-of-lies-npc-rudell-farhant',
             ]);
         // Scene 3 carries the Giant Spider Ambush combat data verbatim.
         expect(sceneRepo.findById('scene-3-giant-spider-ambush')!.engineState.combat.roster)

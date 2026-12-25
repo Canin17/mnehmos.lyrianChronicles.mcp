@@ -72,12 +72,14 @@ const CreateSchema = z.object({
 
 const GetSchema = z.object({
     action: z.literal('get'),
-    questId: z.string().describe('Quest ID')
+    questId: z.string().describe('Quest ID'),
+    includeSpoilers: z.boolean().optional().default(false).describe('Admin/debug: return full details even for prerequisite-locked quests')
 });
 
 const ListSchema = z.object({
     action: z.literal('list'),
-    worldId: z.string().optional().describe('Filter by world ID')
+    worldId: z.string().optional().describe('Filter by world ID'),
+    includeLocked: z.boolean().optional().default(false).describe('Admin/debug: include available quests whose prerequisites are not yet completed')
 });
 
 const AssignSchema = z.object({
@@ -177,12 +179,45 @@ async function handleCreate(args: z.infer<typeof CreateSchema>): Promise<object>
     };
 }
 
+/** True when an available quest still has at least one uncompleted prerequisite. */
+function isQuestLocked(
+    quest: { status?: string; prerequisites?: string[] },
+    completedIds: Set<string>
+): boolean {
+    if (quest.status && quest.status !== 'available') return false;
+    const prereqs = quest.prerequisites ?? [];
+    return prereqs.length > 0 && prereqs.some(id => !completedIds.has(id));
+}
+
 async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
     const { questRepo } = ensureDb();
     const quest = questRepo.findById(args.questId);
 
     if (!quest) {
         return { error: true, message: `Quest ${args.questId} not found` };
+    }
+
+    if (!args.includeSpoilers && quest.prerequisites.length > 0) {
+        const completedIds = new Set(
+            questRepo.findAll(quest.worldId).filter(q => q.status === 'completed').map(q => q.id)
+        );
+        if (isQuestLocked(quest, completedIds)) {
+            return {
+                success: true,
+                actionType: 'get',
+                locked: true,
+                quest: {
+                    id: quest.id,
+                    name: 'Locked Quest',
+                    description: 'Locked until prerequisite quest is completed.',
+                    worldId: quest.worldId,
+                    status: quest.status,
+                    objectives: [],
+                    rewards: { sealed: true },
+                    prerequisites: quest.prerequisites
+                }
+            };
+        }
     }
 
     return {
@@ -204,7 +239,11 @@ async function handleGet(args: z.infer<typeof GetSchema>): Promise<object> {
 
 async function handleList(args: z.infer<typeof ListSchema>): Promise<object> {
     const { questRepo } = ensureDb();
-    const quests = questRepo.findAll(args.worldId);
+    const allQuests = questRepo.findAll(args.worldId);
+    const completedIds = new Set(allQuests.filter(q => q.status === 'completed').map(q => q.id));
+    const quests = args.includeLocked
+        ? allQuests
+        : allQuests.filter(q => !isQuestLocked(q, completedIds));
 
     return {
         success: true,
@@ -500,18 +539,22 @@ async function handleDiscordJournal(args: z.infer<typeof DiscordJournalSchema>):
     const { questRepo, itemRepo } = ensureDb();
     const worldId = args.worldId ?? '';
     const tab = args.tab ?? 'active';
-    const quests = questRepo.findAll(worldId || undefined).map(quest => ({
-        id: quest.id,
-        name: quest.name,
-        status: quest.status,
-        objectives: quest.objectives,
-        rewards: {
-            experience: quest.rewards.experience,
-            clim: quest.rewards.clim,
-            interludePoints: quest.rewards.interludePoints,
-            items: quest.rewards.items.map(itemId => itemRepo.findById(itemId)?.name ?? itemId)
-        }
-    }));
+    const allWorldQuests = questRepo.findAll(worldId || undefined);
+    const completedIds = new Set(allWorldQuests.filter(q => q.status === 'completed').map(q => q.id));
+    const quests = allWorldQuests
+        .filter(quest => !isQuestLocked(quest, completedIds))
+        .map(quest => ({
+            id: quest.id,
+            name: quest.name,
+            status: quest.status,
+            objectives: quest.objectives,
+            rewards: {
+                experience: quest.rewards.experience,
+                clim: quest.rewards.clim,
+                interludePoints: quest.rewards.interludePoints,
+                items: quest.rewards.items.map(itemId => itemRepo.findById(itemId)?.name ?? itemId)
+            }
+        }));
     const discordQuestJournal = buildDiscordQuestJournal(quests, { worldId, tab });
     return {
         actionType: 'discord_journal',
@@ -654,7 +697,9 @@ Each objective requires a "type" field. Valid values:
         progress: z.number().optional().describe('Progress increment'),
         // Chunk D3: interactive quest journal. Declared here so withSession
         // does not strip it (the BM-A4 stripping pitfall).
-        tab: z.string().optional().describe('Quest tab for discord_journal: active | available | completed (default active)')
+        tab: z.string().optional().describe('Quest tab for discord_journal: active | available | completed (default active)'),
+        includeLocked: z.boolean().optional().describe('Include prerequisite-locked available quests in list'),
+        includeSpoilers: z.boolean().optional().describe('Return full details for prerequisite-locked quests in get')
     })
 };
 

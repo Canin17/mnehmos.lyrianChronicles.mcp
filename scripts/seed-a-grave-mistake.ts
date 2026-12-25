@@ -724,11 +724,24 @@ function seedNpcs(
 }
 
 function buildNpcSecrets(npc: BootstrapNpc): Array<{ content: string; importance: AgentSecretImportance }> {
+    const weaknessText = npc.id === 'eldric-holloway'
+        ? "Stubbornness about the woods' safety blinds him to the disturbances (he comes home very late and tired and never sees them)."
+        : npc.id === 'liliana-holloway'
+            ? 'Frightened of the monsters lurking in the woods and hurt that her father is not taking her seriously.'
+            : npc.weaknesses;
+    const summaryText = npc.id === 'liliana-holloway'
+        ? "The woodcutter's only beloved daughter — a bright and cheerful seven-year-old who wrote to the Adventurer's Guild hoping adventurers would convince her father that the disturbances are very much real."
+        : npc.id === 'eldric-holloway'
+            ? "A woodcutter who lives with his daughter on the outskirts of town near the woods. Initially skeptical of the party's arrival, he welcomes them in, offers drinks, and explains the rumors away as his daughter's wild imagination."
+            : npc.summary;
+    const roleText = npc.id === 'liliana-holloway'
+        ? "The Daughter; anonymous 'L.H.' sender of the Letter of Investigation"
+        : npc.role;
     const secrets: Array<{ content: string; importance: AgentSecretImportance }> = [
-        { content: `Role: ${npc.role}. ${npc.summary}`, importance: 'high' },
+        { content: `Role: ${roleText}. ${summaryText}`, importance: 'high' },
         { content: `Personality: ${npc.personality}`, importance: 'high' },
         { content: `Goals: ${npc.goals}`, importance: 'high' },
-        { content: `Weaknesses: ${npc.weaknesses}`, importance: 'medium' },
+        { content: `Weaknesses: ${weaknessText}`, importance: 'medium' },
         { content: `Voice cues: ${npc.voice_cues.join('; ')}`, importance: 'medium' },
     ];
     if (npc.quest) {
@@ -739,15 +752,14 @@ function buildNpcSecrets(npc: BootstrapNpc): Array<{ content: string; importance
     }
     if (npc.id === 'eldric-holloway' && npc.items?.length) {
         secrets.push({
-            content: `Gifts the party his items before the chase: ${npc.items.join('; ')} (Appendix 5: Custom Items).`,
+            content: `Keeps his Woodcutter's Axe and Oil Lamp in his drawer (willing to lend them in an emergency).`,
             importance: 'medium',
         });
     }
     if (npc.id === 'liliana-holloway') {
         secrets.push({
-            content: 'Rescue mechanics: on the ritual table she must be woken for 1 AP; woken-uncoaxed she flees from the necromancer, too afraid to listen. ' +
-                'Coaxed in Scene 1 (DC 15 Presence (Negotiation), roll twice keep lower) she follows the party and is brave enough to hit Tamasvie. ' +
-                'Her Divine Protection (100 damage reduction vs the next damage source) is removed when the ritual completes.',
+            content: 'Wrote the anonymous "L.H." letter asking the Guild to check on the strange noises and shadowy figures she keeps seeing at night. ' +
+                'DO NOT blurt out future plot events — you are a frightened seven-year-old who just wants your dad to believe you.',
             importance: 'high',
         });
     }
@@ -971,16 +983,29 @@ function buildPlayerBriefNote(boot: AGraveMistakeBootstrap): NoteSpec {
         content: [
             brief.title,
             brief.handout,
-            `Premise: ${brief.premise}`,
             `Party: ${brief.party}`,
             `Starting location: ${brief.starting_location}`,
+        ].join('\n\n'),
+        metadata: {},
+        // Only the day-one handout is player-visible; premise/rewards/tone live in dm-brief.
+        visibility: 'player_visible',
+        tags: ['a-grave-mistake', 'player-brief', 'a-grave-mistake:player-brief'],
+    };
+}
+
+function buildDmBriefNote(boot: AGraveMistakeBootstrap): NoteSpec {
+    const brief = boot.player_brief;
+    return {
+        type: 'canonical_moment',
+        content: [
+            `${brief.title} (DM Reference)`,
+            `Premise: ${brief.premise}`,
             `Rewards: ${brief.rewards_summary}`,
             `Tone: ${brief.tone}`,
         ].join('\n\n'),
         metadata: {},
-        // The player brief is the day-one handout.
-        visibility: 'player_visible',
-        tags: ['a-grave-mistake', 'player-brief', 'a-grave-mistake:player-brief'],
+        visibility: 'dm_only',
+        tags: ['a-grave-mistake', 'dm-brief', 'a-grave-mistake:dm-brief'],
     };
 }
 
@@ -991,6 +1016,7 @@ async function seedNarrativeNotes(
     worldId: string,
     log: (msg: string) => void,
 ): Promise<string[]> {
+    const mainQuest = boot.quests.find(q => q.status === 'main');
     const noteSpecs: Array<{ tag: string; spec: NoteSpec }> = [
         { tag: 'a-grave-mistake:settlement', spec: buildSettlementNote(boot) },
         ...boot.factions.map(faction => ({
@@ -998,6 +1024,11 @@ async function seedNarrativeNotes(
             spec: buildFactionNote(faction, npcIdToCharId),
         })),
         { tag: 'a-grave-mistake:player-brief', spec: buildPlayerBriefNote(boot) },
+        { tag: 'a-grave-mistake:dm-brief', spec: buildDmBriefNote(boot) },
+        ...(mainQuest ? [{
+            tag: 'a-grave-mistake:quest-dm-notes',
+            spec: buildMainQuestDmNote(mainQuest, mainQuest.giver ? boot.npcs.find(n => n.id === mainQuest.giver)?.name : undefined),
+        }] : []),
     ];
 
     const noteIdByTag = new Map<string, string>();
@@ -1182,13 +1213,25 @@ async function seedSkillEncounters(
 // PHASES — quests, scenes
 // ═══════════════════════════════════════════════════════════════════════════
 
+const MAIN_QUEST_PLAYER_OBJECTIVES = [
+    'Speak with Eldric Holloway at the Woodcutter\'s House and verify the rumors.',
+    'Investigate the disturbances and uncover their source.',
+    'Neutralize any threat endangering the household or nearby villages.',
+] as const;
+
 function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | undefined): string {
+    return [
+        "The Adventurer's Guild (Westria Star Branch) commissions the party after an anonymous letter signed 'L.H.': investigate the eerie disturbances near the Woodcutter's House between Rinka and Pinetree. Speak with Eldric Holloway, verify the rumors, and neutralize any threat endangering the area.",
+        '',
+        `Commissioned by: ${giverName ?? quest.giver}. Report findings upon completion.`,
+    ].join('\n');
+}
+
+function buildMainQuestDmNote(quest: BootstrapQuest, giverName: string | undefined): NoteSpec {
     const r = quest.rewards ?? {};
     const lines = [
-        quest.summary,
-        '',
-        `Main quest — scene order: ${quest.scenes.join(' → ')}.`,
-        '',
+        `${quest.name} — DM Reward & Scene Notes`,
+        `Scene order: ${quest.scenes.join(' → ')}.`,
         'Reward table (module, as printed):',
     ];
     if (r.advancement) {
@@ -1204,8 +1247,14 @@ function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | un
     if (r.story_awards?.length) {
         lines.push(`- Story awards: ${r.story_awards.join(', ')}.`);
     }
-    lines.push('', `Giver: ${giverName ?? quest.giver}.`);
-    return lines.join('\n');
+    lines.push(`Giver: ${giverName ?? quest.giver}.`);
+    return {
+        type: 'canonical_moment',
+        content: lines.join('\n'),
+        metadata: {},
+        visibility: 'dm_only',
+        tags: ['a-grave-mistake', 'quest-dm-notes', 'a-grave-mistake:quest-dm-notes'],
+    };
 }
 
 function buildBackgroundQuestDescription(quest: BootstrapQuest): string {
@@ -1260,7 +1309,7 @@ function seedQuests(
             objectives: quest.objectives?.length
                 ? quest.objectives.map((description, i) => ({
                     id: `${quest.id}-obj-${i + 1}`,
-                    description,
+                    description: isMain ? (MAIN_QUEST_PLAYER_OBJECTIVES[i] ?? description) : description,
                     type: MAIN_QUEST_OBJECTIVE_TYPES[i] ?? 'custom',
                     target: MAIN_QUEST_OBJECTIVE_TARGETS[i] ?? '',
                     required: 1,
@@ -1295,11 +1344,14 @@ function seedQuests(
     return questIds;
 }
 
+/**
+ * Player-safe scene opening prose ONLY — beats and dm_notes ride in
+ * engineState (sealed conventional keys) so Turn-0 narration and agent
+ * slices never leak hidden monsters, puzzle answers, or future beats.
+ */
 function buildSceneNarration(scene: BootstrapScene): string {
-    const parts = [scene.setting];
-    if (scene.beats?.length) parts.push(`Beats:\n${scene.beats.map(b => `- ${b}`).join('\n')}`);
-    if (scene.dm_notes?.length) parts.push(`DM notes:\n${scene.dm_notes.map(n => `- ${n}`).join('\n')}`);
-    return parts.join('\n\n');
+    const disc = SCENE_DISCLOSURE[scene.id];
+    return disc?.openingNarration ?? scene.setting;
 }
 
 interface SealedMeta {
@@ -1311,42 +1363,54 @@ interface SealedMeta {
 // ═══════════════════════════════════════════════════════════════════════════
 // TURN-0 PROGRESSIVE DISCLOSURE (P2)
 //
-// Authored per-scene disclosure: a spoiler-free hook (title + place +
-// high-level prompt — no rosters, twists, stats, or monologues) for the
-// scene_manage outline/list roadmap, and label/teaser metadata for the
-// scene's loot/rewards caches. buildSceneEngineState turns these into
-// engineState.hook + engineState.sealed entries (P1 format); Scene 1 seeds
-// revealed (the starting scene), later scenes stay sealed until the DM
-// calls reveal_scene / reveal_secret.
+// Authored per-scene disclosure: a spoiler-free hook + roadmapTitle
+// (no rosters, twists, stats, or monologues) for the scene_manage
+// outline/list roadmap, and label/teaser metadata for the scene's
+// loot/rewards caches.
 // ═══════════════════════════════════════════════════════════════════════════
 
 export const SCENE_DISCLOSURE: Record<string, {
     hook: string;
+    roadmapTitle?: string;
+    roadmapPlaceLabel?: string;
+    openingNarration?: string;
     sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
 }> = {
     'scene-1-arrival-strange-hauntings': {
-        hook: "The woodcutter's house: Eldric and Liliana swear the rumors are imagination — the party arrives at noon.",
+        openingNarration: "Midday at the woodcutter's house on the pine forest outskirts between Rinka and Pinetree. Bright light filters through the pines; dappled shadows on mossy ground; the fresh scent of earth and pine sap; distant bird songs and fox howls. Wisps of smoke drift lazily from the stone chimney.",
+        hook: "The woodcutter's house: midday arrival at a quiet home in the pines.",
     },
     'scene-2-continuing-the-investigation': {
-        hook: 'The house grounds and the cliffside: fresh tracks, a steep descent, and a path to a decrepit cemetery.',
+        hook: 'The grounds beyond the house: follow what lies in the woods toward the cliffside.',
     },
     'scene-3-the-kidnapping': {
-        hook: "The woodcutter's house: a winged figure carries Liliana off down the cliff — the chase begins.",
+        roadmapTitle: 'A Sudden Turn',
+        hook: "Back at the woodcutter's house: the quiet midday is shattered.",
     },
     'scene-4-the-forgotten-cemetery': {
-        hook: 'The forgotten cemetery: mist, whispers, and a sealed crypt door — search the remains nearby.',
+        roadmapTitle: 'Below the Cliffside',
+        roadmapPlaceLabel: 'Lower Path',
+        hook: 'At the foot of the cliff: mist, silence, and old stone await.',
     },
     'scene-5-the-crypt-door': {
-        hook: 'The crypt door: the Locking Seal and an ancient script — open it, and the graves answer.',
+        roadmapTitle: 'The Sealed Entrance',
+        roadmapPlaceLabel: 'Old Grounds',
+        hook: 'The entrance beyond the mist: sealed parchment bars the way ahead.',
     },
     'scene-6-the-underground-crypt': {
-        hook: 'The underground crypt: three levels down, a ritual site, and chanting that stops mid-sentence.',
+        roadmapTitle: 'Beneath the Stones',
+        roadmapPlaceLabel: 'Below Ground',
+        hook: 'Down the stairs: green flame lights ancient stone halls.',
     },
     'scene-7-the-necromancer': {
-        hook: "The ritual site: the necromancer's Grave Guard blocks the way — the ritual timer is running.",
+        roadmapTitle: 'The Source',
+        roadmapPlaceLabel: 'Inner Chamber',
+        openingNarration: 'The chamber ahead falls eerily still beneath the green sconces. Shadows shift among the stone pillars as a hooded figure stands beside the raised platform.',
+        hook: 'The inner chamber: confront whoever is behind the disturbances.',
     },
     'scene-8-episode-end': {
-        hook: 'Back at the woodcutter\'s house: wrap the episode — endings, reward tables, and story awards.',
+        roadmapTitle: 'Epilogue',
+        hook: "Back at the woodcutter's house: resolve the aftermath and claim rewards.",
         sealed: {
             rewards: {
                 id: 'episode-rewards',
@@ -1355,6 +1419,173 @@ export const SCENE_DISCLOSURE: Record<string, {
             },
         },
     },
+};
+
+const SCENE_ASSETS: Record<string, Array<Record<string, unknown>>> = {
+    'scene-1-arrival-strange-hauntings': [
+        {
+            id: 'agm-handout-lyrian-peninsula-map',
+            module: 'a-grave-mistake',
+            name: 'Player Handout 1: The Lyrian Peninsula Map',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'Adventure start, orientation before reaching Rinka.',
+            contextForLlm: "Regional map of the Lyrian Peninsula showing Rinka, Pinetree, and the road west to the woodcutter's house.",
+        },
+        {
+            id: 'agm-handout-letter-of-investigation',
+            module: 'a-grave-mistake',
+            name: 'Player Handout 2: The Letter Of Investigation',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'Session start, when the party reviews their guild commission.',
+            contextForLlm: "Letter from Guild Commissioner Lizbeth W. Blanche commissioning the investigation of disturbances at the Woodcutter's House.",
+        },
+    ],
+    'scene-3-the-kidnapping': [
+        {
+            id: 'agm-token-gargoyle',
+            module: 'a-grave-mistake',
+            name: 'Gargoyle (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'ONLY once the winged creature visibly bursts out of the house (or if a PC passed Perception DC 25 and Common Knowledge DC 15).',
+            contextForLlm: 'Winged stone-skinned Gargoyle creature token art.',
+        },
+    ],
+    'scene-4-the-forgotten-cemetery': [
+        {
+            id: 'agm-map-forgotten-cemetery',
+            module: 'a-grave-mistake',
+            name: 'Appendix 2: The Forgotten Cemetery (battle map)',
+            kind: 'battle_map',
+            audience: 'player',
+            triggerHint: 'When the party enters the Forgotten Cemetery.',
+            contextForLlm: 'Unlabeled 75x75 ft cemetery battle map — crumbling tombstones, mist, skeletal trees, and a lone entrance at the far end.',
+        },
+        {
+            id: 'agm-handout-inscription-journal',
+            module: 'a-grave-mistake',
+            name: 'Player Handout 3: The Inscription Journal',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'ONLY after the party searches the skeletal remains beside the entrance.',
+            contextForLlm: 'Weathered journal found beside the skeletal remains; contains notes on an ancient inscription.',
+        },
+    ],
+    'scene-5-the-crypt-door': [
+        {
+            id: 'agm-handout-locking-seal',
+            module: 'a-grave-mistake',
+            name: 'Player Handout 4: The Locking Seal (The Black Diadem)',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'When the party examines the parchment sealing the door.',
+            contextForLlm: 'Parchment seal affixed over the wooden door, bearing a magical binding symbol.',
+        },
+        {
+            id: 'agm-handout-ancient-demonic-script',
+            module: 'a-grave-mistake',
+            name: 'Ancient Demonic Script',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'When the party closely inspects the script on the door seal.',
+            contextForLlm: 'Image showing the ominous ancient script etched onto the parchment seal.',
+        },
+        {
+            id: 'agm-token-skeleton',
+            module: 'a-grave-mistake',
+            name: 'Skeleton (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'When the Skeleton appears in combat.',
+            contextForLlm: 'Skeleton token art from the website bestiary.',
+        },
+        {
+            id: 'agm-token-zombie',
+            module: 'a-grave-mistake',
+            name: 'Zombie (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'When the Zombie appears in combat.',
+            contextForLlm: 'Zombie token art from the website bestiary.',
+        },
+        {
+            id: 'agm-token-ghoul',
+            module: 'a-grave-mistake',
+            name: 'Ghoul (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'When the Ghoul appears in combat.',
+            contextForLlm: 'Ghoul token art from the website bestiary.',
+        },
+        {
+            id: 'agm-token-wight',
+            module: 'a-grave-mistake',
+            name: 'Wight (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'When the Wight appears in combat.',
+            contextForLlm: 'Wight token art from the website bestiary.',
+        },
+    ],
+    'scene-6-the-underground-crypt': [
+        {
+            id: 'agm-map-underground-crypt',
+            module: 'a-grave-mistake',
+            name: 'Appendix 3: The Underground Crypt (battle map)',
+            kind: 'battle_map',
+            audience: 'player',
+            triggerHint: 'When the party descends into the Underground Crypt.',
+            contextForLlm: 'Unlabeled 75x100x30 ft underground crypt battle map with pillars, green-flame sconces, side table, raised platform, and far wall statue.',
+        },
+        {
+            id: 'agm-map-underground-crypt-labeled',
+            module: 'a-grave-mistake',
+            name: "Underground Crypt Labeled (GM's Guide placement)",
+            kind: 'battle_map',
+            audience: 'gm_only',
+            source: 'assets/a-grave-mistake/Underground Crypt Labeled.png',
+        },
+    ],
+    'scene-7-the-necromancer': [
+        {
+            id: 'agm-token-brute',
+            module: 'a-grave-mistake',
+            name: 'Brute (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'Only if a Brute companion joins combat.',
+            contextForLlm: 'Brute token art from the website bestiary.',
+        },
+        {
+            id: 'agm-token-necromancer',
+            module: 'a-grave-mistake',
+            name: 'Necromancer (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'When the Necromancer confronts the party.',
+            contextForLlm: 'Necromancer token art from the website bestiary.',
+        },
+        {
+            id: 'agm-token-skeletal-monstrosity',
+            module: 'a-grave-mistake',
+            name: 'Skeletal Monstrosity (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'ONLY if the Skeletal Monstrosity is actually summoned.',
+            contextForLlm: 'Skeletal Monstrosity token art from the website bestiary.',
+        },
+        {
+            id: 'agm-token-wraith',
+            module: 'a-grave-mistake',
+            name: 'Wraith (website monster image)',
+            kind: 'token',
+            audience: 'player',
+            triggerHint: 'ONLY if a Wraith actually appears.',
+            contextForLlm: 'Wraith token art from the website bestiary.',
+        },
+    ],
 };
 
 function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string, string>): Record<string, unknown> {
@@ -1367,13 +1598,18 @@ function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string,
     // the live starting scene, later scenes stay sealed until reveal_scene.
     const disc = SCENE_DISCLOSURE[scene.id];
     state.hook = disc.hook;
+    if (disc.roadmapTitle) state.roadmapTitle = disc.roadmapTitle;
+    if (disc.roadmapPlaceLabel) state.roadmapPlaceLabel = disc.roadmapPlaceLabel;
     state.disclosure = { revealed: scene.order === 1, revealedSecrets: [] };
-    // Verbatim module data (fort-caen pattern): per-check DCs (Lyrian skill +
-    // Sub Stat + DC), combat rosters, branching outcomes — conventional
-    // sealed keys, masked until revealed by name. Loot + rewards ride P1
-    // sealed entries instead: teaser now, exact payload on reveal_secret.
+    // Verbatim module data (fort-caen pattern): per-check DCs, beats,
+    // dmNotes, combat rosters, branching outcomes — conventional sealed keys,
+    // masked until revealed by name. Loot + rewards ride P1 sealed entries.
+    if (scene.beats?.length) state.beats = scene.beats;
+    if (scene.dm_notes?.length) state.dmNotes = scene.dm_notes;
     if (scene.skill_checks) state.skillChecks = scene.skill_checks;
     if (scene.combat) state.combat = scene.combat;
+    const assets = SCENE_ASSETS[scene.id];
+    if (assets?.length) state.assets = assets;
     const sealed: Array<SealedMeta & { contents: unknown }> = [];
     if (scene.loot && disc.sealed?.loot) sealed.push({ ...disc.sealed.loot, contents: scene.loot });
     if (scene.rewards && disc.sealed?.rewards) sealed.push({ ...disc.sealed.rewards, contents: scene.rewards });

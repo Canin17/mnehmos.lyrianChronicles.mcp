@@ -131,9 +131,9 @@ const BESTIARY_CHARACTER_IDS: Record<string, string> = {
     'animal-summoner': 'the-web-of-lies-enemy-animal-summoner',
     'arachnera': 'the-web-of-lies-enemy-arachnera',
 };
-/** Printed roles → catalog classes (v0.13.3: Summoner / Rogue / Assassin). */
+/** Printed roles → cover-safe catalog classes (Haldren stays in cover as Herbalist). */
 const NPC_CHARACTER_CLASS: Record<string, string> = {
-    'haldren-valeryn': 'Summoner',
+    'haldren-valeryn': 'Herbalist',
     'enri-maruege': 'Rogue',
     'rudell-farhant': 'Assassin',
 };
@@ -674,6 +674,14 @@ function printedBlockText(stats: BootstrapNpcStats): string {
 }
 
 function buildNpcBehavior(npc: BootstrapNpc): string {
+    // Keep Haldren in cover on the shared character record (his true identity
+    // lives strictly in agent_secrets with a cover-identity directive).
+    if (npc.id === 'haldren-valeryn') {
+        const parts = ['Renowned herbalist researcher; quest giver. Appears to be a lanky high fae in his early twenties with green eyes, long white hair, and a black tunic, carrying a staff and a book.'];
+        if (npc.notable_item) parts.push(`Notable item: ${npc.notable_item}`);
+        if (npc.quest) parts.push(`Quest (${npc.quest.gives}): ${npc.quest.terms}`);
+        return parts.join('\n');
+    }
     const parts = [`${npc.role}. ${npc.summary}`];
     if (npc.appearance) parts.push(`Appearance: ${npc.appearance}`);
     if (npc.notable_item) parts.push(`Notable item: ${npc.notable_item}`);
@@ -762,11 +770,16 @@ function seedNpcs(
 }
 
 function buildNpcSecrets(npc: BootstrapNpc): Array<{ content: string; importance: AgentSecretImportance }> {
+    const weaknessText = npc.id === 'haldren-valeryn'
+        ? 'Flees or surrenders when he loses the upper hand. Deep down he only wanted a friend he could believe in.'
+        : npc.id === 'enri-maruege'
+            ? 'Self-doubt; seeks validation instead of believing in herself. Secretly terrified of giant spiders and prone to freezing up in danger.'
+            : npc.weaknesses;
     const secrets: Array<{ content: string; importance: AgentSecretImportance }> = [
         { content: `Role: ${npc.role}. ${npc.summary}`, importance: 'high' },
         { content: `Personality: ${npc.personality}`, importance: 'high' },
         { content: `Goals: ${npc.goals}`, importance: 'high' },
-        { content: `Weaknesses: ${npc.weaknesses}`, importance: 'medium' },
+        { content: `Weaknesses: ${weaknessText}`, importance: 'medium' },
         { content: `Voice cues: ${npc.voice_cues.join('; ')}`, importance: 'medium' },
     ];
     if (npc.id === 'haldren-valeryn' && npc.quest) {
@@ -774,34 +787,35 @@ function buildNpcSecrets(npc: BootstrapNpc): Array<{ content: string; importance
             content: `Quest (${npc.quest.gives}): ${npc.quest.terms} Urgency: ${npc.quest.urgency}`,
             importance: 'high',
         });
-        // SPEC step 4: Haldren's prompt must encode the true identity, the
-        // Curse of Arachnera, Faerie Flash II, and the demand speech.
+        // Haldren's cover identity + secret directive (he is canonically unaware
+        // of the Curse of Arachnera, so do not inject curse meta-knowledge).
         secrets.push({
-            content: 'True identity: Malias Cain — a summoner posing as the renowned herbalist Haldren Valeryn. ' +
-                'The Curse of Arachnera (unknowingly afflicted): fueled by intense emotions directed towards others; ' +
-                'he chokes on his own blood when agitated and transforms into the Arachnera when further agitated. ' +
+            content: 'COVER IDENTITY (DO NOT BREAK IN EARLY SCENES): You are posing as renowned herbalist Haldren Valeryn. ' +
+                'Never reveal your true name (Malias Cain), your true goals, or your spider-summoning abilities until the party confronts you in the depths of the cave or you are cornered. ' +
                 'Faerie Flash II: teleport up to twice your speed to an unoccupied space you can see (1 AP, 1 MP). ' +
-                'He lures adventurers into the cave, demands they drop everything, and does not attack until they refuse. ' +
+                'When cornered in the deep cavern, demand they drop everything — do not attack until they refuse. ' +
                 '"Opportunity awaits for no one, it\'s up to you to take the first step!"',
             importance: 'critical',
         });
     }
     if (npc.id === 'enri-maruege') {
         secrets.push({
-            content: 'The forged certificate: "Produced by the Merchants Guild. Not for resale." — only Academies ' +
+            content: 'Secret (keep hidden unless caught): forged certificate watermarked "Produced by the Merchants Guild. Not for resale." — only Academies ' +
                 'issue that certificate type; real certificates are pocketable identification papers. ' +
                 'Night Vision: no darkness penalties up to 120 ft with any weak light source. ' +
-                'She froze during the Giant Spider battle; nearby spiders try to kill her. ' +
+                'Secretly terrified of giant spiders and prone to freezing up in real danger. ' +
                 '"Adventure Is Out There! Nya!"',
             importance: 'high',
         });
     }
     if (npc.id === 'rudell-farhant') {
         secrets.push({
-            content: 'Assassin\'s Greed (the ancient Telsin guild curse): at least five hundred Clim a day or the ' +
+            content: 'COVER STORY (keep hidden unless caught/cornered): When questioned, claim to be an Adventurer\'s Guild investigator tracking an impostor — ' +
+                'do NOT blurt out your Telsin affiliation or curse early. ' +
+                'True curse — Assassin\'s Greed (the ancient Telsin guild curse): at least five hundred Clim a day or the ' +
                 'body rapidly dehydrates and weakens — for Rudell, her body rapidly rusts and deteriorates ' +
                 '(-2 to all stats). Thermal Vision: perfect heat-source detection (not magical hiding; not below freezing). ' +
-                'She is focused on killing Malias Cain, surrenders below 20 HP, and escapes via Smoke Flask ' +
+                'Focused on killing Malias Cain, surrenders below 20 HP, and escapes via Smoke Flask ' +
                 '("Mission Complete."). "Thy will be a blade, sharpening or dulling with time, unless tempered unto mine."',
             importance: 'high',
         });
@@ -1002,16 +1016,29 @@ function buildPlayerBriefNote(boot: WebOfLiesBootstrap): NoteSpec {
         content: [
             brief.title,
             brief.handout,
-            `Premise: ${brief.premise}`,
             `Party: ${brief.party}`,
             `Starting location: ${brief.starting_location}`,
+        ].join('\n\n'),
+        metadata: {},
+        // Only the day-one handout is player-visible; premise/rewards/tone live in dm-brief.
+        visibility: 'player_visible',
+        tags: ['the-web-of-lies', 'player-brief', 'the-web-of-lies:player-brief'],
+    };
+}
+
+function buildDmBriefNote(boot: WebOfLiesBootstrap): NoteSpec {
+    const brief = boot.player_brief;
+    return {
+        type: 'canonical_moment',
+        content: [
+            `${brief.title} (DM Reference)`,
+            `Premise: ${brief.premise}`,
             `Rewards: ${brief.rewards_summary}`,
             `Tone: ${brief.tone}`,
         ].join('\n\n'),
         metadata: {},
-        // The player brief is the day-one handout.
-        visibility: 'player_visible',
-        tags: ['the-web-of-lies', 'player-brief', 'the-web-of-lies:player-brief'],
+        visibility: 'dm_only',
+        tags: ['the-web-of-lies', 'dm-brief', 'the-web-of-lies:dm-brief'],
     };
 }
 
@@ -1022,6 +1049,7 @@ async function seedNarrativeNotes(
     worldId: string,
     log: (msg: string) => void,
 ): Promise<string[]> {
+    const mainQuest = boot.quests.find(q => q.status === 'main');
     const noteSpecs: Array<{ tag: string; spec: NoteSpec }> = [
         { tag: 'the-web-of-lies:settlement', spec: buildSettlementNote(boot) },
         ...boot.factions.map(faction => ({
@@ -1029,6 +1057,11 @@ async function seedNarrativeNotes(
             spec: buildFactionNote(faction, npcIdToCharId),
         })),
         { tag: 'the-web-of-lies:player-brief', spec: buildPlayerBriefNote(boot) },
+        { tag: 'the-web-of-lies:dm-brief', spec: buildDmBriefNote(boot) },
+        ...(mainQuest ? [{
+            tag: 'the-web-of-lies:quest-dm-notes',
+            spec: buildMainQuestDmNote(mainQuest, mainQuest.giver ? boot.npcs.find(n => n.id === mainQuest.giver)?.name : undefined),
+        }] : []),
     ];
 
     const noteIdByTag = new Map<string, string>();
@@ -1226,13 +1259,31 @@ async function seedSkillEncounter(
 // PHASES — quests, scenes
 // ═══════════════════════════════════════════════════════════════════════════
 
+const MAIN_QUEST_PLAYER_OBJECTIVES = [
+    'Meet Haldren Valeryn at the Fairy Dust Tavern and agree to guide the expedition.',
+    'Explore Hollowfang Cavern and complete the expedition tasks (Plant Gathering, Ore Mining, Map Outlining).',
+    'Handle any dangers encountered inside the caverns.',
+    'Uncover the truth behind the expedition.',
+    'Return safely to the Fairy Dust Tavern and report your findings.',
+] as const;
+
 function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | undefined): string {
     const r = quest.rewards ?? {};
     const lines = [
-        quest.summary,
-        '',
-        `Main quest — scene order: ${quest.scenes.join(' → ')}.`,
-        '',
+        'A renowned herbalist — Haldren Valeryn — hires the party to escort him through the newly discovered Hollowfang Cavern system deep within the Great Forests of Easter for a day: complete the Exploration Tasks (Plant Gathering, Ore Mining, Map Outlining), note any fauna, and return to the tavern by night.',
+    ];
+    if (r.negotiated_fee) {
+        lines.push('', `Offered fee: ${r.negotiated_fee.clim_per_pc} Clim per PC plus resources collected in the cave.`);
+    }
+    lines.push('', `Giver: ${giverName ?? quest.giver}.`);
+    return lines.join('\n');
+}
+
+function buildMainQuestDmNote(quest: BootstrapQuest, giverName: string | undefined): NoteSpec {
+    const r = quest.rewards ?? {};
+    const lines = [
+        `${quest.name} — DM Reward & Scene Notes`,
+        `Scene order: ${quest.scenes.join(' → ')}.`,
         'Reward table (module, as printed; the 750 Clim offer is the negotiated fee):',
     ];
     if (r.negotiated_fee) {
@@ -1249,8 +1300,14 @@ function buildMainQuestDescription(quest: BootstrapQuest, giverName: string | un
         lines.push(`- Maximum: ${r.maximum_clim.amount} Clim total each — ${r.maximum_clim.note}`);
     }
     lines.push('- Story awards: The Web Of Lies, A Fool\'s Dream, Assassin\'s Greed, An Ancient Malice.');
-    lines.push('', `Giver: ${giverName ?? quest.giver}.`);
-    return lines.join('\n');
+    lines.push(`Giver: ${giverName ?? quest.giver}.`);
+    return {
+        type: 'canonical_moment',
+        content: lines.join('\n'),
+        metadata: {},
+        visibility: 'dm_only',
+        tags: ['the-web-of-lies', 'quest-dm-notes', 'the-web-of-lies:quest-dm-notes'],
+    };
 }
 
 function buildBackgroundThreadDescription(quest: BootstrapQuest): string {
@@ -1301,7 +1358,7 @@ function seedQuests(
             objectives: quest.objectives?.length
                 ? quest.objectives.map((description, i) => ({
                     id: `${quest.id}-obj-${i + 1}`,
-                    description,
+                    description: isMain ? (MAIN_QUEST_PLAYER_OBJECTIVES[i] ?? description) : description,
                     type: isMain ? (MAIN_QUEST_OBJECTIVE_TYPES[i] ?? 'custom') : 'custom',
                     target: isMain ? (MAIN_QUEST_OBJECTIVE_TARGETS[i] ?? '') : quest.id,
                     required: 1,
@@ -1326,11 +1383,22 @@ function seedQuests(
     return questIds;
 }
 
+/**
+ * Player-safe scene opening prose ONLY — beats and dm_notes ride in
+ * engineState (sealed conventional keys) so Turn-0 narration and agent
+ * slices never leak impostor identities, ambushes, or future beats.
+ */
 function buildSceneNarration(scene: BootstrapScene): string {
-    const parts = [scene.setting];
-    if (scene.beats?.length) parts.push(`Beats:\n${scene.beats.map(b => `- ${b}`).join('\n')}`);
-    if (scene.dm_notes?.length) parts.push(`DM notes:\n${scene.dm_notes.map(n => `- ${n}`).join('\n')}`);
-    return parts.join('\n\n');
+    const disc = SCENE_DISCLOSURE[scene.id];
+    return disc?.openingNarration ?? scene.setting;
+}
+
+/** Scene participants visible on entry — hides Perception-gated lurkers on Turn 0. */
+function visibleSceneNpcs(scene: BootstrapScene): string[] {
+    if (scene.id === 'scene-1-spelunking-plan') {
+        return scene.npcs.filter(id => id !== 'rudell-farhant');
+    }
+    return scene.npcs;
 }
 
 interface SealedMeta {
@@ -1342,46 +1410,58 @@ interface SealedMeta {
 // ═══════════════════════════════════════════════════════════════════════════
 // TURN-0 PROGRESSIVE DISCLOSURE (P2)
 //
-// Authored per-scene disclosure: a spoiler-free hook (title + place +
-// high-level prompt — no rosters, twists, stats, or monologues) for the
-// scene_manage outline/list roadmap, and label/teaser metadata for the
-// scene's loot/rewards caches. buildSceneEngineState turns these into
-// engineState.hook + engineState.sealed entries (P1 format); Scene 1 seeds
-// revealed (the starting scene), later scenes stay sealed until the DM
-// calls reveal_scene / reveal_secret.
+// Authored per-scene disclosure: a spoiler-free hook + roadmapTitle
+// (no rosters, twists, stats, or monologues) for the scene_manage
+// outline/list roadmap, and label/teaser metadata for the scene's
+// loot/rewards caches.
 // ═══════════════════════════════════════════════════════════════════════════
 
 export const SCENE_DISCLOSURE: Record<string, {
     hook: string;
+    roadmapTitle?: string;
+    roadmapPlaceLabel?: string;
+    openingNarration?: string;
     sealed?: { loot?: SealedMeta; rewards?: SealedMeta };
 }> = {
     'scene-1-spelunking-plan': {
-        hook: "The Fairy Dust Tavern: Haldren's cave-expedition offer — tasks, pay, and a curious catfolk.",
+        hook: "The Fairy Dust Tavern: Haldren's cave-expedition offer — tasks, pay, and an eager server.",
     },
     'scene-2-hollowfang-cavern': {
-        hook: 'The Hollowfang Cavern: exploration tasks under glowing webs — and someone tails the party.',
+        hook: 'The Hollowfang Cavern: bioluminescent walls, exploration tasks, and winding depths.',
     },
     'scene-3-giant-spider-ambush': {
-        hook: 'The Spider Cave: the ceiling webs come down — the party is boxed in and the spiders drop.',
+        roadmapTitle: 'Deeper in the Cavern',
+        roadmapPlaceLabel: 'Lower Chamber',
+        hook: 'Deeper inside: grass, chasms, and shadows stretching above the ceiling.',
         sealed: {
             rewards: {
                 id: 'spider-trophies',
-                label: 'Spider trophies',
-                teaser: 'Trophy rights on the slain spiders: spidersilk armor modifications and findable value.',
+                label: 'Chamber spoils',
+                teaser: 'Harvestable materials and salvageable value from the cavern encounter.',
             },
         },
     },
     'scene-4-resting-camp-ambush': {
-        hook: 'The resting camp: Haldren is attacked in the dark — the camp breaks into chaos.',
+        roadmapTitle: 'The Resting Camp',
+        roadmapPlaceLabel: 'Cavern Camp',
+        openingNarration: 'The resting camp after the tasks: Haldren asks the group to set up camp and rest for an hour, then walks off to examine the nearby cave formations.',
+        hook: 'A temporary camp in the dark: time to rest after the tasks.',
     },
     'scene-5-the-interrogation': {
-        hook: 'The Spider Cave: accusations fly — Rudell, Enri, and Haldren each claim the truth; pick a side.',
+        roadmapTitle: 'Confrontation in the Dark',
+        roadmapPlaceLabel: 'Cavern Camp',
+        openingNarration: 'In the aftermath of the camp struggle, accusations cut through the cavern air. Before moving deeper, the party must decide whom to trust.',
+        hook: 'Inside the cavern: competing stories leave the party with a difficult choice.',
     },
     'scene-6-chasm-of-malice': {
-        hook: "The Chasm of Malice: the summoner demands the party's goods — refuse, and the ground opens.",
+        roadmapTitle: 'The Deep Chasm',
+        roadmapPlaceLabel: 'Deep Cavern',
+        openingNarration: 'A vast open cavern stretches ahead: gaping chasms cut across the stone floor beneath towering pillars, thick webs, and natural skylight holes draped in vines.',
+        hook: 'The deep cavern: gaping chasms, stone pillars, and the final stretch of the expedition.',
     },
     'scene-7-episode-end': {
-        hook: 'The Fairy Dust Tavern: report, sell the findings, and pick the ending — one is secret.',
+        roadmapTitle: 'Return to the Tavern',
+        hook: 'The Fairy Dust Tavern: return, report your findings, and wrap up the expedition.',
         sealed: {
             rewards: {
                 id: 'tavern-wrap',
@@ -1392,23 +1472,103 @@ export const SCENE_DISCLOSURE: Record<string, {
     },
 };
 
+const SCENE_ASSETS: Record<string, Array<Record<string, unknown>>> = {
+    'scene-1-spelunking-plan': [
+        {
+            id: 'twol-handout-opening-quote',
+            module: 'the-web-of-lies',
+            name: 'Handout quote (Charles Adams)',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'Session zero / adventure opening.',
+            contextForLlm: '"Normal is an illusion. What is normal for the spider is chaos for the fly."',
+        },
+        {
+            id: 'twol-handout-food-menu',
+            module: 'the-web-of-lies',
+            name: 'Food Menu (handout)',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'When the party sits down and orders food at the Fairy Dust Tavern.',
+            contextForLlm: 'Tavern menu: +5 temporary health per dish for 8 h (max 20); Military Rations 50 Clim, 7x stock.',
+        },
+    ],
+    'scene-2-hollowfang-cavern': [
+        {
+            id: 'twol-handout-square-maze-puzzle',
+            module: 'the-web-of-lies',
+            name: 'Square Maze Map Puzzle 24W×24L',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'ONLY when a player starts the Map Outlining exploration task (30-second trace).',
+            contextForLlm: 'Unlabeled 24x24 maze puzzle handed to players to trace from entrance to exit.',
+        },
+        {
+            id: 'twol-handout-square-maze-guide',
+            module: 'the-web-of-lies',
+            name: 'Square Maze Map Puzzle — guide version',
+            kind: 'handout',
+            audience: 'gm_only',
+            source: 'assets/the-web-of-lies/Square Maze Map Puzzle - guide.png',
+        },
+    ],
+    'scene-3-giant-spider-ambush': [
+        {
+            id: 'twol-map-spider-cave',
+            module: 'the-web-of-lies',
+            name: 'The Spider Cave 18W×18L×6H (battle map)',
+            kind: 'battle_map',
+            audience: 'player',
+            triggerHint: 'When the cavern ambush begins.',
+            contextForLlm: 'Unlabeled 18x18x6 spider cave battle map with patches of grass and deep chasms.',
+        },
+    ],
+    'scene-6-chasm-of-malice': [
+        {
+            id: 'twol-map-chasm-of-malice',
+            module: 'the-web-of-lies',
+            name: 'The Chasm Of Malice 25W×25L×6H (battle map)',
+            kind: 'battle_map',
+            audience: 'player',
+            triggerHint: 'When the party enters the deep chasm cavern for the final confrontation.',
+            contextForLlm: 'Unlabeled 25x25x6 chasm cavern battle map with stone pillars, web combs, and ceiling skylights.',
+        },
+    ],
+    'scene-7-episode-end': [
+        {
+            id: 'twol-handout-fiendish-lodestone',
+            module: 'the-web-of-lies',
+            name: 'Player Handout 6: The Fiendish Lodestone',
+            kind: 'handout',
+            audience: 'player',
+            triggerHint: 'ONLY if the guild post-episode investigation ending is triggered.',
+            contextForLlm: 'Handout depicting a dark lodestone embedded near the cavern wall.',
+        },
+    ],
+};
+
 function buildSceneEngineState(scene: BootstrapScene, npcIdToCharId: Map<string, string>): Record<string, unknown> {
     const state: Record<string, unknown> = {
         order: scene.order,
         locationId: scene.location,
-        npcs: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
+        npcs: visibleSceneNpcs(scene).map(id => npcIdToCharId.get(id) ?? id),
     };
     // Progressive disclosure (P2): hook = the Turn-0 roadmap line; Scene 1 is
     // the live starting scene, later scenes stay sealed until reveal_scene.
     const disc = SCENE_DISCLOSURE[scene.id];
     state.hook = disc.hook;
+    if (disc.roadmapTitle) state.roadmapTitle = disc.roadmapTitle;
+    if (disc.roadmapPlaceLabel) state.roadmapPlaceLabel = disc.roadmapPlaceLabel;
     state.disclosure = { revealed: scene.order === 1, revealedSecrets: [] };
-    // Verbatim module data (SPEC step 6): per-check DCs (Lyrian skill +
-    // Sub Stat + DC), combat rosters, branching outcomes — conventional
-    // sealed keys, masked until revealed by name. Loot + rewards ride P1
-    // sealed entries instead: teaser now, exact payload on reveal_secret.
+    // Verbatim module data (SPEC step 6): per-check DCs, beats, dmNotes,
+    // combat rosters, branching outcomes — conventional sealed keys, masked
+    // until revealed by name. Loot + rewards ride P1 sealed entries.
+    if (scene.beats?.length) state.beats = scene.beats;
+    if (scene.dm_notes?.length) state.dmNotes = scene.dm_notes;
     if (scene.skill_checks) state.skillChecks = scene.skill_checks;
     if (scene.combat) state.combat = scene.combat;
+    const assets = SCENE_ASSETS[scene.id];
+    if (assets?.length) state.assets = assets;
     const sealed: Array<SealedMeta & { contents: unknown }> = [];
     if (scene.loot && disc.sealed?.loot) sealed.push({ ...disc.sealed.loot, contents: scene.loot });
     if (scene.rewards && disc.sealed?.rewards) sealed.push({ ...disc.sealed.rewards, contents: scene.rewards });
@@ -1457,7 +1617,7 @@ function seedScenes(
             placeLabel: locationNameById.get(scene.location) ?? null,
             narration: buildSceneNarration(scene),
             engineState: buildSceneEngineState(scene, npcIdToCharId),
-            participants: scene.npcs.map(id => npcIdToCharId.get(id) ?? id),
+            participants: visibleSceneNpcs(scene).map(id => npcIdToCharId.get(id) ?? id),
             previousSceneId,
             // Staggered deterministic timestamps: Scene 1 gets the NEWEST
             // created_at so listRecent() (ORDER BY created_at DESC) surfaces
