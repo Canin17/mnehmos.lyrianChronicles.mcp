@@ -47,6 +47,11 @@ import {
     type DiscordBattleMapStatus,
     type DiscordBattleMapTokenVisual
 } from '../utils/discord-battlemap.js';
+import {
+    computeResourcePercent,
+    computeResourceRatio,
+    hasAnyAssessedInfo
+} from '../../engine/combat/lyrian-assessment.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -593,7 +598,44 @@ async function handleInspectTokenAction(
     const character = new CharacterRepository(getDb()).findById(participant.id);
 
     if (hidden) {
+        const assessed = participant.assessedInfo;
+        const hasAssessed = hasAnyAssessedInfo(assessed);
         const healthBand = computeHealthBand(participant.hp, participant.maxHp);
+        const hpRatio = assessed?.hp === true ? computeResourceRatio(participant.hp, participant.maxHp) : undefined;
+        const hpPercent = assessed?.hp === true ? computeResourcePercent(participant.hp, participant.maxHp) : undefined;
+        const rpRatio = assessed?.rp === true && participant.maxRp !== undefined
+            ? computeResourceRatio(participant.rp ?? 0, participant.maxRp)
+            : undefined;
+        const rpPercent = assessed?.rp === true && participant.maxRp !== undefined
+            ? computeResourcePercent(participant.rp ?? 0, participant.maxRp)
+            : undefined;
+        const manaRatio = assessed?.mana === true && participant.maxMana !== undefined
+            ? computeResourceRatio(participant.mana ?? 0, participant.maxMana)
+            : undefined;
+        const manaPercent = assessed?.mana === true && participant.maxMana !== undefined
+            ? computeResourcePercent(participant.mana ?? 0, participant.maxMana)
+            : undefined;
+
+        const assessedSummaryParts: string[] = [];
+        if (hpPercent !== undefined) assessedSummaryParts.push(`HP ~${hpPercent}%`);
+        else assessedSummaryParts.push(healthBand);
+        if (rpPercent !== undefined) assessedSummaryParts.push(`RP ~${rpPercent}%`);
+        if (manaPercent !== undefined) assessedSummaryParts.push(`Mana ~${manaPercent}%`);
+        if (assessed?.unitTier === true && participant.unitTier) {
+            assessedSummaryParts.push(`Tier: ${participant.unitTier}`);
+        }
+        if (assessed?.weaknesses === true) {
+            const mods = [
+                (participant.vulnerabilities?.length ?? 0) > 0 ? `Weak: ${participant.vulnerabilities!.join(', ')}` : null,
+                (participant.resistances?.length ?? 0) > 0 ? `Resist: ${participant.resistances!.join(', ')}` : null,
+                (participant.immunities?.length ?? 0) > 0 ? `Immune: ${participant.immunities!.join(', ')}` : null
+            ].filter(Boolean);
+            assessedSummaryParts.push(mods.length > 0 ? mods.join('; ') : 'No damage modifiers');
+        }
+        if (assessed?.destructibleParts === true) {
+            assessedSummaryParts.push('Destructible parts assessed');
+        }
+
         return {
             actionType: 'inspect_token',
             success: true,
@@ -606,10 +648,24 @@ async function handleInspectTokenAction(
             position,
             gridCoord,
             faction,
-            healthBand,
+            ...(hpPercent !== undefined ? { hpRatio, hpPercent } : { healthBand }),
+            ...(rpPercent !== undefined ? { rpRatio, rpPercent } : {}),
+            ...(manaPercent !== undefined ? { manaRatio, manaPercent } : {}),
+            ...(assessed?.weaknesses === true
+                ? {
+                    resistances: participant.resistances ?? [],
+                    vulnerabilities: participant.vulnerabilities ?? [],
+                    immunities: participant.immunities ?? []
+                }
+                : {}),
+            ...(assessed?.unitTier === true && participant.unitTier ? { unitTier: participant.unitTier } : {}),
+            ...(assessed?.destructibleParts === true ? { destructiblePartsRevealed: true } : {}),
+            ...(assessed?.sources && assessed.sources.length > 0 ? { assessedBy: assessed.sources } : {}),
             conditions,
             ...(elevationFt !== undefined ? { elevationFt } : {}),
-            message: `Token ${participant.id} (${participant.name}) — hidden NPC info: ${healthBand}. Set revealStats on the token or pass hideNpcInfo: false for exact stats.`
+            message: hasAssessed
+                ? `Token ${participant.id} (${participant.name}) — assessed NPC info: ${assessedSummaryParts.join(' · ')}. Set revealStats on the token or pass hideNpcInfo: false for full GM stats.`
+                : `Token ${participant.id} (${participant.name}) — hidden NPC info: ${healthBand}. Use a Lyrian Analyze ability (Status Assessment / Lifebeat Sense / Mana Sight / Aurasense), set revealStats on the token, or pass hideNpcInfo: false for exact stats.`
         };
     }
 
@@ -635,6 +691,9 @@ async function handleInspectTokenAction(
         ...(ac !== undefined ? { ac } : {}),
         ...(participant.evasion !== undefined ? { evasion: participant.evasion } : {}),
         ...(participant.guard !== undefined ? { guard: participant.guard } : {}),
+        ...(participant.resistances?.length ? { resistances: participant.resistances } : {}),
+        ...(participant.vulnerabilities?.length ? { vulnerabilities: participant.vulnerabilities } : {}),
+        ...(participant.immunities?.length ? { immunities: participant.immunities } : {}),
         conditions,
         cover: resolveDiscordCover(state, position.x, position.y),
         ...(elevationFt !== undefined ? { elevationFt } : {}),

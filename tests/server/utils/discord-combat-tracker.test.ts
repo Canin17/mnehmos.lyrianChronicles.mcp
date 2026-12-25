@@ -306,6 +306,65 @@ describe('Chunk D1: hideNpcInfo', () => {
         expect(rowById(payload, 'b4').healthBand).toBe('Critical');
         expect(rowById(payload, 'b5').healthBand).toBe('Downed');
     });
+
+    it('hides Lyrian enemy AP/RP under hideNpcInfo and progressively reveals HP%/RP%/Mana% via assessedInfo', () => {
+        const state = trackerState([
+            participant('pc', 'Kinu', {
+                hp: 30, maxHp: 40, ap: 3, maxAp: 4, rp: 4, maxRp: 6,
+                unitTier: 'pc',
+            }),
+            participant('unassessed', 'Goblin Grunt', {
+                isEnemy: true, hp: 10, maxHp: 20, ap: 2, maxAp: 2, rp: 1, maxRp: 1, mana: 4, maxMana: 8,
+                unitTier: 'grunt',
+            }),
+            participant('assessed', 'Shadow Captain', {
+                isEnemy: true, hp: 30, maxHp: 60, ap: 4, maxAp: 4, rp: 3, maxRp: 6, mana: 6, maxMana: 8,
+                unitTier: 'heroic',
+                assessedInfo: { hp: true, rp: true, mana: true, sources: ['Status Assessment III', 'Mana Sight'] },
+            }),
+        ], { ruleset: 'lyrian' });
+
+        const payload = buildDiscordTrackerPayload(state, { encounterId: 'e', hideNpcInfo: true });
+
+        // PC keeps exact HP/AP/RP
+        const pc = rowById(payload, 'pc');
+        expect(pc.hp).toBe(30);
+        expect(pc.ap).toBe(3);
+        expect(pc.rp).toBe(4);
+
+        // Unassessed enemy hides HP behind healthBand AND omits AP/RP/Mana
+        const unassessed = rowById(payload, 'unassessed');
+        expect(unassessed.healthBand).toBe('Bloodied');
+        expect(unassessed.hp).toBeUndefined();
+        expect(unassessed.hpRatio).toBeUndefined();
+        expect(unassessed.ap).toBeUndefined();
+        expect(unassessed.maxAp).toBeUndefined();
+        expect(unassessed.rp).toBeUndefined();
+        expect(unassessed.maxRp).toBeUndefined();
+        const unassessedField = payload.embed.fields.find((f) => f.name.includes('Goblin Grunt'));
+        expect(unassessedField?.value).not.toContain('AP');
+        expect(unassessedField?.value).not.toContain('RP');
+
+        // Assessed enemy exposes HP%/RP%/Mana% bars without leaking raw numbers or AP
+        const assessed = rowById(payload, 'assessed');
+        expect(assessed.healthBand).toBeUndefined();
+        expect(assessed.hp).toBeUndefined();
+        expect(assessed.maxHp).toBeUndefined();
+        expect(assessed.hpRatio).toBeCloseTo(0.5);
+        expect(assessed.hpPercent).toBe(50);
+        expect(assessed.ap).toBeUndefined();
+        expect(assessed.rp).toBeUndefined();
+        expect(assessed.rpRatio).toBeCloseTo(0.5);
+        expect(assessed.rpPercent).toBe(50);
+        expect(assessed.manaRatio).toBeCloseTo(0.75);
+        expect(assessed.manaPercent).toBe(75);
+        const assessedField = payload.embed.fields.find((f) => f.name.includes('Shadow Captain'));
+        expect(assessedField?.value).toContain('~50%');
+        expect(assessedField?.value).toContain('RP ~50%');
+        expect(assessedField?.value).toContain('Mana ~75%');
+        expect(assessedField?.value).not.toContain('30/60');
+        expect(assessedField?.value).not.toContain('3/6');
+    });
 });
 
 // ============================================================================

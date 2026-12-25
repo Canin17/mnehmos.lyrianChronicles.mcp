@@ -49,12 +49,18 @@ import { invokeAgent } from '../../agent/runtime/invoke.js';
 import { ProviderFactory } from '../../agent/provider/factory.js';
 import { extractResultData } from './response-utils.js';
 import { buildDiscordTrackerPayload } from '../utils/discord-combat-tracker.js';
+import {
+    computeResourcePercent,
+    mergeAssessedInfo,
+    REVEAL_STATS_MODES,
+    resolveRevealStatsMode
+} from '../../engine/combat/lyrian-assessment.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'end', 'load', 'advance', 'death_save', 'lair_action', 'spawn_quick_enemy', 'get_history', 'conclude', 'apply_condition', 'remove_condition', 'clear_burning', 'discord_tracker'] as const;
+const ACTIONS = ['create', 'get', 'end', 'load', 'advance', 'death_save', 'lair_action', 'spawn_quick_enemy', 'get_history', 'conclude', 'apply_condition', 'remove_condition', 'clear_burning', 'discord_tracker', 'reveal_stats'] as const;
 type CombatManageAction = typeof ACTIONS[number];
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -251,6 +257,25 @@ const DiscordTrackerSchema = z.object({
     encounterId: z.string().describe('The ID of the encounter'),
     hideNpcInfo: z.boolean().optional()
         .describe('Hide exact HP of enemies/NPCs behind qualitative health bands (Healthy/Wounded/Bloodied/Critical/Downed) on the player-facing panel — default true; per-token revealStats overrides')
+});
+
+const RevealStatsSchema = z.object({
+    action: z.literal('reveal_stats'),
+    encounterId: z.string().describe('The ID of the encounter'),
+    participantId: z.string().optional().describe('Target participant ID to reveal/hide stats on'),
+    targetIds: z.array(z.string()).optional().describe('Multiple target participant IDs (e.g. AoE reveal)'),
+    mode: z.enum(REVEAL_STATS_MODES).optional()
+        .describe('Preset mode: status_assessment, status_assessment_ii, eagle_potion, status_assessment_iii, lifebeat_sense, mana_sight, spiritual_reading, aurasense, full, hide'),
+    revealStats: z.boolean().optional().describe('Full GM revealStats override (true = exact stats, false = hide)'),
+    layers: z.object({
+        hp: z.boolean().optional(),
+        rp: z.boolean().optional(),
+        mana: z.boolean().optional(),
+        weaknesses: z.boolean().optional(),
+        unitTier: z.boolean().optional(),
+        destructibleParts: z.boolean().optional()
+    }).optional().describe('Granular Lyrian assessment layers to enable (hp, rp, mana, weaknesses, unitTier, destructibleParts)'),
+    source: z.string().optional().describe('Source label recorded in assessedInfo.sources (e.g. "Eagle Potion")')
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -1166,6 +1191,132 @@ const definitions: Record<CombatManageAction, ActionDefinition> = {
         },
         aliases: ['tracker', 'initiative_panel'],
         description: 'Build/update the live Discord combat tracker panel: the COMBAT_TRACKER_JSON discordTracker payload (spoiler-safe initiative order with the ▶ active-turn marker, HP bars / qualitative health bands under hideNpcInfo, Lyrian AP/RP remaining, condition tags) + 🔄 Refresh / 🗺️ Map (turns advance via combat_manage advance). hideNpcInfo defaults true (enemies/NPCs show qualitative bands instead of exact HP). READ-ONLY. Aliases: tracker, initiative_panel.'
+    },
+
+    reveal_stats: {
+        schema: RevealStatsSchema,
+        handler: async (params: z.infer<typeof RevealStatsSchema>, ctx?: SessionContext) => {
+            if (!ctx) throw new Error('No session context');
+            const engine = resolveCombatEngine(params.encounterId, ctx.sessionId);
+            if (!engine) {
+                return {
+                    error: true,
+                    actionType: 'reveal_stats',
+                    encounterId: params.encounterId,
+                    message: `Encounter ${params.encounterId} not found in memory or DB.`
+                };
+            }
+            const state = engine.getState();
+            if (!state) {
+                return {
+                    error: true,
+                    actionType: 'reveal_stats',
+                    encounterId: params.encounterId,
+                    message: 'Encounter has no active state.'
+                };
+            }
+
+            const ids = params.targetIds && params.targetIds.length > 0
+                ? params.targetIds
+                : params.participantId
+                    ? [params.participantId]
+                    : [];
+            if (ids.length === 0) {
+                return {
+                    error: true,
+                    actionType: 'reveal_stats',
+                    encounterId: params.encounterId,
+                    message: 'reveal_stats requires participantId or targetIds.'
+                };
+            }
+
+            const targets = ids.map((id) => {
+                const found = state.participants.find((p) => p.id === id);
+                if (!found) {
+                    throw new Error(`Participant ${id} not found in encounter ${params.encounterId}.`);
+                }
+                return found;
+            });
+
+            const layers = params.layers;
+            const hasGranular = layers !== undefined && Object.values(layers).some((v) => v !== undefined);
+            const resolvedPreset = params.mode
+                ? resolveRevealStatsMode(params.mode)
+                : (!hasGranular && params.revealStats === undefined)
+                    ? resolveRevealStatsMode('full')
+                    : undefined;
+
+            const sourceLabel = params.source ?? resolvedPreset?.source ?? 'GM';
+            const updated: Array<Record<string, unknown>> = [];
+
+            for (const target of targets) {
+                if (resolvedPreset?.clearAssessed) {
+                    target.assessedInfo = undefined;
+                }
+                if (resolvedPreset?.revealStats !== undefined) {
+                    target.revealStats = resolvedPreset.revealStats;
+                }
+                if (params.revealStats !== undefined) {
+                    target.revealStats = params.revealStats;
+                }
+
+                const patch = {
+                    ...(resolvedPreset?.patch ?? {}),
+                    ...(layers?.hp !== undefined ? { hp: layers.hp } : {}),
+                    ...(layers?.rp !== undefined ? { rp: layers.rp } : {}),
+                    ...(layers?.mana !== undefined ? { mana: layers.mana } : {}),
+                    ...(layers?.weaknesses !== undefined ? { weaknesses: layers.weaknesses } : {}),
+                    ...(layers?.unitTier !== undefined ? { unitTier: layers.unitTier } : {}),
+                    ...(layers?.destructibleParts !== undefined ? { destructibleParts: layers.destructibleParts } : {})
+                };
+
+                if (Object.values(patch).some(Boolean)) {
+                    target.assessedInfo = mergeAssessedInfo(target.assessedInfo, patch, sourceLabel);
+                }
+
+                const summary: Record<string, unknown> = {
+                    id: target.id,
+                    name: target.name,
+                    revealStats: target.revealStats === true,
+                    ...(target.assessedInfo ? { assessedInfo: target.assessedInfo } : {})
+                };
+                if (target.revealStats === true) {
+                    summary.hp = target.hp;
+                    summary.maxHp = target.maxHp;
+                } else if (target.assessedInfo?.hp) {
+                    summary.hpPercent = computeResourcePercent(target.hp, target.maxHp);
+                }
+                if (target.assessedInfo?.rp && target.maxRp !== undefined) {
+                    summary.rpPercent = computeResourcePercent(target.rp ?? 0, target.maxRp);
+                }
+                if (target.assessedInfo?.mana && target.maxMana !== undefined) {
+                    summary.manaPercent = computeResourcePercent(target.mana ?? 0, target.maxMana);
+                }
+                if (target.assessedInfo?.weaknesses) {
+                    summary.resistances = target.resistances ?? [];
+                    summary.vulnerabilities = target.vulnerabilities ?? [];
+                    summary.immunities = target.immunities ?? [];
+                }
+                if (target.assessedInfo?.unitTier && target.unitTier) {
+                    summary.unitTier = target.unitTier;
+                }
+                updated.push(summary);
+            }
+
+            getDomainServices().encounter.saveState(params.encounterId, state);
+
+            return {
+                success: true,
+                actionType: 'reveal_stats',
+                encounterId: params.encounterId,
+                mode: params.mode ?? (params.revealStats === false ? 'hide' : hasGranular ? 'custom' : 'full'),
+                source: sourceLabel,
+                participants: updated,
+                message: `Updated stat disclosure (${sourceLabel}) for ${updated.map((u) => `${u.name} (${u.id})`).join(', ')}.`
+            };
+        },
+        aliases: ['assess', 'assess_stats', 'toggle_reveal_stats'],
+        description: 'Toggle GM stat disclosure or apply Lyrian assessment layers (Status Assessment I-III, Eagle Potion, Mana Sight, Lifebeat Sense, Spiritual Reading, Aurasense, full GM reveal, or hide) on encounter participants mid-combat and persist to DB. Aliases: assess, assess_stats, toggle_reveal_stats.'
     }
 };
 
@@ -1182,7 +1333,7 @@ const router = createActionRouter({
 export const CombatManageTool = {
     name: 'combat_manage',
     description: `Unified combat encounter management. Actions: ${ACTIONS.join(', ')}.
-Aliases: start/begin→create, state/status→get, finish/stop→end, restore/resume→load, next→advance, quick/spawn→spawn_quick_enemy, conclusion→conclude, extinguish→clear_burning, tracker/initiative_panel→discord_tracker.
+Aliases: start/begin→create, state/status→get, finish/stop→end, restore/resume→load, next→advance, quick/spawn→spawn_quick_enemy, conclusion→conclude, extinguish→clear_burning, tracker/initiative_panel→discord_tracker, assess/assess_stats/toggle_reveal_stats→reveal_stats.
 
 ⚔️ QUICK START:
 - spawn_quick_enemy: Instantly create combat with preset creatures (goblin, orc, skeleton, etc.)
@@ -1240,29 +1391,32 @@ For CORPSES after combat, use corpse_manage tool.`,
         count: z.number().optional().describe('Number of enemies to spawn (1-10)'),
         position: z.object({ x: z.number(), y: z.number() }).optional().describe('Starting position'),
         // P6.8b: encounter conclusion + Lyrian condition fields
-        conclusionActions: z.array(z.any()).optional().describe('Step-1 Encounter Conclusion actions (conclude only)'),
-        effectInjuries: z.array(z.any()).optional().describe('Injury-causing effect injuries (conclude only)'),
-        lootShares: z.array(z.any()).optional().describe('GM-decided loot shares (conclude only)'),
-        expShares: z.array(z.any()).optional().describe('GM-decided EXP shares (conclude only)'),
-        participantId: z.string().optional().describe('Participant ID (condition actions)'),
-        conditionId: z.string().optional().describe('Lyrian condition id (condition actions)'),
-        value: z.number().optional().describe('X for parameterized conditions'),
-        sourceId: z.string().optional().describe('The applier participant id'),
-        applierFocus: z.number().optional().describe('The applier Focus (healing/save potency)'),
+        conclusionActions: z.array(z.any()).optional().describe('Conclusion actions (conclude)'),
+        effectInjuries: z.array(z.any()).optional().describe('Effect injuries (conclude)'),
+        lootShares: z.array(z.any()).optional().describe('Loot shares (conclude)'),
+        expShares: z.array(z.any()).optional().describe('EXP shares (conclude)'),
+        participantId: z.string().optional().describe('Participant ID'),
+        conditionId: z.string().optional().describe('Lyrian condition ID'),
+        value: z.number().optional().describe('Parameterized condition value X'),
+        sourceId: z.string().optional().describe('Applier participant ID'),
+        applierFocus: z.number().optional().describe('Applier Focus'),
         roundsRemaining: z.number().optional().describe('Rounds until expiry'),
-        expiresAt: z.string().optional().describe('Turn phase that expires the duration (start/end)'),
-        saveEnds: z.boolean().optional().describe('Save ends: 2d10+Toughness vs 11+applierFocus'),
-        weaponId: z.string().optional().describe('Disarm: the disarmed weapon'),
-        burningImmune: z.boolean().optional().describe('Hellfire: Burning-immune target (removal never locks)'),
-        explicitPetrifyRemoval: z.boolean().optional().describe('Petrify: explicit removal'),
+        expiresAt: z.string().optional().describe('Expiry phase (start/end)'),
+        saveEnds: z.boolean().optional().describe('Save ends each turn'),
+        weaponId: z.string().optional().describe('Disarmed weapon ID'),
+        burningImmune: z.boolean().optional().describe('Burning-immune target (Hellfire)'),
+        explicitPetrifyRemoval: z.boolean().optional().describe('Explicit Petrify removal'),
         // Chunk D1: live Discord tracker. Declared here so withSession does
         // not strip it (the BM-A4 stripping pitfall).
-        hideNpcInfo: z.boolean().optional().describe('Hide exact NPC/enemy HP behind qualitative health bands (discord_tracker) — default true'),
-        // Audit A1: get_history pagination. Declared here so the SDK wire
-        // parse does not strip them (BM-A4 stripping pitfall);
-        // GetHistorySchema enforces min/max + default per-action.
-        round: z.number().int().optional().describe('Get actions from a specific round (get_history only)'),
-        limit: z.number().int().optional().describe('Max actions to return (get_history; per-action default 20)')
+        hideNpcInfo: z.boolean().optional().describe('Hide NPC HP behind bands (discord_tracker, default true)'),
+        // Lyrian v0.13.3: reveal_stats fields (top-level so wire parse preserves them).
+        mode: z.string().optional().describe('Reveal preset (reveal_stats)'),
+        revealStats: z.boolean().optional().describe('GM revealStats flag (reveal_stats)'),
+        layers: z.any().optional().describe('Assessment layers (reveal_stats)'),
+        source: z.string().optional().describe('Reveal source (reveal_stats)'),
+        // Audit A1: get_history pagination.
+        round: z.number().int().optional().describe('Specific round (get_history)'),
+        limit: z.number().int().optional().describe('Max actions (get_history, default 20)')
     })
 };
 
@@ -1374,6 +1528,9 @@ export async function handleCombatManage(args: unknown, ctx: SessionContext): Pr
                     break;
                 case 'discord_tracker':
                     output = RichFormatter.header('Combat Tracker', '📊');
+                    break;
+                case 'reveal_stats':
+                    output = RichFormatter.header('Stat Disclosure Updated', '🔍');
                     break;
                 default:
                     output = RichFormatter.header('Combat', '⚔️');

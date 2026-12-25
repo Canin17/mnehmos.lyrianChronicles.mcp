@@ -58,6 +58,7 @@ import {
     type DiscordBattleMapHealthBand,
 } from './discord-battlemap.js';
 import type { CombatState, CombatParticipant } from '../../engine/combat/engine.js';
+import { computeResourcePercent, computeResourceRatio } from '../../engine/combat/lyrian-assessment.js';
 
 // ============================================================================
 // STATELESS CUSTOM ID
@@ -178,20 +179,33 @@ export interface DiscordTrackerCombatant {
     initiative?: number;
     isActiveTurn: boolean;
     isDowned: boolean;
-    /** Exact HP — OMITTED for hidden NPCs/enemies (healthBand replaces it). */
+    /** Exact HP — OMITTED for hidden NPCs/enemies (healthBand or hpPercent replaces it). */
     hp?: number;
     maxHp?: number;
     hpRatio?: number;
     /**
+     * Lyrian v0.13.3: approximate HP percentage (0..100) — present with `hpRatio`
+     * (and WITHOUT exact `hp`/`maxHp`) when an Analyze/Assessment ability
+     * (Status Assessment, Lifebeat Sense, Death Perception, Mystic Eyes) enables
+     * the target's health bar under `hideNpcInfo`.
+     */
+    hpPercent?: number;
+    /**
      * Qualitative health — present INSTEAD of exact hp/maxHp/hpRatio for
-     * hidden NPCs/enemies (hideNpcInfo && faction !== 'pc' && !revealStats).
+     * unassessed hidden NPCs/enemies (hideNpcInfo && faction !== 'pc' && !revealStats && !assessedInfo?.hp).
      */
     healthBand?: DiscordTrackerHealthBand;
-    /** Lyrian turn economy — Lyrian encounters only. */
+    /** Lyrian turn economy — Lyrian encounters only. Hidden for unassessed enemies under hideNpcInfo. */
     ap?: number;
     maxAp?: number;
     rp?: number;
     maxRp?: number;
+    /** Lyrian v0.13.3: approximate RP bar/percentage unlocked by Status Assessment III under hideNpcInfo. */
+    rpRatio?: number;
+    rpPercent?: number;
+    /** Lyrian v0.13.3: approximate Mana bar/percentage unlocked by Mana Sight / Spiritual Reading / Mystic Eyes. */
+    manaRatio?: number;
+    manaPercent?: number;
     /** Visible condition tags (prettified, parameterized values included). */
     conditions: string[];
 }
@@ -344,12 +358,16 @@ function conditionTags(participant: CombatParticipant): string[] {
  */
 function healthSegment(row: DiscordTrackerCombatant): string {
     if (row.healthBand !== undefined) return row.healthBand;
+    if (row.hp === undefined && row.hpPercent !== undefined) {
+        const bar = `${hpBar(row.hpRatio ?? 0)} ~${row.hpPercent}%`;
+        return row.isDowned ? `${bar} · DOWNED` : bar;
+    }
     const numbers = `${row.hp ?? 0}/${row.maxHp ?? 0}`;
     const bar = `${hpBar(row.hpRatio ?? 0)} ${numbers}`;
     return row.isDowned ? `${bar} · DOWNED` : bar;
 }
 
-/** AP/RP remaining segments — Lyrian encounters only. */
+/** AP/RP/Mana remaining segments — Lyrian encounters only. */
 function economySegments(row: DiscordTrackerCombatant): string[] {
     const segments: string[] = [];
     if (row.ap !== undefined) {
@@ -357,6 +375,11 @@ function economySegments(row: DiscordTrackerCombatant): string[] {
     }
     if (row.rp !== undefined) {
         segments.push(row.maxRp !== undefined ? `RP ${row.rp}/${row.maxRp}` : `RP ${row.rp}`);
+    } else if (row.rpPercent !== undefined) {
+        segments.push(`RP ~${row.rpPercent}%`);
+    }
+    if (row.manaPercent !== undefined) {
+        segments.push(`Mana ~${row.manaPercent}%`);
     }
     return segments;
 }
@@ -378,22 +401,43 @@ function buildCombatantRow(
     };
     if (participant.initiative !== undefined) row.initiative = participant.initiative;
 
-    // Hidden NPCs/enemies expose the qualitative band INSTEAD of the exact
-    // numbers; PCs (and revealStats tokens) keep them.
+    // Hidden NPCs/enemies expose the qualitative band (or assessed % bars from
+    // Lyrian Analyze abilities) INSTEAD of exact numbers; PCs and revealStats
+    // tokens keep full exact numbers.
     const hidden = hideNpcInfo && faction !== 'pc' && participant.revealStats !== true;
+    const assessed = participant.assessedInfo;
     if (hidden) {
-        row.healthBand = computeHealthBand(participant.hp, participant.maxHp);
+        if (assessed?.hp === true) {
+            row.hpRatio = computeResourceRatio(participant.hp, participant.maxHp);
+            row.hpPercent = computeResourcePercent(participant.hp, participant.maxHp);
+        } else {
+            row.healthBand = computeHealthBand(participant.hp, participant.maxHp);
+        }
     } else {
         row.hp = participant.hp;
         row.maxHp = participant.maxHp;
-        row.hpRatio = participant.maxHp > 0 ? participant.hp / participant.maxHp : participant.hp > 0 ? 1 : 0;
+        row.hpRatio = computeResourceRatio(participant.hp, participant.maxHp);
     }
 
     if (lyrian) {
-        if (participant.ap !== undefined) row.ap = participant.ap;
-        if (participant.maxAp !== undefined) row.maxAp = participant.maxAp;
-        if (participant.rp !== undefined) row.rp = participant.rp;
-        if (participant.maxRp !== undefined) row.maxRp = participant.maxRp;
+        if (!hidden) {
+            if (participant.ap !== undefined) row.ap = participant.ap;
+            if (participant.maxAp !== undefined) row.maxAp = participant.maxAp;
+            if (participant.rp !== undefined) row.rp = participant.rp;
+            if (participant.maxRp !== undefined) row.maxRp = participant.maxRp;
+        } else {
+            // Under hideNpcInfo, enemy AP/RP stay hidden so unit tier and RP pool
+            // are not leaked; Status Assessment III unlocks approximate RP %, and
+            // Mana Sight / Spiritual Reading / Mystic Eyes unlock approximate Mana %.
+            if (assessed?.rp === true && participant.maxRp !== undefined) {
+                row.rpRatio = computeResourceRatio(participant.rp ?? 0, participant.maxRp);
+                row.rpPercent = computeResourcePercent(participant.rp ?? 0, participant.maxRp);
+            }
+            if (assessed?.mana === true && participant.maxMana !== undefined) {
+                row.manaRatio = computeResourceRatio(participant.mana ?? 0, participant.maxMana);
+                row.manaPercent = computeResourcePercent(participant.mana ?? 0, participant.maxMana);
+            }
+        }
     }
     return row;
 }

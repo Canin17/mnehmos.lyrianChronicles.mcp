@@ -255,6 +255,20 @@ export const LyrianParticipantStateShape = {
     // (hideNpcInfo), this token still shows its exact stats.
     revealStats: z.boolean().optional()
         .describe('GM-revealed token: show exact stats on player-facing battle-map views even when hideNpcInfo hides NPC info'),
+    // Lyrian v0.13.3: granular stat-assessment disclosure (Status Assessment I-III,
+    // Lifebeat Sense, Death Perception, Mana Sight, Spiritual Reading, Mystic Eyes,
+    // Aurasense, Eagle Potion). Enables health/RP/mana bars (%) and weakness/tier
+    // readouts on player-facing views without leaking raw unassessed numbers.
+    assessedInfo: z.object({
+        hp: z.boolean().optional(),
+        rp: z.boolean().optional(),
+        mana: z.boolean().optional(),
+        weaknesses: z.boolean().optional(),
+        unitTier: z.boolean().optional(),
+        destructibleParts: z.boolean().optional(),
+        sources: z.array(z.string()).optional()
+    }).optional()
+        .describe('Lyrian v0.13.3 per-layer assessment flags set by Analyze/Assessment abilities until end of combat'),
     // H2-17/H2-20 — token-side derived-stat inputs: the equipment terms the
     // defaults need to mirror the sheet, and starvation (each level -1 to
     // every stat — initiative and defenses drop with it).
@@ -271,6 +285,8 @@ export const LyrianParticipantStateShape = {
 const LyrianParticipantStateSchema = z.object(LyrianParticipantStateShape);
 
 export type LyrianParticipantState = z.infer<typeof LyrianParticipantStateSchema>;
+
+export type LyrianAssessedInfo = NonNullable<LyrianParticipantState['assessedInfo']>;
 
 /** Every Lyrian participant-state key, in schema declaration order. */
 export const LYRIAN_PARTICIPANT_STATE_KEYS = [
@@ -289,7 +305,7 @@ export const LYRIAN_PARTICIPANT_STATE_KEYS = [
     'lyrianActionsThisTurn', 'grapplingTargetId', 'grappledBy', 'grappleEscapePower',
     'mountedOnId', 'hasRider', 'hasEscapedMap',
     'injuries', 'hasLacerationInjury', 'spentAllApThisTurn', 'presenceConcealed',
-    'revealStats',
+    'revealStats', 'assessedInfo',
     'equipmentGuard', 'armorEvasionPenalty', 'armorProficient', 'starvationLevel'
 ] as const satisfies ReadonlyArray<keyof LyrianParticipantState>;
 

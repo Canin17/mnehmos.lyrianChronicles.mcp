@@ -72,6 +72,7 @@ import {
 import { prettifyLyrianToken } from './formatter.js';
 import type { CombatState, CombatParticipant } from '../../engine/combat/engine.js';
 import type { SizeCategory } from '../../schema/encounter.js';
+import { computeResourcePercent, computeResourceRatio } from '../../engine/combat/lyrian-assessment.js';
 
 // ============================================================================
 // STATELESS CUSTOM ID
@@ -322,13 +323,19 @@ export interface DiscordBattleMapToken {
     centerX: number;
     /** BM-A6: cell-space center of the footprint: y + sizeSquares / 2. */
     centerY: number;
-    /** BM-A4: exact HP — OMITTED for hidden NPCs/enemies (healthBand replaces it). */
+    /** BM-A4: exact HP — OMITTED for hidden NPCs/enemies (healthBand or hpPercent replaces it). */
     hp?: number;
     maxHp?: number;
     hpRatio?: number;
     /**
+     * Lyrian v0.13.3: approximate HP percentage (0..100) — present with `hpRatio`
+     * (and WITHOUT exact `hp`/`maxHp`) when an assessment ability enables the
+     * enemy's health bar under `hideNpcInfo`.
+     */
+    hpPercent?: number;
+    /**
      * BM-A4: qualitative health — present INSTEAD of exact hp/maxHp/hpRatio
-     * for hidden NPCs/enemies (hideNpcInfo && faction !== 'pc' && !revealStats).
+     * for unassessed hidden NPCs/enemies (hideNpcInfo && faction !== 'pc' && !revealStats && !assessedInfo?.hp).
      */
     healthBand?: DiscordBattleMapHealthBand;
     isDowned: boolean;
@@ -922,9 +929,11 @@ export function resolveDiscordCover(
     return best;
 }
 
-/** BM-A4: hidden tokens expose the band; visible ones exact hp/maxHp. */
+/** BM-A4 / Lyrian: unassessed hidden tokens expose the band; assessed tokens show ~HP%; visible ones exact hp/maxHp. */
 function healthText(token: DiscordBattleMapToken): string {
-    return token.healthBand ?? `${token.hp ?? 0}/${token.maxHp ?? 0} HP`;
+    if (token.healthBand !== undefined) return token.healthBand;
+    if (token.hp === undefined && token.hpPercent !== undefined) return `~${token.hpPercent}% HP`;
+    return `${token.hp ?? 0}/${token.maxHp ?? 0} HP`;
 }
 
 function buildDescription(
@@ -1072,11 +1081,18 @@ export function buildDiscordBattleMapPayload(
             // token with pixelCenter = margin + (center - grid.min) * cellPx.
             centerX: (p.position?.x ?? 0) + sizeSquares / 2,
             centerY: (p.position?.y ?? 0) + sizeSquares / 2,
-            // BM-A4: hidden NPCs/enemies expose the qualitative band INSTEAD
-            // of the exact numbers; PCs (and revealStats tokens) keep them.
+            // BM-A4 + Lyrian v0.13.3: hidden NPCs/enemies expose the qualitative
+            // band until assessed; once an assessment ability unlocks HP%, expose
+            // `hpRatio` + `hpPercent` (health bar enabled, raw HP still hidden).
+            // PCs and `revealStats` tokens keep full exact numbers.
             ...(hideNpcInfo && faction !== 'pc' && p.revealStats !== true
-                ? { healthBand: computeHealthBand(hp, maxHp) }
-                : { hp, maxHp, hpRatio: maxHp > 0 ? hp / maxHp : hp > 0 ? 1 : 0 }),
+                ? (p.assessedInfo?.hp === true
+                    ? {
+                        hpRatio: computeResourceRatio(hp, maxHp),
+                        hpPercent: computeResourcePercent(hp, maxHp),
+                    }
+                    : { healthBand: computeHealthBand(hp, maxHp) })
+                : { hp, maxHp, hpRatio: computeResourceRatio(hp, maxHp) }),
             isDowned: hp <= 0,
             isActiveTurn: p.id === activeTokenId,
             conditions: (p.conditions ?? []).map((condition) => condition.type),

@@ -99,6 +99,7 @@ import { ConcentrationRepository } from '../../storage/repos/concentration.repo.
 import { getDb } from '../../storage/index.js';
 import { breakConcentration } from '../../engine/magic/concentration.js';
 import { aggregateConditionModifiers, removeLyrianCondition } from '../../engine/combat/lyrian-conditions.js';
+import { mergeAssessedInfo } from '../../engine/combat/lyrian-assessment.js';
 import { computeSkillCheckBonus } from '../../engine/lyrian/skill-check.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2125,6 +2126,9 @@ export function executeLyrianCombatAction(
             // state (spirit core 0 for detection) — NOT the Stealth Hiding flag.
             const concealed = target.presenceConcealed === true;
             const auraTier = concealed ? 'Non-heroic (presence concealed)' : auraTierName(target.unitTier);
+            if (!concealed) {
+                target.assessedInfo = mergeAssessedInfo(target.assessedInfo, { unitTier: true }, 'Aurasense');
+            }
             const report: LyrianActionReport = {
                 lyrianAction: true, action, success: true,
                 apSpent: 0, rpSpent: 0,

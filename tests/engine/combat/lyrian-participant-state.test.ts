@@ -88,7 +88,17 @@ const KITCHEN_SINK_LYRIAN: LyrianParticipantState = {
     spentAllApThisTurn: true,
     presenceConcealed: true,
     // BM-A4 — the GM disclosure flag round-trips like every declared key.
-    revealStats: true
+    revealStats: true,
+    // Lyrian v0.13.3 — granular stat-assessment flags round-trip losslessly.
+    assessedInfo: {
+        hp: true,
+        rp: true,
+        mana: true,
+        weaknesses: true,
+        unitTier: true,
+        destructibleParts: true,
+        sources: ['Status Assessment III', 'Mana Sight']
+    }
 };
 
 function baseToken(id: string, name: string) {

@@ -46,7 +46,7 @@ describe('wire parity: per-action keys survive the registered inputSchema (audit
         }
         // Census: the sweep actually ran over every tool and action schema.
         expect(ConsolidatedTools).toHaveLength(37);
-        expect(actionSchemaCount).toBe(385);
+        expect(actionSchemaCount).toBe(386);
         expect(lost).toEqual([]);
     });
 

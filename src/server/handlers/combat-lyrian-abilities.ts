@@ -56,7 +56,13 @@ import type {
 import { resolveLyrianAbility, detectAttackIntent } from '../../engine/magic/ability-resolver.js';
 import { resolveLyrianAttack, type LyrianAttackKeywords } from '../../engine/combat/lyrian-attack-resolver.js';
 import { getAbility, registerPresetEnemyAbilities } from '../../engine/magic/ability-database.js';
-import { aggregateConditionModifiers, removeLyrianCondition } from '../../engine/combat/lyrian-conditions.js';
+import { aggregateConditionModifiers, applyLyrianCondition, removeLyrianCondition } from '../../engine/combat/lyrian-conditions.js';
+import {
+    computeResourcePercent,
+    evaluateSpiritualReadingStrength,
+    getAssessmentAbilitySpec,
+    mergeAssessedInfo
+} from '../../engine/combat/lyrian-assessment.js';
 import { breakConcentration, startConcentration } from '../../engine/magic/concentration.js';
 import { createAura, replaceDomainAurasAtLocation } from '../../engine/magic/aura.js';
 import { AuraRepository } from '../../storage/repos/aura.repo.js';
@@ -118,6 +124,9 @@ export function executeLyrianAbilityUse(
     registerPresetEnemyAbilities();
     const abilityEntry = getAbility(abilityQuery);
 
+    // --- Assessment ability detection (Lyrian v0.13.3 Analyze/Sense) --------
+    const assessmentSpec = getAssessmentAbilitySpec(abilityEntry?.ability.slug ?? abilityQuery);
+
     // --- Attack intent (BUG-06 / H3-05) -------------------------------------
     // The attack spec is declared ONLY when the GM declared attack fields or
     // the ability's own text/keywords read as an attack. The old always-present
@@ -128,20 +137,72 @@ export function executeLyrianAbilityUse(
         || input.damageType !== undefined
         || input.attackCount !== undefined
         || input.isTwoHanded !== undefined;
-    const attackIntent = attackDeclared || detectAttackIntent(abilityEntry);
+    const attackIntent = attackDeclared || (!assessmentSpec && detectAttackIntent(abilityEntry));
 
     // --- Targets: declared ids win; else faction-aware defaults (H3-06) -----
     // Attacks default to the ENEMY side (no friendly fire); buffs/support
     // default to ALLIES — the actor included ("All allied units (including
     // yourself)" — Stratagem: Lightning; mirrors the aura.ts ally rule).
+    // Assessment abilities default to enemy/range-filtered targets per canon.
     const declaredIds = input.targetIds ?? (input.targetId ? [input.targetId] : []);
     const isAllyOfActor = (participant: CombatParticipant) =>
         (participant.isEnemy ?? false) === (actor.isEnemy ?? false);
-    const targets = declaredIds.length > 0
-        ? declaredIds.map(id => findParticipant(state, id))
-        : attackIntent
+    const distanceBetweenFt = (
+        a: { x: number; y: number } | undefined,
+        b: { x: number; y: number } | undefined
+    ): number | undefined => {
+        if (!a || !b) return undefined;
+        return Math.max(Math.abs(b.x - a.x), Math.abs(b.y - a.y)) * 5;
+    };
+    const isVisibleEnemy = (participant: CombatParticipant) =>
+        !isAllyOfActor(participant) && !(participant.isEnemy === true && participant.presenceConcealed === true);
+
+    let targets: CombatParticipant[];
+    if (declaredIds.length > 0) {
+        targets = declaredIds.map(id => findParticipant(state, id));
+    } else if (assessmentSpec) {
+        if (assessmentSpec.targeting === 'single_enemy') {
+            const visibleEnemies = state.participants.filter(p => isVisibleEnemy(p) && p.hp > 0);
+            if (visibleEnemies.length === 1) {
+                targets = visibleEnemies;
+            } else {
+                throw new Error(
+                    `${assessmentSpec.name} requires targetId (${visibleEnemies.length === 0 ? 'no visible living enemies' : 'multiple enemies present'})`
+                );
+            }
+        } else if (assessmentSpec.targeting === 'all_living_sight') {
+            targets = state.participants.filter(p => isVisibleEnemy(p) && p.hp > 0);
+        } else if (assessmentSpec.targeting === 'enemies_radius') {
+            targets = state.participants.filter(p => {
+                if (isAllyOfActor(p) || p.hp <= 0) return false;
+                const dist = distanceBetweenFt(actor.position, p.position);
+                return dist === undefined || assessmentSpec.maxRangeFt === undefined || dist <= assessmentSpec.maxRangeFt;
+            });
+        } else {
+            // targets_radius (Scent of Blood: all targets within 120ft)
+            targets = state.participants.filter(p => {
+                if (p.id === actor.id || p.hp <= 0) return false;
+                const dist = distanceBetweenFt(actor.position, p.position);
+                return dist === undefined || assessmentSpec.maxRangeFt === undefined || dist <= assessmentSpec.maxRangeFt;
+            });
+        }
+    } else {
+        targets = attackIntent
             ? state.participants.filter(participant => !isAllyOfActor(participant))
             : state.participants.filter(isAllyOfActor);
+    }
+
+    // Range validation for single-target assessment abilities (before resource spend)
+    if (assessmentSpec && assessmentSpec.targeting === 'single_enemy' && assessmentSpec.maxRangeFt !== undefined) {
+        for (const target of targets) {
+            const dist = distanceBetweenFt(actor.position, target.position);
+            if (dist !== undefined && dist > assessmentSpec.maxRangeFt) {
+                throw new Error(
+                    `${assessmentSpec.name} reaches ${assessmentSpec.maxRangeFt}ft — ${target.name} is ${dist}ft away`
+                );
+            }
+        }
+    }
 
     const db = getDb();
     const concentrationRepo = new ConcentrationRepository(db);
@@ -484,6 +545,113 @@ export function executeLyrianAbilityUse(
         lostHiding = true;
     }
 
+    // --- Lyrian v0.13.3 Stat Assessment & Reveal Effects ---------------------
+    const assessmentResults: Array<Record<string, unknown>> = [];
+    const assessmentLines: string[] = [];
+    if (assessmentSpec) {
+        for (const target of targets) {
+            if (assessmentSpec.bloodiedCheckOnly) {
+                const belowHalfHp = target.hp > 0 && target.hp < target.maxHp / 2;
+                assessmentResults.push({
+                    targetId: target.id,
+                    targetName: target.name,
+                    belowHalfHp,
+                    revealsHpPercent: false
+                });
+                if (belowHalfHp) {
+                    assessmentLines.push(`${target.name}: below half HP (<50%, exact % not revealed)`);
+                }
+                continue;
+            }
+
+            const entry: Record<string, unknown> = {
+                targetId: target.id,
+                targetName: target.name
+            };
+            const parts: string[] = [];
+            let revealPatch = { ...assessmentSpec.reveals };
+
+            if (assessmentSpec.checksSpiritCore) {
+                const targetChar = characterRepo.findById(target.id);
+                const strength = evaluateSpiritualReadingStrength({
+                    actorSpiritCore: actorChar?.spiritCore,
+                    targetSpiritCore: targetChar?.spiritCore,
+                    targetUnitTier: target.unitTier,
+                    presenceConcealed: target.presenceConcealed === true
+                });
+                entry.strengthReading = strength.reading;
+                entry.spiritCoreConcealed = strength.concealed;
+                if (strength.spiritCore !== undefined) entry.spiritCore = strength.spiritCore;
+                parts.push(
+                    strength.spiritCore !== undefined
+                        ? `Aura: ${strength.reading} (SC ${strength.spiritCore})`
+                        : `Aura: ${strength.reading}`
+                );
+                if (strength.concealed) {
+                    revealPatch = { ...revealPatch, unitTier: false };
+                }
+            }
+
+            target.assessedInfo = mergeAssessedInfo(target.assessedInfo, revealPatch, abilityName);
+            entry.assessedInfo = target.assessedInfo;
+
+            if (revealPatch.hp) {
+                const hpPercent = computeResourcePercent(target.hp, target.maxHp);
+                entry.hpPercent = hpPercent;
+                parts.push(`HP ~${hpPercent}% (health bar enabled)`);
+            }
+            if (revealPatch.rp) {
+                const rpPercent = computeResourcePercent(target.rp ?? 0, target.maxRp ?? 0);
+                entry.rpPercent = rpPercent;
+                parts.push(`RP ~${rpPercent}%`);
+            }
+            if (revealPatch.mana) {
+                const manaPercent = computeResourcePercent(target.mana ?? 0, target.maxMana ?? 0);
+                entry.manaPercent = manaPercent;
+                parts.push(`Mana ~${manaPercent}%`);
+            }
+            if (revealPatch.weaknesses) {
+                const resistances = target.resistances ?? [];
+                const vulnerabilities = target.vulnerabilities ?? [];
+                const immunities = target.immunities ?? [];
+                entry.resistances = resistances;
+                entry.vulnerabilities = vulnerabilities;
+                entry.immunities = immunities;
+                const modSummary = [
+                    vulnerabilities.length > 0 ? `Weak: ${vulnerabilities.join(', ')}` : null,
+                    resistances.length > 0 ? `Resist: ${resistances.join(', ')}` : null,
+                    immunities.length > 0 ? `Immune: ${immunities.join(', ')}` : null
+                ].filter(Boolean);
+                parts.push(modSummary.length > 0 ? modSummary.join('; ') : 'No damage weaknesses/resistances');
+            }
+            if (revealPatch.destructibleParts) {
+                entry.destructiblePartsRevealed = true;
+                parts.push('Destructible parts assessed');
+            }
+            if (assessmentSpec.inflictsExpose !== undefined) {
+                const applied = applyLyrianCondition(target.lyrianConditions ?? [], {
+                    id: 'expose',
+                    value: assessmentSpec.inflictsExpose,
+                    sourceId: actor.id
+                });
+                target.lyrianConditions = applied.conditions;
+                entry.exposeApplied = assessmentSpec.inflictsExpose;
+                parts.push(`Inflicted Expose(${assessmentSpec.inflictsExpose})`);
+            }
+            if (assessmentSpec.detectsHidden && target.isHiding === true) {
+                target.isHiding = false;
+                entry.detectedHidden = true;
+                parts.push('Detected from Hiding');
+            }
+
+            assessmentResults.push(entry);
+            assessmentLines.push(`${target.name}: ${parts.join(' · ')}`);
+        }
+        if (assessmentSpec.bloodiedCheckOnly && assessmentLines.length === 0) {
+            assessmentLines.push('No targets within range are below half HP');
+        }
+    }
+
     // --- Persistent effects ----------------------------------------------------
     const registered: string[] = [];
     if (persistent?.upkeep) {
@@ -553,6 +721,9 @@ export function executeLyrianAbilityUse(
 
     // --- Report -------------------------------------------------------------------
     const outcomeParts: string[] = [];
+    for (const line of assessmentLines) {
+        outcomeParts.push(line);
+    }
     for (const entry of resolution.attacks ?? []) {
         outcomeParts.push(
             `${entry.targetName ?? entry.targetId}: ` +
@@ -610,6 +781,7 @@ export function executeLyrianAbilityUse(
         })),
         targeting: resolution.targeting,
         targetIds: targets.map(target => target.id),
+        ...(assessmentResults.length > 0 ? { assessments: assessmentResults } : {}),
         persistentEffects: persistent,
         registeredEffects: registered,
         keywordRules: resolution.keywordRules,
@@ -645,6 +817,9 @@ export function executeLyrianAbilityUse(
         if (hints.tempHpFormula) hintParts.push(`Temp HP: ${hints.tempHpFormula}`);
         if (hints.mentionedConditions.length > 0) hintParts.push(`Conditions: ${hints.mentionedConditions.join(', ')}`);
         output += `Effect Hints: ${hintParts.join(' · ')}\n`;
+    }
+    if (assessmentLines.length > 0) {
+        output += `Assessment:\n` + assessmentLines.map(line => `  🔍 ${line}`).join('\n') + '\n';
     }
     if (lostHiding) output += `  ↳ Hiding broken (ability lacks Stealth keyword)\n`;
     if (exposeRemovedFrom.length > 0) output += `  ↳ Expose consumed on critical hit: ${exposeRemovedFrom.join(', ')}\n`;

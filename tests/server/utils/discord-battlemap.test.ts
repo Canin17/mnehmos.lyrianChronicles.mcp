@@ -754,6 +754,29 @@ describe('BM-A4: GM hide-NPC-info (hideNpcInfo)', () => {
         expect(select.options[0].label).toContain('Bloodied');
         expect(select.options[0].label).not.toContain('5/10');
     });
+
+    it('assessedInfo.hp enables health bar (hpRatio + hpPercent) under hideNpcInfo without leaking raw HP', () => {
+        const state = battleState([
+            participant('e', 'Goblin Warrior', {
+                isEnemy: true, hp: 13, maxHp: 20,
+                assessedInfo: { hp: true, sources: ['Status Assessment'] },
+            }),
+        ]);
+        const payload = buildDiscordBattleMapPayload(state, {
+            encounterId: 'e', hideNpcInfo: true, showLegend: true,
+        });
+        const enemy = tokenById(payload, 'e');
+        expect(enemy.hp).toBeUndefined();
+        expect(enemy.maxHp).toBeUndefined();
+        expect(enemy.healthBand).toBeUndefined();
+        expect(enemy.hpRatio).toBeCloseTo(0.65);
+        expect(enemy.hpPercent).toBe(65);
+        expect(payload.embed.description).toContain('~65% HP');
+        expect(payload.embed.description).not.toContain('13/20');
+        const select = payload.components[0].components[0] as DiscordBattleMapSelectMenu;
+        expect(select.options[0].label).toContain('~65% HP');
+        expect(select.options[0].label).not.toContain('13/20');
+    });
 });
 
 describe('BM-A4: elevationFt', () => {
