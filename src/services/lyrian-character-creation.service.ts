@@ -98,6 +98,29 @@ import {
 } from './lyrian-progression.service.js';
 import { materializeLyrianItem, searchLyrianItems, toEngineLyrianItem } from './lyrian-item.service.js';
 import { prettifyLyrianToken } from '../server/utils/formatter.js';
+import {
+    BREAKTHROUGH_CHOICE_SPECS,
+    CLASS_KA_FIXED_ELEMENT,
+    CLASS_KA_PASSIVES,
+    CLASS_KA_PROFICIENCIES,
+    CLASS_KA_SKILL_GRANTS,
+    CLASS_UNLOCK_DISCOUNTS,
+    COMMON_WEAPON_GROUPS,
+    DIVINE_CHOICES,
+    FREE_CLASS_GRANTS,
+    HYBRID_RACES,
+    MIXED_HOUSE_BT_COST,
+    MIXED_HOUSE_BT_SLUG,
+    RYUJIN_ELEMENTS,
+    SELECTABLE_ELEMENTS,
+    TRAINING_BT_FIXED_PROF,
+    canonProficiencyLabel,
+    findMaterialModForItem,
+    getCanonGenderLock,
+    getMaterialModsForItem,
+    isArmorProficiency,
+    type EquipmentModOption,
+} from './lyrian-creation-rules.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS (Ground truth: clio.angelssword.com/characterbuilder/index.html)
@@ -184,8 +207,6 @@ const ANCESTRY_ELEMENTAL_MAP: Record<string, string> = {
     phoenix: 'fire',
 };
 
-const RYUJIN_ELEMENT_OPTIONS = ['fire', 'water', 'frost', 'wind', 'lightning', 'earth'] as const;
-
 /** Fixed ancestry stat adjustments from official builder (Pixie: Tiny Pixie). */
 const ANCESTRY_STAT_MODS: Record<string, Partial<Record<MainStatKey, number>>> = {
     pixie: { toughness: -2, agility: 2 },
@@ -213,9 +234,14 @@ const STEP_META: Record<LyrianCreationStep, { stepNumber: number; phaseLabel: st
 /** Step-specific fields used to enforce strict single-step submission. */
 const FIELD_OWNER_STEP: Record<string, LyrianCreationStep[]> = {
     primaryRace: ['race'],
+    hybridType: ['race'],
     ancestry: ['race_detail'],
     subrace: ['race_detail'],
     demonHouse: ['race_detail'],
+    demonHouse2: ['race_detail'],
+    demonClanPerk: ['race_detail'],
+    raceWeaponProf: ['race_detail'],
+    raceLanguageChoice: ['race_detail'],
     humanMainStat: ['race_detail'],
     humanSubStat: ['race_detail'],
     humanStatBonuses: ['race_detail'],
@@ -225,6 +251,9 @@ const FIELD_OWNER_STEP: Record<string, LyrianCreationStep[]> = {
     confirmStats: ['derived_review'],
     addBreakthrough: ['breakthroughs', 'classes'],
     removeBreakthrough: ['breakthroughs', 'classes'],
+    btChoice: ['breakthroughs', 'classes'],
+    btMainStat: ['breakthroughs', 'classes'],
+    btSubStat: ['breakthroughs', 'classes'],
     unlockClass: ['classes'],
     advanceClass: ['classes'],
     removeClass: ['classes'],
@@ -232,6 +261,9 @@ const FIELD_OWNER_STEP: Record<string, LyrianCreationStep[]> = {
     heartChoice: ['classes'],
     soulChoice: ['classes'],
     skillChoice: ['classes'],
+    proficiencyPicks: ['classes'],
+    heartProfPick: ['classes'],
+    elementalPicks: ['classes'],
     interludeAction: ['classes'],
     removeInterludeAction: ['classes'],
     overrideRequirements: ['classes'],
@@ -242,6 +274,7 @@ const FIELD_OWNER_STEP: Record<string, LyrianCreationStep[]> = {
     removeItem: ['equipment'],
     moveItem: ['equipment'],
     storageZone: ['equipment'],
+    modId: ['equipment'],
     clearEquipment: ['equipment'],
     quantity: ['equipment'],
     equipped: ['equipment'],
@@ -293,6 +326,14 @@ export interface DraftBreakthroughEntry {
     cost: number;
     /** 'creation' = Step 3 free 300-EXP pool (+ Human spillover); 'exp' = Step 4 real Class EXP (+SC, 0 IP). */
     pool?: 'creation' | 'exp';
+    /** Generic pick for choice-based breakthroughs (weapon group, language, element, divine, skill). */
+    choice?: string;
+    /** Main stat pick for Primary Stat Training / Universal Training. */
+    statChoice?: string;
+    /** Sub stat pick for Secondary Stat Training / Universal Training. */
+    subStatChoice?: string;
+    /** True when auto-locked by hybrid race or mixed Demon House (cannot be manually removed without changing race/house). */
+    locked?: boolean;
 }
 
 export interface DraftClassEntry {
@@ -303,6 +344,14 @@ export interface DraftClassEntry {
     heartChoice?: string;
     soulChoice?: string;
     skillChoice?: unknown;
+    proficiencyPicks?: string[];
+    heartProfPick?: string;
+    elementalPicks?: string[];
+    isFreeGrant?: boolean;
+    /** Internal level granted free (0 = Key Abilities, 1 = Step 1). Only steps > freeLevel cost EXP. */
+    freeLevel?: number;
+    expDiscount?: number;
+    grantSource?: string;
     overrideRequirements?: boolean;
 }
 
@@ -316,6 +365,7 @@ export interface DraftEquipmentEntry {
     slug: string;
     name: string;
     unitCost: number;
+    baseCost?: number;
     quantity: number;
     burden: number;
     equipped: boolean;
@@ -325,6 +375,14 @@ export interface DraftEquipmentEntry {
     isMaterial?: boolean;
     type?: string;
     subType?: string;
+    modId?: string;
+    modName?: string;
+    modEffect?: string;
+    modBonus?: string;
+    modDamageType?: string;
+    modElement?: string;
+    modDr?: number;
+    modCSlots?: number;
 }
 
 export interface DraftStepLogEntry {
@@ -336,11 +394,18 @@ export interface DraftStepLogEntry {
 export interface LyrianCreationDraftState {
     workingName?: string;
     primaryRace?: string;
+    hybridType?: 'faerie-chimera' | 'human-chimera';
+    hybridDisplayPrefix?: string;
     ancestry?: string;
     demonHouse?: string;
+    demonHouse2?: string;
+    demonClanPerk?: 'weapon' | 'skills';
+    raceWeaponProf?: string;
+    raceLanguageChoice?: string;
     humanMainStat?: MainStatKey;
     humanSubStat?: SubStatKey;
     elementalMastery?: string;
+    divineChosen?: string;
     baseMainStats?: LyrianMainStats;
     baseSubStats?: LyrianSubStats;
     statsConfirmed?: boolean;
@@ -391,10 +456,15 @@ export interface CreationStepInput {
     confirmStats?: boolean;
     // Step 1a
     primaryRace?: string;
+    hybridType?: 'faerie-chimera' | 'human-chimera';
     // Step 1b
     ancestry?: string;
     subrace?: string;
     demonHouse?: string;
+    demonHouse2?: string;
+    demonClanPerk?: 'weapon' | 'skills';
+    raceWeaponProf?: string;
+    raceLanguageChoice?: string;
     humanMainStat?: string;
     humanSubStat?: string;
     humanStatBonuses?: string[];
@@ -402,9 +472,12 @@ export interface CreationStepInput {
     // Step 2a / 2b
     mainStats?: LyrianMainStats;
     subStats?: LyrianSubStats;
-    // Step 3
+    // Step 3 (and Step 4 real-EXP breakthroughs)
     addBreakthrough?: string;
     removeBreakthrough?: string;
+    btChoice?: string;
+    btMainStat?: string;
+    btSubStat?: string;
     // Step 4
     unlockClass?: string;
     advanceClass?: string;
@@ -413,6 +486,9 @@ export interface CreationStepInput {
     heartChoice?: string;
     soulChoice?: string;
     skillChoice?: unknown;
+    proficiencyPicks?: string[];
+    heartProfPick?: string;
+    elementalPicks?: string[];
     interludeAction?: 'job' | 'train' | 'other';
     removeInterludeAction?: 'job' | 'train' | 'other';
     overrideRequirements?: boolean;
@@ -425,6 +501,7 @@ export interface CreationStepInput {
     removeItem?: string;
     moveItem?: string;
     storageZone?: LyrianStorageZone;
+    modId?: string;
     clearEquipment?: boolean;
     quantity?: number;
     equipped?: boolean;
@@ -518,7 +595,447 @@ function normalizeElement(raw: string): string {
 }
 
 function isHumanDraft(state: LyrianCreationDraftState): boolean {
-    return state.primaryRace === 'human';
+    // Human-Chimera hybrid keeps Human stat bonuses & weapon prof, but forfeits the +100 Bonus EXP.
+    return state.primaryRace === 'human' && state.hybridType !== 'human-chimera';
+}
+
+const ELEMENTAL_SET = new Set<string>([
+    ...SELECTABLE_ELEMENTS,
+    'arcane',
+    'astra',
+]);
+
+function getClassUnlockDiscount(state: LyrianCreationDraftState, classSlug: string) {
+    const anc = (state.ancestry ?? '').toLowerCase();
+    return CLASS_UNLOCK_DISCOUNTS.find((d) => d.ancestry === anc && d.classSlug === classSlug) ?? null;
+}
+
+function resolveMatchingFreeClassGrants(state: LyrianCreationDraftState) {
+    const race = (state.primaryRace ?? '').toLowerCase();
+    const anc = (state.ancestry ?? '').toLowerCase();
+    const houses = [state.demonHouse, state.demonHouse2]
+        .filter((h): h is string => Boolean(h))
+        .map((h) => h.toLowerCase());
+
+    return FREE_CLASS_GRANTS.filter((g) => {
+        if (g.match.primaryRace && g.match.primaryRace !== race) return false;
+        if (g.match.ancestry && g.match.ancestry !== anc) return false;
+        if (g.match.demonHouse && !houses.includes(g.match.demonHouse)) return false;
+        return true;
+    });
+}
+
+/** Idempotently sync v0.13.3 racial/house free class grants onto state.classes. */
+function syncFreeClassGrants(state: LyrianCreationDraftState): void {
+    const activeGrants = resolveMatchingFreeClassGrants(state);
+    const activeBySlug = new Map(activeGrants.map((g) => [g.classSlug, g]));
+
+    // Remove stale free grants whose race/ancestry/house no longer matches
+    state.classes = state.classes.filter((cls) => !cls.isFreeGrant || activeBySlug.has(cls.slug));
+
+    for (const grant of activeGrants) {
+        const klass = findLyrianClass(grant.classSlug);
+        if (!klass) continue;
+        const existing = state.classes.find((c) => c.slug === klass.slug);
+        if (existing) {
+            existing.isFreeGrant = true;
+            existing.freeLevel = grant.targetLevel;
+            existing.grantSource = grant.sourceLabel;
+            if (existing.targetLevel < grant.targetLevel) {
+                existing.targetLevel = grant.targetLevel;
+            }
+        } else {
+            state.classes.push({
+                slug: klass.slug,
+                name: klass.name,
+                tier: klass.tier,
+                targetLevel: grant.targetLevel,
+                isFreeGrant: true,
+                freeLevel: grant.targetLevel,
+                grantSource: grant.sourceLabel,
+                overrideRequirements: true,
+            });
+        }
+    }
+}
+
+/** Idempotently lock/unlock mandatory hybrid-race & mixed-Demon-House breakthroughs. */
+function syncLockedBreakthroughs(state: LyrianCreationDraftState): void {
+    const requiredSlugs = new Map<string, number>();
+    if (state.hybridType) {
+        const def = HYBRID_RACES.find((h) => h.id === state.hybridType);
+        if (def) requiredSlugs.set(def.breakthroughSlug, def.btCost);
+    }
+    if (state.primaryRace === 'demon' && state.demonHouse && state.demonHouse2 && state.demonHouse2 !== state.demonHouse) {
+        requiredSlugs.set(MIXED_HOUSE_BT_SLUG, MIXED_HOUSE_BT_COST);
+    }
+
+    // Remove stale locked breakthroughs no longer required
+    state.breakthroughs = state.breakthroughs.filter((bt) => !bt.locked || requiredSlugs.has(bt.slug));
+
+    // Add missing required breakthroughs (inserted at the front so they draw from Step 3 creation pool)
+    for (const [slug, fallbackCost] of requiredSlugs.entries()) {
+        const existing = state.breakthroughs.find((b) => b.slug === slug);
+        if (existing) {
+            existing.locked = true;
+            existing.pool = 'creation';
+        } else {
+            const bt = findLyrianBreakthrough(slug);
+            state.breakthroughs.unshift({
+                slug: bt?.slug ?? slug,
+                name: bt?.name ?? prettifyLyrianToken(slug),
+                cost: bt?.cost ?? fallbackCost,
+                pool: 'creation',
+                locked: true,
+            });
+        }
+    }
+}
+
+export interface ProficienciesAndLanguages {
+    weaponProficiencies: string[];
+    armorProficiencies: string[];
+    languages: string[];
+    blanketWeaponProficiencies: string[];
+    missingPicks: string[];
+}
+
+function collectProficienciesAndLanguages(state: LyrianCreationDraftState): ProficienciesAndLanguages {
+    const weaponSet = new Set<string>();
+    const armorSet = new Set<string>();
+    const langSet = new Set<string>();
+    const blanketSet = new Set<string>();
+    const missingPicks: string[] = [];
+
+    const addProf = (raw: string) => {
+        const label = canonProficiencyLabel(raw);
+        if (!label) return;
+        if (isArmorProficiency(label)) armorSet.add(label);
+        else weaponSet.add(label);
+    };
+
+    // 1. Primary Race languages & proficiencies
+    const race = state.primaryRace ? findLyrianPrimaryRace(state.primaryRace) : undefined;
+    if (race) {
+        for (const l of race.proficiencies) {
+            if (l.trim()) langSet.add(l.trim());
+        }
+    }
+    if (state.primaryRace === 'human') {
+        if (state.raceWeaponProf?.trim()) addProf(state.raceWeaponProf);
+        else missingPicks.push('Human: choose 1 common weapon group (raceWeaponProf)');
+        if (state.raceLanguageChoice?.trim()) langSet.add(state.raceLanguageChoice.trim());
+        else missingPicks.push('Human: choose 1 extra language (raceLanguageChoice)');
+    } else if (state.primaryRace === 'demon') {
+        if (state.demonClanPerk === 'weapon') {
+            if (state.raceWeaponProf?.trim()) addProf(state.raceWeaponProf);
+            else missingPicks.push('Demon: choose 1 common weapon group (raceWeaponProf)');
+        } else if (!state.demonClanPerk) {
+            missingPicks.push('Demon: choose demonClanPerk ("weapon" for 1 common weapon group OR "skills" for +5 skill points)');
+        }
+    }
+
+    // 2. Class Key Ability proficiencies + Armorsmith Step 4 Heart pick
+    for (const cls of state.classes) {
+        const spec = CLASS_KA_PROFICIENCIES[cls.slug];
+        if (!spec) continue;
+        if (spec.blanket) blanketSet.add(spec.blanket);
+        for (const f of spec.fixed ?? []) addProf(f);
+        if (spec.picks && spec.picks.length > 0) {
+            const picks = cls.proficiencyPicks ?? [];
+            for (const p of picks) {
+                if (p?.trim()) addProf(p);
+            }
+            if (picks.length < spec.picks.length) {
+                missingPicks.push(`${cls.name}: ${spec.picks.length - picks.length} proficiency pick(s) remaining (proficiencyPicks)`);
+            }
+        }
+        if (spec.heartPick && cls.targetLevel >= 4) {
+            if (cls.heartProfPick?.trim()) addProf(cls.heartProfPick);
+            else missingPicks.push(`${cls.name} (Step 4 Heart): choose ${spec.heartPick.options.join(' or ')} (heartProfPick)`);
+        }
+    }
+
+    // 3. Breakthrough fixed & choice-based proficiencies/languages
+    for (const bt of state.breakthroughs) {
+        const fixedProfs = TRAINING_BT_FIXED_PROF[bt.slug];
+        if (fixedProfs) {
+            for (const f of fixedProfs) addProf(f);
+        }
+        if ((bt.slug === 'weapon-training' || bt.slug === 'speciality-weapon-training') && bt.choice?.trim()) {
+            addProf(bt.choice);
+        }
+        if (bt.slug === 'language-training' && bt.choice?.trim()) {
+            langSet.add(bt.choice.trim());
+        }
+    }
+
+    return {
+        weaponProficiencies: [...weaponSet],
+        armorProficiencies: [...armorSet],
+        languages: [...langSet],
+        blanketWeaponProficiencies: [...blanketSet],
+        missingPicks,
+    };
+}
+
+function resolveDivineChoice(state: LyrianCreationDraftState): string | undefined {
+    const bt = state.breakthroughs.find((b) => b.slug === 'divine-s-chosen' && b.choice?.trim());
+    return bt?.choice?.trim() ?? state.divineChosen?.trim() ?? undefined;
+}
+
+function collectElementalMasteries(state: LyrianCreationDraftState): {
+    masteries: string[];
+    missingPicks: string[];
+} {
+    const out = new Set<string>();
+    const missingPicks: string[] = [];
+
+    if (state.elementalMastery?.trim()) {
+        out.add(normalizeElement(state.elementalMastery));
+    }
+
+    for (const bt of state.breakthroughs) {
+        if (bt.slug === 'elemental-affinity' && bt.choice?.trim()) {
+            out.add(normalizeElement(bt.choice));
+        }
+    }
+
+    for (const cls of state.classes) {
+        const fixed = CLASS_KA_FIXED_ELEMENT[cls.slug];
+        if (fixed) out.add(normalizeElement(fixed));
+        if (cls.slug === 'sorcerer' && cls.targetLevel >= 7) {
+            const pick = cls.elementalPicks?.[0];
+            if (pick?.trim()) out.add(normalizeElement(pick));
+            else missingPicks.push('Sorcerer (Mastered): choose 1 additional Elemental Mastery (elementalPicks)');
+        }
+        if (cls.slug === 'acolyte' && cls.targetLevel >= 7) {
+            const divineName = resolveDivineChoice(state);
+            const divine = divineName
+                ? DIVINE_CHOICES.find((d) => d.name.toLowerCase() === divineName.toLowerCase())
+                : undefined;
+            const dmg = divine?.damageType.toLowerCase();
+            out.add(dmg && ELEMENTAL_SET.has(dmg) ? dmg : 'holy');
+        }
+    }
+
+    return { masteries: [...out], missingPicks };
+}
+
+export interface SkillPointSourcesBreakdown {
+    personal: number;
+    fromClassesStep2: number;
+    fromClassKeyAbilities: number;
+    fromDemonClan: number;
+    fromBreakthroughs: number;
+    total: number;
+    entries: Array<{ source: string; points: number; note?: string }>;
+}
+
+function collectSkillPointSources(state: LyrianCreationDraftState, fromClassesStep2: number): SkillPointSourcesBreakdown {
+    const entries: Array<{ source: string; points: number; note?: string }> = [];
+    const personal = CREATION_STARTING_SKILL_POINTS;
+    entries.push({ source: 'Personal Starting Points', points: personal });
+
+    if (fromClassesStep2 > 0) {
+        entries.push({ source: 'Class Step 2 Grants', points: fromClassesStep2 });
+    }
+
+    let fromClassKeyAbilities = 0;
+    for (const cls of state.classes) {
+        const grants = CLASS_KA_SKILL_GRANTS[cls.slug];
+        if (!grants) continue;
+        for (const g of grants) {
+            fromClassKeyAbilities += g.points;
+            const note = g.fixedSkills
+                ? `Fixed: ${g.fixedSkills.map((s) => prettifyLyrianToken(s)).join(', ')}`
+                : g.allowedSkills
+                    ? `Allowed: ${g.allowedSkills.map((s) => prettifyLyrianToken(s)).join(', ')}`
+                    : undefined;
+            entries.push({ source: `${cls.name} — ${g.label}`, points: g.points, note });
+        }
+    }
+
+    let fromDemonClan = 0;
+    if (state.primaryRace === 'demon' && state.demonClanPerk === 'skills') {
+        fromDemonClan = 5;
+        entries.push({ source: 'Demon Clan Perk', points: 5, note: 'Replaces Demon 1 common weapon group pick' });
+    }
+
+    let fromBreakthroughs = 0;
+    for (const bt of state.breakthroughs) {
+        if (bt.slug === 'skill-training') {
+            fromBreakthroughs += 1;
+            entries.push({
+                source: `Skill Training${bt.choice ? ` (${prettifyLyrianToken(bt.choice)})` : ''}`,
+                points: 1,
+            });
+        } else if (bt.slug === 'universal-training') {
+            fromBreakthroughs += 5;
+            entries.push({ source: 'Universal Training', points: 5 });
+        }
+    }
+
+    const total = personal + fromClassesStep2 + fromClassKeyAbilities + fromDemonClan + fromBreakthroughs;
+    return {
+        personal,
+        fromClassesStep2,
+        fromClassKeyAbilities,
+        fromDemonClan,
+        fromBreakthroughs,
+        total,
+        entries,
+    };
+}
+
+function validateAndNormalizeBreakthroughChoice(
+    bt: LyrianBreakthrough,
+    state: LyrianCreationDraftState,
+    input: { btChoice?: string; btMainStat?: string; btSubStat?: string },
+): { choice?: string; statChoice?: string; subStatChoice?: string } {
+    const spec = BREAKTHROUGH_CHOICE_SPECS[bt.slug];
+    if (!spec) return {};
+
+    if (spec.kind === 'main_stat') {
+        const pick = (input.btMainStat ?? input.btChoice)?.trim().toLowerCase();
+        if (!pick || !isMainStat(pick)) {
+            throw new Error(
+                `'${bt.name}' requires btMainStat (one of: ${MAIN_STAT_KEYS.join(', ')}).`,
+            );
+        }
+        return { statChoice: pick };
+    }
+
+    if (spec.kind === 'sub_stat') {
+        const pick = (input.btSubStat ?? input.btChoice)?.trim().toLowerCase();
+        if (!pick || !isSubStat(pick)) {
+            throw new Error(
+                `'${bt.name}' requires btSubStat (one of: ${SUB_STAT_KEYS.join(', ')}).`,
+            );
+        }
+        return { subStatChoice: pick };
+    }
+
+    if (spec.kind === 'universal') {
+        const mainPick = input.btMainStat?.trim().toLowerCase();
+        const subPick = input.btSubStat?.trim().toLowerCase();
+        if (!mainPick || !isMainStat(mainPick) || !subPick || !isSubStat(subPick)) {
+            throw new Error(
+                `'${bt.name}' requires BOTH btMainStat (${MAIN_STAT_KEYS.join(', ')}) AND btSubStat (${SUB_STAT_KEYS.join(', ')}).`,
+            );
+        }
+        return { statChoice: mainPick, subStatChoice: subPick };
+    }
+
+    const rawChoice = input.btChoice?.trim();
+    if (!rawChoice) {
+        const opts = spec.options ? ` Options: ${spec.options.join(', ')}.` : '';
+        throw new Error(`'${bt.name}' requires btChoice (${spec.label}).${opts}`);
+    }
+
+    if (spec.kind === 'element') {
+        const elem = normalizeElement(rawChoice);
+        if (!(SELECTABLE_ELEMENTS as readonly string[]).includes(elem)) {
+            throw new Error(
+                `'${rawChoice}' is not a valid element for '${bt.name}'. Choose one of: ${SELECTABLE_ELEMENTS.join(', ')} (ice aliases frost).`,
+            );
+        }
+        const alreadyChosen = state.breakthroughs.some(
+            (b) => b.slug === 'elemental-affinity' && b.choice && normalizeElement(b.choice) === elem,
+        );
+        if (alreadyChosen) {
+            throw new Error(`You already chose '${elem}' for Elemental Affinity — pick a different element.`);
+        }
+        return { choice: elem };
+    }
+
+    if (spec.kind === 'divine') {
+        const divine = DIVINE_CHOICES.find((d) => d.name.toLowerCase() === rawChoice.toLowerCase());
+        if (!divine) {
+            throw new Error(
+                `'${rawChoice}' is not a valid Divine. Choose one of: ${DIVINE_CHOICES.map((d) => `${d.name} (${d.damageType})`).join(', ')}.`,
+            );
+        }
+        return { choice: divine.name };
+    }
+
+    if (spec.kind === 'common_weapon' || spec.kind === 'special_weapon') {
+        const match = (spec.options ?? []).find(
+            (opt) => canonProficiencyLabel(opt).toLowerCase() === canonProficiencyLabel(rawChoice).toLowerCase(),
+        );
+        if (!match) {
+            throw new Error(
+                `'${rawChoice}' is not a valid choice for '${bt.name}'. Options: ${(spec.options ?? []).join(', ')}.`,
+            );
+        }
+        return { choice: match };
+    }
+
+    if (spec.kind === 'skill') {
+        const norm = rawChoice.toLowerCase().replace(/\s+/g, '_');
+        if (!(LYRIAN_MAIN_SKILLS as readonly string[]).includes(norm)) {
+            throw new Error(
+                `'${rawChoice}' is not a valid Lyrian main skill for '${bt.name}'. Options: ${LYRIAN_MAIN_SKILLS.join(', ')}.`,
+            );
+        }
+        return { choice: norm };
+    }
+
+    // language
+    return { choice: rawChoice };
+}
+
+function getClassKeyAbilityPassiveTotals(state: LyrianCreationDraftState): { hp: number; mana: number; burden: number } {
+    let hp = 0;
+    let mana = 0;
+    let burden = 0;
+    for (const cls of state.classes) {
+        const p = CLASS_KA_PASSIVES[cls.slug];
+        if (!p) continue;
+        hp += p.hp ?? 0;
+        mana += p.mana ?? 0;
+        burden += p.burden ?? 0;
+    }
+    return { hp, mana, burden };
+}
+
+function buildReviewChecklist(state: LyrianCreationDraftState, budgets: DraftBudgetSummary) {
+    const warnings: string[] = [];
+    const profs = collectProficienciesAndLanguages(state);
+    const elems = collectElementalMasteries(state);
+    const genderLock = getCanonGenderLock({
+        ancestry: state.ancestry,
+        breakthroughSlugs: state.breakthroughs.map((b) => b.slug),
+    });
+
+    if (budgets.classExpRemaining > 0) {
+        warnings.push(`${budgets.classExpRemaining} unspent Class EXP remains (can buy class steps or extra breakthroughs in Step 4, or carry over to play).`);
+    }
+    if (budgets.ipRemaining > 0) {
+        warnings.push(`${budgets.ipRemaining} unspent Interlude Point(s) remain (unlock a class or take Job [+300 Clim] / Train [+25 EXP] / Other in Step 4).`);
+    }
+    if (budgets.skillPointsRemaining > 0) {
+        warnings.push(`${budgets.skillPointsRemaining} unspent Skill Point(s) remain in Step 5.`);
+    }
+    if (budgets.climRemaining >= 50) {
+        warnings.push(`${budgets.climRemaining} unspent Clim remains in Step 6.`);
+    }
+    if (budgets.overBurdenLimit) {
+        warnings.push(`OVER BURDEN LIMIT (${budgets.combatBurden}/${budgets.burdenLimit}) — move items to 'pack'/'mount'/'airship' or remove items to avoid starting Rooted!`);
+    }
+    for (const mp of profs.missingPicks) warnings.push(`Proficiency pick missing: ${mp}`);
+    for (const me of elems.missingPicks) warnings.push(`Elemental mastery pick missing: ${me}`);
+    if (genderLock && state.gender && state.gender.trim().toLowerCase() !== genderLock.lockedGender.toLowerCase()) {
+        warnings.push(`Canon gender lock conflict: ${genderLock.reason} (currently "${state.gender}").`);
+    } else if (genderLock && !state.gender) {
+        warnings.push(`Canon gender lock applies: ${genderLock.reason}`);
+    }
+
+    return {
+        allBudgetsSpent: budgets.classExpRemaining === 0 && budgets.ipRemaining === 0 && budgets.skillPointsRemaining === 0,
+        genderLock,
+        warnings,
+    };
 }
 
 function hasBreakthrough(state: LyrianCreationDraftState, slugPrefix: string): boolean {
@@ -613,6 +1130,18 @@ function computeRaceAndAncestryBonuses(state: LyrianCreationDraftState): {
         }
     }
 
+    // Breakthrough stat training choices (Primary, Secondary, Universal)
+    for (const bt of state.breakthroughs) {
+        if (bt.slug === 'primary-stat-training' && bt.statChoice) {
+            addBonus(bt.name, bt.statChoice, 1);
+        } else if (bt.slug === 'secondary-stat-training' && bt.subStatChoice) {
+            addBonus(bt.name, bt.subStatChoice, 1);
+        } else if (bt.slug === 'universal-training') {
+            if (bt.statChoice) addBonus(bt.name, bt.statChoice, 1);
+            if (bt.subStatChoice) addBonus(bt.name, bt.subStatChoice, 1);
+        }
+    }
+
     return { mainBonuses, subBonuses, sources };
 }
 
@@ -660,7 +1189,8 @@ function computeEffectiveStats(state: LyrianCreationDraftState): {
                         : { name: e.name, type: e.type },
                 };
             });
-        const armorLoadout = extractEquippedArmorLoadout(equippedLoadoutInput);
+        const profs = collectProficienciesAndLanguages(state);
+        const armorLoadout = extractEquippedArmorLoadout(equippedLoadoutInput, profs.armorProficiencies);
         const computed = computeLyrianDerivedStats({
             ...effectiveMainStats,
             ...effectiveSubStats,
@@ -675,10 +1205,16 @@ function computeEffectiveStats(state: LyrianCreationDraftState): {
             shieldBlockBonus: armorLoadout.shieldBlockBonus,
             armorProficient: armorLoadout.armorProficient,
         });
-        // Ground-truth builder: Wide Circuits breakthroughs add +1 Max Mana each.
+        // Ground-truth builder: Wide Circuits (+1 Mana each), Fighter (+5 HP), Arcanist (+2 Mana).
         const wideCircuitsBonus = countBreakthroughsMatching(state, (slug) => slug.startsWith('wide-circuits'));
-        derivedStats = wideCircuitsBonus > 0
-            ? { ...computed, maxMana: computed.maxMana + wideCircuitsBonus }
+        const kaPassives = getClassKeyAbilityPassiveTotals(state);
+        const manaBonus = wideCircuitsBonus + kaPassives.mana;
+        derivedStats = (manaBonus > 0 || kaPassives.hp > 0)
+            ? {
+                ...computed,
+                maxHp: computed.maxHp + kaPassives.hp,
+                maxMana: computed.maxMana + manaBonus,
+            }
             : computed;
     }
 
@@ -733,6 +1269,10 @@ export interface DraftBudgetSummary {
     ipRemaining: number;
     skillPointsPersonal: number;
     skillPointsFromClasses: number;
+    skillPointsFromClassKeyAbilities: number;
+    skillPointsFromDemonClan: number;
+    skillPointsFromBreakthroughs: number;
+    skillPointSources: SkillPointSourcesBreakdown;
     skillPointsTotal: number;
     skillPointsSpent: number;
     skillPointsRemaining: number;
@@ -866,21 +1406,26 @@ function computeClassExpAndRefunds(state: LyrianCreationDraftState): {
 
     for (const cls of state.classes) {
         const klass = findLyrianClass(cls.slug);
-        const unlockGross = cls.tier * EXP_PER_CLASS_TIER;
+        const freeGrant = cls.isFreeGrant === true;
+        const freeLevel = freeGrant ? (cls.freeLevel ?? 0) : -1;
+        const expDiscount = freeGrant ? 0 : Math.max(0, cls.expDiscount ?? 0);
+        const unlockGross = freeGrant ? 0 : Math.max(0, cls.tier * EXP_PER_CLASS_TIER - expDiscount);
         classExpGross += unlockGross;
 
         if (klass) {
             // Key-ability duplicate check (mirrors LyrianProgressionService.unlockClass)
             const keyIds = klass.keyAbilityIds;
-            const dupCount = keyIds.filter((kaId) => {
-                if (known.has(kaId)) return true;
-                const ka = findLyrianKeyAbility(kaId);
-                return Boolean(ka?.associatedAbilityId && known.has(ka.associatedAbilityId));
-            }).length;
-            if (keyIds.length > 0 && dupCount === keyIds.length) {
-                duplicateAbilityRefunds += unlockGross;
-            } else if (dupCount > 0) {
-                duplicateAbilityRefunds += halve(unlockGross);
+            if (!freeGrant) {
+                const dupCount = keyIds.filter((kaId) => {
+                    if (known.has(kaId)) return true;
+                    const ka = findLyrianKeyAbility(kaId);
+                    return Boolean(ka?.associatedAbilityId && known.has(ka.associatedAbilityId));
+                }).length;
+                if (keyIds.length > 0 && dupCount === keyIds.length) {
+                    duplicateAbilityRefunds += unlockGross;
+                } else if (dupCount > 0) {
+                    duplicateAbilityRefunds += halve(unlockGross);
+                }
             }
             for (const kaId of keyIds) {
                 known.add(kaId);
@@ -890,7 +1435,8 @@ function computeClassExpAndRefunds(state: LyrianCreationDraftState): {
 
             // Ladder steps 1..targetLevel (mirrors LyrianProgressionService.unlockClassAbility)
             for (let step = 1; step <= cls.targetLevel; step += 1) {
-                classExpGross += LYRIAN_CLASS_STEP_EXP_COST;
+                const isFreeStep = step <= freeLevel;
+                if (!isFreeStep) classExpGross += LYRIAN_CLASS_STEP_EXP_COST;
                 if (step === 2) {
                     skillPointsFromClasses += parseStep2SkillPoints(klass);
                     continue;
@@ -901,7 +1447,7 @@ function computeClassExpAndRefunds(state: LyrianCreationDraftState): {
                             : step === 7 ? klass.progression.step7UltimateAbilityId
                                 : null;
                 if (abId) {
-                    if (known.has(abId)) {
+                    if (!isFreeStep && known.has(abId)) {
                         duplicateAbilityRefunds += LYRIAN_CLASS_STEP_EXP_COST;
                     } else {
                         known.add(abId);
@@ -909,7 +1455,8 @@ function computeClassExpAndRefunds(state: LyrianCreationDraftState): {
                 }
             }
         } else {
-            classExpGross += cls.targetLevel * LYRIAN_CLASS_STEP_EXP_COST;
+            const paidLevels = freeGrant ? Math.max(0, cls.targetLevel - freeLevel) : cls.targetLevel;
+            classExpGross += paidLevels * LYRIAN_CLASS_STEP_EXP_COST;
             if (cls.targetLevel >= 2) skillPointsFromClasses += 5;
         }
     }
@@ -967,12 +1514,14 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
         rule: 'Spirit Core = total REAL EXP spent. The free 300 creation breakthrough pool NEVER adds to Spirit Core; Human spillover, Step 4 extra breakthroughs, and net Class EXP (after duplicate refunds) DO add 1:1 to Spirit Core.',
     };
 
-    const ipSpentOnClasses = state.classes.length;
+    // Racial / Demon House free class grants consume 0 Interlude Points.
+    const ipSpentOnClasses = state.classes.filter((c) => !c.isFreeGrant).length;
     const ipSpentOnInterludes = state.interludeActions.length;
     const ipRemaining = Math.max(0, CREATION_IP_MAX - ipSpentOnClasses - ipSpentOnInterludes);
 
-    const skillPointsPersonal = CREATION_STARTING_SKILL_POINTS;
-    const skillPointsTotal = skillPointsPersonal + skillPointsFromClasses;
+    const skillPointSources = collectSkillPointSources(state, skillPointsFromClasses);
+    const skillPointsPersonal = skillPointSources.personal;
+    const skillPointsTotal = skillPointSources.total;
     const rawSkillPts = Object.values(state.skills).reduce((sum, n) => sum + n, 0);
     const rawExpPts = state.expertises.reduce((sum, e) => sum + e.points, 0);
     const skillPointsSpent = rawSkillPts + rawExpPts / 2;
@@ -992,7 +1541,8 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
         state,
         (slug) => slug === 'organized-inventory' || slug === 'organized-inventory-ii' || slug === 'organized-inventory-iii',
     );
-    const burdenLimit = BASE_BURDEN_LIMIT + arachneBonus + orgInvBonus;
+    const kaPassives = getClassKeyAbilityPassiveTotals(state);
+    const burdenLimit = BASE_BURDEN_LIMIT + arachneBonus + orgInvBonus + kaPassives.burden;
     const { burdenSummary, totalBurden, containersOwned, containerWarnings } = analyzeDraftContainersAndBurden(
         state.equipment,
         burdenLimit,
@@ -1020,6 +1570,10 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
         ipRemaining,
         skillPointsPersonal,
         skillPointsFromClasses,
+        skillPointsFromClassKeyAbilities: skillPointSources.fromClassKeyAbilities,
+        skillPointsFromDemonClan: skillPointSources.fromDemonClan,
+        skillPointsFromBreakthroughs: skillPointSources.fromBreakthroughs,
+        skillPointSources,
         skillPointsTotal,
         skillPointsSpent,
         skillPointsRemaining,
@@ -1072,10 +1626,15 @@ function buildRequirementContextFromDraft(state: LyrianCreationDraftState): Lyri
         if (ab?.flags.isSpell) spellCount += 1;
     }
 
+    const profs = collectProficienciesAndLanguages(state);
+    const elems = collectElementalMasteries(state);
+
     return {
         primaryRace: state.primaryRace,
         ancestry: state.ancestry,
-        elementalMasteries: state.elementalMastery ? [state.elementalMastery] : [],
+        elementalMasteries: elems.masteries,
+        weaponProficiencies: profs.weaponProficiencies,
+        armorProficiencies: profs.armorProficiencies,
         skills: state.skills,
         expertises: state.expertises,
         learnedAbilityIds,
@@ -1421,10 +1980,76 @@ function buildStepOptions(
                                 : `Choose a ${r.name} Ancestry (subrace)`,
                     summary: summarizeText(r.description, 220),
                 }));
-            return { primaryRaces: races };
+            return { primaryRaces: races, hybridRaces: HYBRID_RACES };
         }
 
         case 'race_detail': {
+            if (state.hybridType === 'faerie-chimera') {
+                const targetPool = state.primaryRace === 'fae' ? 'chimera' : 'fae';
+                const ancestries = catalog.ancestries
+                    .filter((a) => normalizedLookup(a.primaryRace) === targetPool)
+                    .filter((a) => !query || a.name.toLowerCase().includes(query) || a.description.toLowerCase().includes(query))
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map((a) => ({
+                        slug: a.slug,
+                        name: a.name,
+                        primaryRace: a.primaryRace,
+                        size: a.size,
+                        lifespan: a.lifespan,
+                        traits: resolveTraitNames(a).map((t) => ({ name: t.name, summary: summarizeText(t.description, 140) })),
+                        specialEffects: [
+                            ...(ANCESTRY_STAT_MODS[a.slug] ? ['Tiny Pixie: -2 Toughness, +2 Agility'] : []),
+                            ...(ANCESTRY_BASE_SPEED[a.slug] ? [`Fast Runner: ${ANCESTRY_BASE_SPEED[a.slug]}ft base speed`] : []),
+                            ...(ANCESTRY_ELEMENTAL_MAP[a.slug] ? [`Innate Elemental Mastery: ${ANCESTRY_ELEMENTAL_MAP[a.slug]}`] : []),
+                        ],
+                        summary: summarizeText(a.description, 160),
+                    }));
+                return {
+                    mode: 'hybrid_ancestry',
+                    hybridType: state.hybridType,
+                    primaryRace: state.primaryRace,
+                    ancestryPool: targetPool,
+                    autoLockedBreakthrough: 'Faerie-Chimera Hybrid (Race) — 200 EXP (Step 3)',
+                    count: ancestries.length,
+                    ancestries,
+                };
+            }
+            if (state.hybridType === 'human-chimera') {
+                const ancestries = catalog.ancestries
+                    .filter((a) => normalizedLookup(a.primaryRace) === 'chimera')
+                    .filter((a) => !query || a.name.toLowerCase().includes(query) || a.description.toLowerCase().includes(query))
+                    .sort((a, b) => a.name.localeCompare(b.name))
+                    .map((a) => ({
+                        slug: a.slug,
+                        name: a.name,
+                        size: a.size,
+                        lifespan: a.lifespan,
+                        traits: resolveTraitNames(a).map((t) => ({ name: t.name, summary: summarizeText(t.description, 140) })),
+                        summary: summarizeText(a.description, 160),
+                    }));
+                return {
+                    mode: 'human_chimera_hybrid',
+                    hybridType: state.hybridType,
+                    autoLockedBreakthrough: 'Human-Chimera Hybrid (Race) — 200 EXP (Step 3)',
+                    note: 'Keeps Human +1 Main / +1 Sub stat picks, weapon proficiency, and extra language; forfeits Human +100 Bonus EXP.',
+                    mainStatChoices: [
+                        { stat: 'power', effect: 'Damage dealt + Max Mana (6 + Power)' },
+                        { stat: 'focus', effect: 'Accuracy + Potency / Save DCs (11 + Focus)' },
+                        { stat: 'agility', effect: 'Evasion (7 + Agility), RP (2 + Agility), Initiative' },
+                        { stat: 'toughness', effect: 'Max HP (20 + Toughness x 10), Guard, Save Bonus' },
+                    ],
+                    subStatChoices: [
+                        { stat: 'fitness', skills: ['Athletics', 'Riding'] },
+                        { stat: 'cunning', skills: ['Deception', 'Roguecraft', 'Stealth'] },
+                        { stat: 'reason', skills: ['Appraise', 'Artifice', 'Common Knowledge', 'Flight', 'History', 'Linguistics', 'Magic', 'Medicine', 'Religion'] },
+                        { stat: 'awareness', skills: ['Animal Husbandry', 'Insight', 'Perception', 'Survival'] },
+                        { stat: 'presence', skills: ['Art', 'Intimidation', 'Negotiation'] },
+                    ],
+                    weaponProficiencyOptions: [...COMMON_WEAPON_GROUPS],
+                    ancestryCount: ancestries.length,
+                    ancestries,
+                };
+            }
             if (state.primaryRace === 'human') {
                 return {
                     mode: 'human_bonus',
@@ -1441,51 +2066,78 @@ function buildStepOptions(
                         { stat: 'awareness', skills: ['Animal Husbandry', 'Insight', 'Perception', 'Survival'] },
                         { stat: 'presence', skills: ['Art', 'Intimidation', 'Negotiation'] },
                     ],
+                    weaponProficiencyOptions: [...COMMON_WEAPON_GROUPS],
+                    languageNote: 'Human also speaks Common + 1 extra language of choice (pass raceWeaponProf and raceLanguageChoice).',
                 };
             }
             if (state.primaryRace === 'demon') {
                 const demonRace = findLyrianPrimaryRace('demon');
                 const houses = DEMON_HOUSES.map((h) => {
                     const ab = findLyrianAbility(h.abilitySlug);
+                    const freeGrant = FREE_CLASS_GRANTS.find((g) => g.match.demonHouse === h.id);
                     return {
                         id: h.id,
                         name: h.name,
                         abilitySlug: h.abilitySlug,
                         abilityName: ab?.name ?? prettifyLyrianToken(h.abilitySlug),
                         abilitySummary: ab ? summarizeText(ab.description, 160) : '',
+                        ...(freeGrant ? { freeClassGrant: `${freeGrant.classSlug} (level ${freeGrant.targetLevel}, 0 EXP / 0 IP)` } : {}),
                     };
                 });
                 const clans = (demonRace?.clans ?? []).map((c) => ({
                     slug: c.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''),
                     name: c,
                 }));
-                return { mode: 'demon_house_and_clan', demonHouses: houses, demonClans: clans };
+                return {
+                    mode: 'demon_house_and_clan',
+                    demonHouses: houses,
+                    demonClans: clans,
+                    mixedHouseOption: {
+                        param: 'demonHouse2',
+                        breakthrough: MIXED_HOUSE_BT_SLUG,
+                        cost: MIXED_HOUSE_BT_COST,
+                        note: 'Pass a second distinct Demon House as demonHouse2 to auto-lock Mixed House (Demon) (100 EXP in Step 3) and gain BOTH house abilities (and any free class grants!).',
+                    },
+                    demonClanPerkOptions: [
+                        { id: 'weapon', label: '1 Common Weapon Group proficiency (pass raceWeaponProf)', weaponOptions: [...COMMON_WEAPON_GROUPS] },
+                        { id: 'skills', label: '+5 Skill Points in Step 5 (relating to your Demon clan)' },
+                    ],
+                };
             }
             const race = findLyrianPrimaryRace(state.primaryRace ?? '');
+            const hasCelestialDragon = hasBreakthrough(state, 'celestial-dragon--ryujin-');
+            const ryujinOpts = hasCelestialDragon ? SELECTABLE_ELEMENTS : RYUJIN_ELEMENTS;
             const ancestries = catalog.ancestries
                 .filter((a) => race && normalizedLookup(a.primaryRace) === normalizedLookup(race.name))
                 .filter((a) => !query || a.name.toLowerCase().includes(query) || a.description.toLowerCase().includes(query))
                 .sort((a, b) => a.name.localeCompare(b.name))
-                .map((a) => ({
-                    slug: a.slug,
-                    name: a.name,
-                    size: a.size,
-                    lifespan: a.lifespan,
-                    traits: resolveTraitNames(a).map((t) => ({ name: t.name, summary: summarizeText(t.description, 140) })),
-                    specialEffects: [
-                        ...(ANCESTRY_STAT_MODS[a.slug] ? ['Tiny Pixie: -2 Toughness, +2 Agility'] : []),
-                        ...(ANCESTRY_BASE_SPEED[a.slug] ? [`Fast Runner: ${ANCESTRY_BASE_SPEED[a.slug]}ft base speed`] : []),
-                        ...(ANCESTRY_ELEMENTAL_MAP[a.slug] ? [`Innate Elemental Mastery: ${ANCESTRY_ELEMENTAL_MAP[a.slug]}`] : []),
-                        ...(a.slug === 'ryujin' ? [`Requires choosing 1 Elemental Mastery from: ${RYUJIN_ELEMENT_OPTIONS.join(', ')}`] : []),
-                    ],
-                    summary: summarizeText(a.description, 160),
-                }));
+                .map((a) => {
+                    const freeGrant = FREE_CLASS_GRANTS.find((g) => g.match.ancestry === a.slug);
+                    const discount = CLASS_UNLOCK_DISCOUNTS.find((d) => d.ancestry === a.slug);
+                    return {
+                        slug: a.slug,
+                        name: a.name,
+                        size: a.size,
+                        lifespan: a.lifespan,
+                        traits: resolveTraitNames(a).map((t) => ({ name: t.name, summary: summarizeText(t.description, 140) })),
+                        specialEffects: [
+                            ...(ANCESTRY_STAT_MODS[a.slug] ? ['Tiny Pixie: -2 Toughness, +2 Agility'] : []),
+                            ...(ANCESTRY_BASE_SPEED[a.slug] ? [`Fast Runner: ${ANCESTRY_BASE_SPEED[a.slug]}ft base speed`] : []),
+                            ...(ANCESTRY_ELEMENTAL_MAP[a.slug] ? [`Innate Elemental Mastery: ${ANCESTRY_ELEMENTAL_MAP[a.slug]}`] : []),
+                            ...(a.slug === 'ryujin' ? [`Requires choosing 1 Elemental Mastery from: ${ryujinOpts.join(', ')}`] : []),
+                            ...(freeGrant ? [`Free Starting Class: ${freeGrant.classSlug} (internal level ${freeGrant.targetLevel}, 0 EXP / 0 IP)`] : []),
+                            ...(discount ? [`Class Discount: ${discount.classSlug} (-${discount.expDiscount} EXP${discount.waivesRequirements ? ', waives requirements' : ''})`] : []),
+                            ...(a.slug === 'yuki-onna' ? ['Canon Gender Lock: Female'] : []),
+                        ],
+                        summary: summarizeText(a.description, 160),
+                    };
+                });
             return {
                 mode: 'ancestry',
                 primaryRace: race?.name ?? state.primaryRace,
                 count: ancestries.length,
                 ancestries,
-                ...(state.primaryRace === 'youkai' ? { ryujinElementalOptions: [...RYUJIN_ELEMENT_OPTIONS] } : {}),
+                ...(state.primaryRace === 'youkai' ? { ryujinElementalOptions: [...ryujinOpts] } : {}),
             };
         }
 
@@ -1543,6 +2195,15 @@ function buildStepOptions(
                 })
                 .map((bt) => {
                     const cost = nextBreakthroughCost(state, bt);
+                    const choiceSpec = BREAKTHROUGH_CHOICE_SPECS[bt.slug]
+                        ?? (bt.slug === 'celestial-dragon--ryujin-'
+                            ? {
+                                kind: 'element' as const,
+                                required: false,
+                                label: 'Optional: pick/change Ryujin Elemental Mastery (now includes dark and holy)',
+                                options: SELECTABLE_ELEMENTS,
+                            }
+                            : undefined);
                     return {
                         slug: bt.slug,
                         name: bt.name,
@@ -1551,6 +2212,7 @@ function buildStepOptions(
                         repeatable: bt.repeatable,
                         alreadyTaken: ownedSlugs.has(bt.slug),
                         requirements: bt.requirements || 'None',
+                        ...(choiceSpec ? { choiceSpec } : {}),
                         summary: summarizeText(bt.description, 160),
                     };
                 })
@@ -1590,7 +2252,12 @@ function buildStepOptions(
                     const reqCheck = evaluateClassRequirements(klass.requirements, reqCtx);
                     const { heartOptions, soulOptions } = lyrianClassStepStatOptions(klass);
                     const ladderLength = lyrianClassLadderLength(klass);
-                    const unlockCostExp = klass.tier * EXP_PER_CLASS_TIER;
+                    const discount = getClassUnlockDiscount(state, klass.slug);
+                    const unlockCostExp = Math.max(0, klass.tier * EXP_PER_CLASS_TIER - (discount?.expDiscount ?? 0));
+                    const profSpec = CLASS_KA_PROFICIENCIES[klass.slug];
+                    const kaSkillGrants = CLASS_KA_SKILL_GRANTS[klass.slug];
+                    const kaPassives = CLASS_KA_PASSIVES[klass.slug];
+                    const fixedElement = CLASS_KA_FIXED_ELEMENT[klass.slug];
                     return {
                         slug: klass.slug,
                         name: klass.name,
@@ -1603,9 +2270,15 @@ function buildStepOptions(
                         ladderLength,
                         costToMaster: unlockCostExp + ladderLength * LYRIAN_CLASS_STEP_EXP_COST,
                         requirements: klass.requirements || 'None',
-                        requirementsMet: reqCheck.met,
+                        requirementsMet: reqCheck.met || Boolean(discount?.waivesRequirements),
+                        ...(discount ? { unlockDiscount: discount } : {}),
                         heartOptions,
                         soulOptions,
+                        ...(profSpec ? { proficiencySpec: profSpec } : {}),
+                        ...(kaSkillGrants ? { keyAbilitySkillGrants: kaSkillGrants } : {}),
+                        ...(kaPassives ? { keyAbilityPassives: kaPassives } : {}),
+                        ...(fixedElement ? { elementalGrant: { fixed: fixedElement, ...(klass.slug === 'sorcerer' ? { masteryPick: 'Choose 1 additional element at Mastered (internal level 7)' } : {}) } } : {}),
+                        ...(klass.slug === 'acolyte' ? { elementalGrant: { masteryPick: "At Mastered (internal level 7): Divine's Chosen element or Holy" } } : {}),
                         alreadyOwned: ownedSlugs.has(klass.slug),
                         ...(klass.tier === 1 ? { masteringUnlocksTier2: getTier2UpgradesForTier1(klass) } : {}),
                         summary: summarizeText(klass.description, 150),
@@ -1657,6 +2330,10 @@ function buildStepOptions(
             return {
                 skillPointsPersonal: budgets.skillPointsPersonal,
                 skillPointsFromClasses: budgets.skillPointsFromClasses,
+                skillPointsFromClassKeyAbilities: budgets.skillPointsFromClassKeyAbilities,
+                skillPointsFromDemonClan: budgets.skillPointsFromDemonClan,
+                skillPointsFromBreakthroughs: budgets.skillPointsFromBreakthroughs,
+                skillPointSources: budgets.skillPointSources,
                 skillPointsTotal: budgets.skillPointsTotal,
                 skillPointsSpent: budgets.skillPointsSpent,
                 skillPointsRemaining: budgets.skillPointsRemaining,
@@ -1678,6 +2355,16 @@ function buildStepOptions(
                 .map((h) => {
                     const cost = h.clim ?? 0;
                     const full = findLyrianItem(h.slug);
+                    const materialMods: EquipmentModOption[] = full
+                        ? getMaterialModsForItem({
+                            slug: full.slug,
+                            name: full.name,
+                            type: full.type,
+                            subType: full.subType,
+                            cost: full.cost,
+                            craftingType: full.craftingType,
+                        })
+                        : [];
                     return {
                         slug: h.slug,
                         name: h.name,
@@ -1687,6 +2374,7 @@ function buildStepOptions(
                         costText: h.costText,
                         burden: h.burden ?? 0,
                         affordable: cost <= budgets.climRemaining,
+                        ...(materialMods.length > 0 ? { materialMods: materialMods.map((m) => ({ id: m.id, name: m.name, cost: m.cost, kind: m.kind, effect: m.effect, ...(m.burdenDelta ? { burdenDelta: m.burdenDelta } : {}) })) } : {}),
                         summary: full ? summarizeText(full.description, 120) : '',
                     };
                 });
@@ -1739,19 +2427,36 @@ function buildStepOptions(
             const ancestry = state.ancestry ? findLyrianAncestry(state.ancestry) : undefined;
             const clan = race && state.ancestry ? findLyrianClan(race, state.ancestry) : undefined;
             const demonHouse = state.demonHouse ? DEMON_HOUSES.find((h) => h.id === state.demonHouse) : undefined;
+            const demonHouse2 = state.demonHouse2 ? DEMON_HOUSES.find((h) => h.id === state.demonHouse2) : undefined;
+            const profs = collectProficienciesAndLanguages(state);
+            const elems = collectElementalMasteries(state);
+            const reviewChecklist = buildReviewChecklist(state, budgets);
+            const divineChosen = resolveDivineChoice(state) ?? null;
 
             return {
                 readyToCommit: Boolean(state.name?.trim()),
                 missingBeforeCommit: state.name?.trim() ? [] : ['name'],
+                reviewChecklist,
                 characterPreview: {
                     name: state.name ?? state.workingName ?? '(Unnamed — ask player for a name!)',
                     background: state.background ?? null,
                     alignment: state.alignment ?? null,
                     gender: state.gender ?? null,
-                    race: race?.name ?? state.primaryRace,
+                    genderLock: reviewChecklist.genderLock,
+                    race: state.hybridDisplayPrefix
+                        ? `${state.hybridDisplayPrefix} ${ancestry?.name ?? race?.name ?? state.primaryRace}`
+                        : (race?.name ?? state.primaryRace),
+                    hybridType: state.hybridType ?? null,
                     ancestry: ancestry?.name ?? clan?.name ?? null,
                     demonHouse: demonHouse ? { id: demonHouse.id, name: demonHouse.name, ability: findLyrianAbility(demonHouse.abilitySlug)?.name ?? demonHouse.abilitySlug } : null,
+                    demonHouse2: demonHouse2 ? { id: demonHouse2.id, name: demonHouse2.name, ability: findLyrianAbility(demonHouse2.abilitySlug)?.name ?? demonHouse2.abilitySlug } : null,
+                    divineChosen,
                     elementalMastery: state.elementalMastery ?? null,
+                    elementalMasteries: elems.masteries,
+                    weaponProficiencies: profs.weaponProficiencies,
+                    armorProficiencies: profs.armorProficiencies,
+                    blanketWeaponProficiencies: profs.blanketWeaponProficiencies,
+                    languages: profs.languages,
                     effectiveMainStats,
                     effectiveSubStats,
                     statBonusSources,
@@ -2397,33 +3102,132 @@ export class LyrianCharacterCreationService {
 
         switch (currentStep) {
             case 'race': {
-                if (!input.primaryRace?.trim()) {
-                    throw new Error('Step 1a (race) requires primaryRace (human, demon, chimera, fae, or youkai).');
-                }
-                const race = findLyrianPrimaryRace(input.primaryRace);
-                if (!race) {
+                let hybridDef = input.hybridType
+                    ? HYBRID_RACES.find((h) => h.id === input.hybridType)
+                    : undefined;
+                if (input.hybridType && !hybridDef) {
                     throw new Error(
-                        `'${input.primaryRace}' is not a canon Lyrian primary race. Choose one of: human, demon, chimera, fae, youkai.`,
+                        `'${input.hybridType}' is not a valid hybridType. Choose one of: ${HYBRID_RACES.map((h) => h.id).join(', ')}.`,
                     );
                 }
-                const changed = state.primaryRace && state.primaryRace !== race.slug;
+
+                let resolvedRaceSlug = input.primaryRace?.trim();
+                if (!resolvedRaceSlug && hybridDef) {
+                    resolvedRaceSlug = hybridDef.primaryOptions[0].primaryRace;
+                }
+                if (!resolvedRaceSlug) {
+                    throw new Error('Step 1a (race) requires primaryRace (human, demon, chimera, fae, or youkai) or hybridType (faerie-chimera, human-chimera).');
+                }
+                const race = findLyrianPrimaryRace(resolvedRaceSlug);
+                if (!race) {
+                    throw new Error(
+                        `'${resolvedRaceSlug}' is not a canon Lyrian primary race. Choose one of: human, demon, chimera, fae, youkai.`,
+                    );
+                }
+
+                let hybridPrefix: string | undefined;
+                if (hybridDef) {
+                    const matchedOpt = hybridDef.primaryOptions.find((o) => o.primaryRace === race.slug);
+                    if (!matchedOpt) {
+                        const allowed = hybridDef.primaryOptions.map((o) => o.primaryRace).join(' or ');
+                        throw new Error(`Hybrid '${hybridDef.name}' requires primaryRace to be ${allowed}.`);
+                    }
+                    hybridPrefix = matchedOpt.displayPrefix;
+                }
+
+                const changed = (state.primaryRace && state.primaryRace !== race.slug)
+                    || state.hybridType !== hybridDef?.id;
                 state.primaryRace = race.slug;
+                state.hybridType = hybridDef?.id;
+                state.hybridDisplayPrefix = hybridPrefix;
                 if (changed) {
                     // Clear race-dependent downstream choices cleanly
                     state.ancestry = undefined;
                     state.demonHouse = undefined;
+                    state.demonHouse2 = undefined;
+                    state.demonClanPerk = undefined;
+                    state.raceWeaponProf = undefined;
+                    state.raceLanguageChoice = undefined;
                     state.humanMainStat = undefined;
                     state.humanSubStat = undefined;
                     state.elementalMastery = undefined;
+                    syncLockedBreakthroughs(state);
+                    syncFreeClassGrants(state);
                     this.revalidateDownstream(state);
+                } else {
+                    syncLockedBreakthroughs(state);
+                    syncFreeClassGrants(state);
                 }
                 nextStep = 'race_detail';
-                stepNote = `Selected Primary Race: ${race.name}. Moving to Step 1b (${race.slug === 'human' ? 'Human Versatility Bonus' : race.slug === 'demon' ? 'Demon House / Clan' : `${race.name} Ancestry`}).`;
+                stepNote = hybridDef
+                    ? `Selected Hybrid Race: ${hybridDef.name} (${race.name} primary; auto-locks ${hybridDef.btCost}-EXP breakthrough in Step 3${hybridDef.id === 'human-chimera' ? '; forfeits Human +100 Bonus EXP' : ''}). Moving to Step 1b.`
+                    : `Selected Primary Race: ${race.name}. Moving to Step 1b (${race.slug === 'human' ? 'Human Versatility Bonus' : race.slug === 'demon' ? 'Demon House / Clan' : `${race.name} Ancestry`}).`;
                 break;
             }
 
             case 'race_detail': {
-                if (state.primaryRace === 'human') {
+                if (state.hybridType === 'faerie-chimera') {
+                    const targetPool = state.primaryRace === 'fae' ? 'chimera' : 'fae';
+                    const ancestryQuery = (input.subrace ?? input.ancestry)?.trim();
+                    if (!ancestryQuery) {
+                        throw new Error(`Step 1b for Faerie-Chimera Hybrid requires a ${targetPool} ancestry.`);
+                    }
+                    const pairing = validateRaceAncestryPairing(targetPool, ancestryQuery);
+                    if (!pairing.valid) {
+                        throw new Error(pairing.reason ?? `'${ancestryQuery}' is not a valid ${targetPool} ancestry.`);
+                    }
+                    const ancestry = findLyrianAncestry(ancestryQuery);
+                    if (!ancestry) throw new Error(`Ancestry '${ancestryQuery}' not found in catalog.`);
+                    state.elementalMastery = ANCESTRY_ELEMENTAL_MAP[ancestry.slug] ?? undefined;
+                    const changed = state.ancestry && state.ancestry !== ancestry.slug;
+                    state.ancestry = ancestry.slug;
+                    syncLockedBreakthroughs(state);
+                    syncFreeClassGrants(state);
+                    if (changed) this.revalidateDownstream(state);
+                    nextStep = 'main_stats';
+                    stepNote = `Faerie-Chimera Hybrid locked in: ${state.hybridDisplayPrefix} ${ancestry.name}${state.elementalMastery ? ` (Elemental Mastery: ${prettifyLyrianToken(state.elementalMastery)})` : ''}. Moving to Step 2a (Main Stats).`;
+                } else if (state.hybridType === 'human-chimera') {
+                    const ancestryQuery = (input.subrace ?? input.ancestry)?.trim();
+                    if (!ancestryQuery) {
+                        throw new Error('Step 1b for Human-Chimera Hybrid requires a Chimera ancestry AND Human stat picks (humanMainStat, humanSubStat).');
+                    }
+                    const pairing = validateRaceAncestryPairing('chimera', ancestryQuery);
+                    if (!pairing.valid) {
+                        throw new Error(pairing.reason ?? `'${ancestryQuery}' is not a valid Chimera ancestry.`);
+                    }
+                    const ancestry = findLyrianAncestry(ancestryQuery);
+                    if (!ancestry) throw new Error(`Ancestry '${ancestryQuery}' not found in catalog.`);
+
+                    const mainPickRaw = input.humanMainStat ?? input.humanStatBonuses?.[0];
+                    const subPickRaw = input.humanSubStat ?? input.humanStatBonuses?.[1];
+                    let mainPick = mainPickRaw?.trim().toLowerCase();
+                    let subPick = subPickRaw?.trim().toLowerCase();
+                    if (mainPick && subPick && isSubStat(mainPick) && isMainStat(subPick)) {
+                        [mainPick, subPick] = [subPick, mainPick];
+                    }
+                    if (!mainPick || !isMainStat(mainPick) || !subPick || !isSubStat(subPick)) {
+                        throw new Error('Human-Chimera Hybrid still requires Human humanMainStat and humanSubStat (+1 Main & +1 Sub).');
+                    }
+                    if (input.raceWeaponProf) {
+                        const match = COMMON_WEAPON_GROUPS.find(
+                            (w) => canonProficiencyLabel(w).toLowerCase() === canonProficiencyLabel(input.raceWeaponProf!).toLowerCase(),
+                        );
+                        if (!match) {
+                            throw new Error(`'${input.raceWeaponProf}' is not a common weapon group. Options: ${COMMON_WEAPON_GROUPS.join(', ')}.`);
+                        }
+                        state.raceWeaponProf = match;
+                    }
+                    if (input.raceLanguageChoice?.trim()) state.raceLanguageChoice = input.raceLanguageChoice.trim();
+                    state.humanMainStat = mainPick;
+                    state.humanSubStat = subPick;
+                    state.ancestry = ancestry.slug;
+                    state.demonHouse = undefined;
+                    state.demonHouse2 = undefined;
+                    syncLockedBreakthroughs(state);
+                    syncFreeClassGrants(state);
+                    nextStep = 'main_stats';
+                    stepNote = `Human-Chimera Hybrid locked in: Half ${ancestry.name} (+1 ${prettifyLyrianToken(mainPick)}, +1 ${prettifyLyrianToken(subPick)}; forfeits Human +100 Bonus EXP). Moving to Step 2a (Main Stats).`;
+                } else if (state.primaryRace === 'human') {
                     const mainPickRaw = input.humanMainStat ?? input.humanStatBonuses?.[0];
                     const subPickRaw = input.humanSubStat ?? input.humanStatBonuses?.[1];
                     let mainPick = mainPickRaw?.trim().toLowerCase();
@@ -2438,31 +3242,60 @@ export class LyrianCharacterCreationService {
                             + 'AND ONE Sub Stat (fitness, cunning, reason, awareness, presence). Pass humanMainStat and humanSubStat.',
                         );
                     }
+                    if (input.raceWeaponProf) {
+                        const match = COMMON_WEAPON_GROUPS.find(
+                            (w) => canonProficiencyLabel(w).toLowerCase() === canonProficiencyLabel(input.raceWeaponProf!).toLowerCase(),
+                        );
+                        if (!match) {
+                            throw new Error(`'${input.raceWeaponProf}' is not a common weapon group. Options: ${COMMON_WEAPON_GROUPS.join(', ')}.`);
+                        }
+                        state.raceWeaponProf = match;
+                    }
+                    if (input.raceLanguageChoice?.trim()) state.raceLanguageChoice = input.raceLanguageChoice.trim();
                     state.humanMainStat = mainPick;
                     state.humanSubStat = subPick;
                     state.ancestry = undefined;
                     state.demonHouse = undefined;
+                    state.demonHouse2 = undefined;
                     nextStep = 'main_stats';
-                    stepNote = `Human Versatility locked in: +1 ${prettifyLyrianToken(mainPick)} (Main) and +1 ${prettifyLyrianToken(subPick)} (Sub), plus +100 Bonus EXP. Moving to Step 2a (Main Stats).`;
+                    stepNote = `Human Versatility locked in: +1 ${prettifyLyrianToken(mainPick)} (Main) and +1 ${prettifyLyrianToken(subPick)} (Sub), plus +100 Bonus EXP${state.raceWeaponProf ? `, weapon: ${state.raceWeaponProf}` : ''}${state.raceLanguageChoice ? `, extra language: ${state.raceLanguageChoice}` : ''}. Moving to Step 2a (Main Stats).`;
                 } else if (state.primaryRace === 'demon') {
                     const houseQuery = input.demonHouse?.trim().toLowerCase();
+                    const house2Query = input.demonHouse2?.trim().toLowerCase();
                     const clanQuery = (input.subrace ?? input.ancestry)?.trim();
-                    if (!houseQuery && !clanQuery) {
+                    if (!houseQuery && !house2Query && !clanQuery && !input.demonClanPerk && !input.raceWeaponProf) {
                         throw new Error(
-                            'Step 1b for Demon requires demonHouse (wi, lir, d, ar, lu, ni, un, vi, or none) and/or ancestry/subrace (Saboteurs, Aerial Mages, or Magical Artillery).',
+                            'Step 1b for Demon requires demonHouse (wi, lir, d, ar, lu, ni, un, vi, or none), optional demonHouse2 (auto-locks Mixed House 100 EXP), optional ancestry/subrace (Saboteurs, Aerial Mages, or Magical Artillery), and optional demonClanPerk ("weapon" | "skills").',
                         );
                     }
-                    if (houseQuery) {
-                        const normalizedHouse = houseQuery.replace(/^house\s+/i, '').replace(/['’]/g, '');
-                        const match = DEMON_HOUSES.find(
+                    const resolveHouse = (raw: string) => {
+                        const normalizedHouse = raw.replace(/^house\s+/i, '').replace(/['’]/g, '');
+                        return DEMON_HOUSES.find(
                             (h) => h.id === normalizedHouse || h.name.toLowerCase().replace(/['’]/g, '') === normalizedHouse,
                         );
+                    };
+                    if (houseQuery) {
+                        const match = resolveHouse(houseQuery);
                         if (!match) {
                             throw new Error(
                                 `'${input.demonHouse}' is not a valid Demon House. Valid houses: ${DEMON_HOUSES.map((h) => `${h.name} (${h.id})`).join(', ')}.`,
                             );
                         }
                         state.demonHouse = match.id;
+                    }
+                    if (house2Query) {
+                        const match2 = resolveHouse(house2Query);
+                        if (!match2) {
+                            throw new Error(
+                                `'${input.demonHouse2}' is not a valid Demon House. Valid houses: ${DEMON_HOUSES.map((h) => `${h.name} (${h.id})`).join(', ')}.`,
+                            );
+                        }
+                        if (match2.id === state.demonHouse) {
+                            throw new Error(`demonHouse2 must be a different house from demonHouse (${match2.name}).`);
+                        }
+                        state.demonHouse2 = match2.id;
+                    } else if (houseQuery && input.demonHouse2 === '') {
+                        state.demonHouse2 = undefined;
                     }
                     if (clanQuery) {
                         const pairing = validateRaceAncestryPairing('demon', clanQuery);
@@ -2471,10 +3304,37 @@ export class LyrianCharacterCreationService {
                         }
                         state.ancestry = pairing.clan?.slug;
                     }
+                    if (input.demonClanPerk) {
+                        if (input.demonClanPerk !== 'weapon' && input.demonClanPerk !== 'skills') {
+                            throw new Error('demonClanPerk must be "weapon" (1 common weapon group) or "skills" (+5 skill points in Step 5).');
+                        }
+                        state.demonClanPerk = input.demonClanPerk;
+                        if (input.demonClanPerk === 'skills') {
+                            state.raceWeaponProf = undefined;
+                        }
+                    }
+                    if (input.raceWeaponProf) {
+                        if (state.demonClanPerk === 'skills') {
+                            throw new Error('Demon cannot take BOTH +5 skill points AND a common weapon group — choose demonClanPerk: "weapon" instead.');
+                        }
+                        const match = COMMON_WEAPON_GROUPS.find(
+                            (w) => canonProficiencyLabel(w).toLowerCase() === canonProficiencyLabel(input.raceWeaponProf!).toLowerCase(),
+                        );
+                        if (!match) {
+                            throw new Error(`'${input.raceWeaponProf}' is not a common weapon group. Options: ${COMMON_WEAPON_GROUPS.join(', ')}.`);
+                        }
+                        state.demonClanPerk = 'weapon';
+                        state.raceWeaponProf = match;
+                    }
+                    syncLockedBreakthroughs(state);
+                    syncFreeClassGrants(state);
                     nextStep = 'main_stats';
                     const houseObj = DEMON_HOUSES.find((h) => h.id === state.demonHouse);
                     const houseAb = houseObj ? findLyrianAbility(houseObj.abilitySlug)?.name ?? houseObj.abilitySlug : null;
-                    stepNote = `Demon heritage locked in${houseObj ? ` — House ${houseObj.name} (${houseAb})` : ''}${state.ancestry ? ` / Clan: ${prettifyLyrianToken(state.ancestry)}` : ''}. Moving to Step 2a (Main Stats).`;
+                    const house2Obj = DEMON_HOUSES.find((h) => h.id === state.demonHouse2);
+                    const house2Ab = house2Obj ? findLyrianAbility(house2Obj.abilitySlug)?.name ?? house2Obj.abilitySlug : null;
+                    const freeNames = state.classes.filter((c) => c.isFreeGrant).map((c) => c.name);
+                    stepNote = `Demon heritage locked in${houseObj ? ` — House ${houseObj.name} (${houseAb})` : ''}${house2Obj ? ` + House ${house2Obj.name} (${house2Ab}; Mixed House 100-EXP BT auto-locked)` : ''}${state.ancestry ? ` / Clan: ${prettifyLyrianToken(state.ancestry)}` : ''}${state.demonClanPerk === 'skills' ? ' / Clan Perk: +5 Skill Points' : state.raceWeaponProf ? ` / Weapon: ${state.raceWeaponProf}` : ''}${freeNames.length ? ` / Free Class(es): ${freeNames.join(', ')}` : ''}. Moving to Step 2a (Main Stats).`;
                 } else {
                     const ancestryQuery = (input.subrace ?? input.ancestry)?.trim();
                     if (!ancestryQuery) {
@@ -2489,16 +3349,17 @@ export class LyrianCharacterCreationService {
                         throw new Error(`Ancestry '${ancestryQuery}' not found in catalog.`);
                     }
                     if (ancestry.slug === 'ryujin') {
+                        const allowedRyujin = hasBreakthrough(state, 'celestial-dragon--ryujin-') ? SELECTABLE_ELEMENTS : RYUJIN_ELEMENTS;
                         const elemRaw = input.elementalMastery?.trim();
                         if (!elemRaw) {
                             throw new Error(
-                                `Ryujin must choose a starting Elemental Mastery from: ${RYUJIN_ELEMENT_OPTIONS.join(', ')} (ice aliases frost). Pass elementalMastery.`,
+                                `Ryujin must choose a starting Elemental Mastery from: ${allowedRyujin.join(', ')} (ice aliases frost). Pass elementalMastery.`,
                             );
                         }
                         const elem = normalizeElement(elemRaw);
-                        if (!(RYUJIN_ELEMENT_OPTIONS as readonly string[]).includes(elem)) {
+                        if (!(allowedRyujin as readonly string[]).includes(elem)) {
                             throw new Error(
-                                `'${elemRaw}' is not a valid Ryujin starting element. Choose one of: ${RYUJIN_ELEMENT_OPTIONS.join(', ')}.`,
+                                `'${elemRaw}' is not a valid Ryujin starting element. Choose one of: ${allowedRyujin.join(', ')}.`,
                             );
                         }
                         state.elementalMastery = elem;
@@ -2507,9 +3368,12 @@ export class LyrianCharacterCreationService {
                     }
                     const changed = state.ancestry && state.ancestry !== ancestry.slug;
                     state.ancestry = ancestry.slug;
+                    syncLockedBreakthroughs(state);
+                    syncFreeClassGrants(state);
                     if (changed) this.revalidateDownstream(state);
                     nextStep = 'main_stats';
-                    stepNote = `Selected Ancestry: ${ancestry.name}${state.elementalMastery ? ` (Elemental Mastery: ${prettifyLyrianToken(state.elementalMastery)})` : ''}. Moving to Step 2a (Main Stats).`;
+                    const freeNames = state.classes.filter((c) => c.isFreeGrant).map((c) => c.name);
+                    stepNote = `Selected Ancestry: ${ancestry.name}${state.elementalMastery ? ` (Elemental Mastery: ${prettifyLyrianToken(state.elementalMastery)})` : ''}${freeNames.length ? ` — Free Starting Class: ${freeNames.join(', ')}` : ''}. Moving to Step 2a (Main Stats).`;
                 }
                 break;
             }
@@ -2565,7 +3429,13 @@ export class LyrianCharacterCreationService {
                         throw new Error(`Breakthrough '${input.removeBreakthrough}' is not currently in this draft.`);
                     }
                     const realIdx = state.breakthroughs.length - 1 - idx;
+                    if (state.breakthroughs[realIdx].locked) {
+                        throw new Error(
+                            `'${state.breakthroughs[realIdx].name}' is auto-locked by your Hybrid Race or Mixed Demon House. Use creation_back to Step 1 to change it.`,
+                        );
+                    }
                     const [removed] = state.breakthroughs.splice(realIdx, 1);
+                    if (removed.slug === 'divine-s-chosen') state.divineChosen = undefined;
                     this.revalidateDownstream(state);
                     notes.push(`Removed breakthrough: ${removed.name} (+${removed.cost} EXP refunded to draft pool).`);
                 }
@@ -2586,6 +3456,14 @@ export class LyrianCharacterCreationService {
                     if (!elig.eligible) {
                         throw new Error(`Cannot take '${bt.name}': ${elig.reason}`);
                     }
+                    const choiceMeta = validateAndNormalizeBreakthroughChoice(bt, state, input);
+                    if (bt.slug === 'celestial-dragon--ryujin-' && input.btChoice?.trim()) {
+                        const elem = normalizeElement(input.btChoice);
+                        if (!(SELECTABLE_ELEMENTS as readonly string[]).includes(elem)) {
+                            throw new Error(`Invalid Ryujin element '${input.btChoice}'. Options: ${SELECTABLE_ELEMENTS.join(', ')}.`);
+                        }
+                        state.elementalMastery = elem;
+                    }
                     const cost = nextBreakthroughCost(state, bt);
                     const budgets = computeDraftBudgets(state);
                     const maxSpendable = budgets.breakthroughPoolRemaining + Math.max(0, budgets.humanBonusExpTotal - budgets.humanBonusSpentOnBreakthroughs);
@@ -2594,8 +3472,26 @@ export class LyrianCharacterCreationService {
                             `Not enough creation breakthrough EXP for '${bt.name}' (costs ${cost} EXP; only ${maxSpendable} EXP available in Step 3).`,
                         );
                     }
-                    state.breakthroughs.push({ slug: bt.slug, name: bt.name, cost, pool: 'creation' });
-                    notes.push(`Added breakthrough: ${bt.name} (${cost} EXP).`);
+                    state.breakthroughs.push({
+                        slug: bt.slug,
+                        name: bt.name,
+                        cost,
+                        pool: 'creation',
+                        ...choiceMeta,
+                    });
+                    if (bt.slug === 'divine-s-chosen' && choiceMeta.choice) {
+                        state.divineChosen = choiceMeta.choice;
+                    }
+                    const pickedNote = choiceMeta.statChoice && choiceMeta.subStatChoice
+                        ? ` [${prettifyLyrianToken(choiceMeta.statChoice)} +1, ${prettifyLyrianToken(choiceMeta.subStatChoice)} +1]`
+                        : choiceMeta.statChoice
+                            ? ` [${prettifyLyrianToken(choiceMeta.statChoice)} +1]`
+                            : choiceMeta.subStatChoice
+                                ? ` [${prettifyLyrianToken(choiceMeta.subStatChoice)} +1]`
+                                : choiceMeta.choice
+                                    ? ` [${choiceMeta.choice}]`
+                                    : '';
+                    notes.push(`Added breakthrough: ${bt.name}${pickedNote} (${cost} EXP).`);
                 }
                 if (input.confirmStep === true) {
                     const postBudgets = computeDraftBudgets(state);
@@ -2622,6 +3518,11 @@ export class LyrianCharacterCreationService {
                         (c) => c.slug === slug || normalizedLookup(c.name) === normalizedLookup(input.removeClass!),
                     );
                     if (idx === -1) throw new Error(`Class '${input.removeClass}' is not currently in this draft.`);
+                    if (state.classes[idx].isFreeGrant) {
+                        throw new Error(
+                            `'${state.classes[idx].name}' is granted FREE by ${state.classes[idx].grantSource ?? 'your race/house'} and cannot be removed. Use creation_back to Step 1 to change your race/house.`,
+                        );
+                    }
                     const [removed] = state.classes.splice(idx, 1);
                     notes.push(`Removed class: ${removed.name}.`);
                 }
@@ -2645,8 +3546,10 @@ export class LyrianCharacterCreationService {
                     if (state.classes.some((c) => c.slug === klass.slug)) {
                         throw new Error(`Class '${klass.name}' is already unlocked in this draft. Use advanceClass to learn internal levels 1-7.`);
                     }
+                    const discount = getClassUnlockDiscount(state, klass.slug);
+                    const waivesReqs = Boolean(discount?.waivesRequirements);
                     const reqCheck = evaluateClassRequirements(klass.requirements, buildRequirementContextFromDraft(state));
-                    if (!reqCheck.met && !input.overrideRequirements) {
+                    if (!reqCheck.met && !input.overrideRequirements && !waivesReqs) {
                         const unmet = reqCheck.clauses.filter((c) => c.satisfied === false).map((c) => c.text).join('; ');
                         throw new Error(`Requirements not met for '${klass.name}': ${unmet || klass.requirements}`);
                     }
@@ -2656,7 +3559,9 @@ export class LyrianCharacterCreationService {
                         throw new Error(`targetLevel must be between 0 and ${ladderLen} for '${klass.name}'.`);
                     }
                     const { heartChoice, soulChoice } = this.validateClassLadderPicks(klass, targetLevel, input.heartChoice, input.soulChoice);
-                    const totalCost = klass.tier * EXP_PER_CLASS_TIER + targetLevel * LYRIAN_CLASS_STEP_EXP_COST;
+                    const expDiscount = discount?.expDiscount ?? 0;
+                    const unlockCost = Math.max(0, klass.tier * EXP_PER_CLASS_TIER - expDiscount);
+                    const totalCost = unlockCost + targetLevel * LYRIAN_CLASS_STEP_EXP_COST;
                     const budgets = computeDraftBudgets(state);
                     if (budgets.ipRemaining < 1) {
                         throw new Error(`No Interlude Points remaining (${budgets.ipTotal}/${budgets.ipTotal} spent). Remove a class or interlude action first.`);
@@ -2666,6 +3571,16 @@ export class LyrianCharacterCreationService {
                             `Not enough Class EXP to unlock '${klass.name}' at internal level ${targetLevel} (costs ${totalCost} EXP; ${budgets.classExpRemaining} EXP remaining).`,
                         );
                     }
+                    const normalizedProfPicks = input.proficiencyPicks
+                        ? this.validateClassProficiencyPicks(klass.slug, klass.name, input.proficiencyPicks)
+                        : undefined;
+                    const normalizedHeartProf = input.heartProfPick
+                        ? this.validateClassHeartProfPick(klass.slug, klass.name, input.heartProfPick)
+                        : undefined;
+                    const normalizedElemPicks = input.elementalPicks
+                        ? this.validateClassElementalPicks(klass.slug, klass.name, input.elementalPicks)
+                        : undefined;
+
                     state.classes.push({
                         slug: klass.slug,
                         name: klass.name,
@@ -2674,9 +3589,15 @@ export class LyrianCharacterCreationService {
                         heartChoice,
                         soulChoice,
                         skillChoice: input.skillChoice ?? (targetLevel >= 2 ? 'allocated_in_skills_step' : undefined),
-                        overrideRequirements: input.overrideRequirements || undefined,
+                        proficiencyPicks: normalizedProfPicks,
+                        heartProfPick: normalizedHeartProf,
+                        elementalPicks: normalizedElemPicks,
+                        expDiscount: expDiscount || undefined,
+                        overrideRequirements: input.overrideRequirements || waivesReqs || undefined,
                     });
-                    notes.push(`Unlocked ${klass.name} (Tier ${klass.tier}, internal level ${targetLevel}/${ladderLen}; ${totalCost} EXP, 1 IP).`);
+                    notes.push(
+                        `Unlocked ${klass.name} (Tier ${klass.tier}, internal level ${targetLevel}/${ladderLen}; ${totalCost} EXP${expDiscount ? ` [${discount!.sourceLabel}: -${expDiscount} EXP]` : ''}, 1 IP).`,
+                    );
                 }
 
                 if (input.advanceClass) {
@@ -2687,12 +3608,14 @@ export class LyrianCharacterCreationService {
                         throw new Error(`Class '${klass.name}' is not unlocked yet — pass unlockClass: '${klass.slug}' first.`);
                     }
                     const ladderLen = lyrianClassLadderLength(klass);
+                    const minLevel = entry.isFreeGrant ? (entry.freeLevel ?? 0) : 0;
                     const desiredLevel = input.targetLevel ?? (entry.targetLevel + 1);
-                    if (desiredLevel < 0 || desiredLevel > ladderLen) {
-                        throw new Error(`targetLevel must be between 0 and ${ladderLen} for '${klass.name}'.`);
+                    if (desiredLevel < minLevel || desiredLevel > ladderLen) {
+                        throw new Error(`targetLevel must be between ${minLevel} and ${ladderLen} for '${klass.name}'${entry.isFreeGrant ? ` (${entry.grantSource} grants level ${minLevel} free)` : ''}.`);
                     }
-                    const deltaLevels = desiredLevel - entry.targetLevel;
-                    const deltaExp = deltaLevels * LYRIAN_CLASS_STEP_EXP_COST;
+                    const paidBefore = Math.max(0, entry.targetLevel - (entry.isFreeGrant ? (entry.freeLevel ?? 0) : 0));
+                    const paidAfter = Math.max(0, desiredLevel - (entry.isFreeGrant ? (entry.freeLevel ?? 0) : 0));
+                    const deltaExp = (paidAfter - paidBefore) * LYRIAN_CLASS_STEP_EXP_COST;
                     const budgets = computeDraftBudgets(state);
                     if (deltaExp > budgets.classExpRemaining) {
                         throw new Error(
@@ -2708,6 +3631,15 @@ export class LyrianCharacterCreationService {
                     entry.targetLevel = desiredLevel;
                     entry.heartChoice = heartChoice;
                     entry.soulChoice = soulChoice;
+                    if (input.proficiencyPicks) {
+                        entry.proficiencyPicks = this.validateClassProficiencyPicks(klass.slug, klass.name, input.proficiencyPicks);
+                    }
+                    if (input.heartProfPick) {
+                        entry.heartProfPick = this.validateClassHeartProfPick(klass.slug, klass.name, input.heartProfPick);
+                    }
+                    if (input.elementalPicks) {
+                        entry.elementalPicks = this.validateClassElementalPicks(klass.slug, klass.name, input.elementalPicks);
+                    }
                     if (input.skillChoice !== undefined) {
                         entry.skillChoice = input.skillChoice;
                     } else if (desiredLevel >= 2 && entry.skillChoice === undefined) {
@@ -2764,6 +3696,7 @@ export class LyrianCharacterCreationService {
                     if (!elig.eligible) {
                         throw new Error(`Cannot take '${bt.name}': ${elig.reason}`);
                     }
+                    const choiceMeta = validateAndNormalizeBreakthroughChoice(bt, state, input);
                     const cost = nextBreakthroughCost(state, bt);
                     const budgets = computeDraftBudgets(state);
                     if (cost > budgets.classExpRemaining) {
@@ -2771,7 +3704,16 @@ export class LyrianCharacterCreationService {
                             `Not enough Step-4 real EXP to buy '${bt.name}' (costs ${cost} EXP; ${budgets.classExpRemaining} EXP remaining).`,
                         );
                     }
-                    state.breakthroughs.push({ slug: bt.slug, name: bt.name, cost, pool: 'exp' });
+                    state.breakthroughs.push({
+                        slug: bt.slug,
+                        name: bt.name,
+                        cost,
+                        pool: 'exp',
+                        ...choiceMeta,
+                    });
+                    if (bt.slug === 'divine-s-chosen' && choiceMeta.choice) {
+                        state.divineChosen = choiceMeta.choice;
+                    }
                     notes.push(`Bought extra breakthrough with real EXP: ${bt.name} (${cost} EXP, 0 IP, +${cost} Spirit Core).`);
                 }
 
@@ -2880,16 +3822,42 @@ export class LyrianCharacterCreationService {
                     }
                     const quantity = input.quantity ?? 1;
                     if (quantity < 1) throw new Error('quantity must be at least 1.');
-                    const unitCost = item.cost ?? 0;
+                    const baseCost = item.cost ?? 0;
+                    const itemMetaForMods = {
+                        slug: item.slug,
+                        name: item.name,
+                        type: item.type,
+                        subType: item.subType,
+                        cost: item.cost,
+                        craftingType: item.craftingType,
+                    };
+                    let appliedMod: EquipmentModOption | undefined;
+                    if (input.modId?.trim()) {
+                        appliedMod = findMaterialModForItem(itemMetaForMods, input.modId);
+                        if (!appliedMod) {
+                            const available = getMaterialModsForItem(itemMetaForMods).map((m) => `${m.id} (+${m.cost}c)`);
+                            throw new Error(
+                                available.length > 0
+                                    ? `Invalid modId '${input.modId}' for '${item.name}'. Valid mods: ${available.slice(0, 12).join(', ')}${available.length > 12 ? ` (+${available.length - 12} more)` : ''}.`
+                                    : `'${item.name}' (${item.type}/${item.subType}) does not support material mods.`,
+                            );
+                        }
+                    }
+                    const unitCost = appliedMod
+                        ? (appliedMod.kind === 'artifice_parts' ? appliedMod.cost : baseCost + appliedMod.cost)
+                        : baseCost;
                     const totalCost = unitCost * quantity;
                     const budgets = computeDraftBudgets(state);
                     if (totalCost > budgets.climRemaining) {
                         throw new Error(
-                            `Not enough Clim for ${quantity}x '${item.name}' (costs ${totalCost} Clim; ${budgets.climRemaining} Clim remaining).`,
+                            `Not enough Clim for ${quantity}x '${item.name}${appliedMod ? ` (${appliedMod.name})` : ''}' (costs ${totalCost} Clim; ${budgets.climRemaining} Clim remaining).`,
                         );
                     }
                     const engineItem = toEngineLyrianItem(item);
-                    const burden = resolveLyrianBurden(engineItem);
+                    const baseBurden = resolveLyrianBurden(engineItem);
+                    const burden = appliedMod?.burdenDelta
+                        ? Math.max(1, baseBurden + appliedMod.burdenDelta)
+                        : baseBurden;
                     const kit = isLyrianKit(engineItem);
                     const material = isLyrianMaterial(engineItem);
                     const targetZone: LyrianStorageZone = input.storageZone
@@ -2906,8 +3874,10 @@ export class LyrianCharacterCreationService {
                         ? (input.equipped ?? (engineItem.type === 'weapon' || engineItem.type === 'armor'))
                         : false;
 
-                    // One row per item slug to match SQLite inventory_items (character_id, item_id) PK.
-                    const existing = state.equipment.find((e) => e.slug === item.slug);
+                    // Distinct slug when modded so modded + plain copies coexist in SQLite inventory_items PK.
+                    const entrySlug = appliedMod ? `${item.slug}--mod-${appliedMod.id}` : item.slug;
+                    const entryName = appliedMod ? `${item.name} (${appliedMod.name})` : item.name;
+                    const existing = state.equipment.find((e) => e.slug === entrySlug);
                     const nextQty = (existing?.quantity ?? 0) + quantity;
                     if (material && nextQty > LYRIAN_MATERIAL_STACK_CAP) {
                         throw new Error(
@@ -2927,9 +3897,10 @@ export class LyrianCharacterCreationService {
                     } else {
                         state.equipment.push({
                             sourceKey: item.slug,
-                            slug: item.slug,
-                            name: item.name,
+                            slug: entrySlug,
+                            name: entryName,
                             unitCost,
+                            baseCost,
                             quantity,
                             burden,
                             equipped,
@@ -2938,10 +3909,20 @@ export class LyrianCharacterCreationService {
                             isMaterial: material || undefined,
                             type: item.type,
                             subType: item.subType,
+                            ...(appliedMod ? {
+                                modId: appliedMod.id,
+                                modName: appliedMod.name,
+                                modEffect: appliedMod.effect,
+                                modBonus: appliedMod.bonus,
+                                modDamageType: appliedMod.damageType,
+                                modElement: appliedMod.element,
+                                modDr: appliedMod.dr,
+                                modCSlots: appliedMod.cSlots,
+                            } : {}),
                         });
                     }
                     notes.push(
-                        `Added ${quantity}x ${item.name} to '${targetZone}' (${totalCost} Clim; unit burden ${burden}${targetZone === 'combat' ? `, +${burden * quantity} Combat Burden` : ', 0 Combat Burden while stored'}).`,
+                        `Added ${quantity}x ${entryName} to '${targetZone}' (${totalCost} Clim; unit burden ${burden}${targetZone === 'combat' ? `, +${burden * quantity} Combat Burden` : ', 0 Combat Burden while stored'}).`,
                     );
                 }
                 if (input.moveItem) {
@@ -2950,8 +3931,58 @@ export class LyrianCharacterCreationService {
                         (e) => e.slug === queryNorm || normalizedLookup(e.name) === queryNorm || normalizedLookup(e.sourceKey) === queryNorm,
                     );
                     if (!entry) throw new Error(`Item '${input.moveItem}' is not in the equipment cart.`);
-                    if (input.storageZone === undefined && input.equipped === undefined) {
-                        throw new Error('moveItem requires storageZone ("combat"|"pack"|"mount"|"airship") and/or equipped (true|false).');
+                    if (input.storageZone === undefined && input.equipped === undefined && input.modId === undefined) {
+                        throw new Error('moveItem requires storageZone ("combat"|"pack"|"mount"|"airship"), equipped (true|false), and/or modId.');
+                    }
+                    if (input.modId !== undefined) {
+                        const baseItem = findLyrianItem(entry.sourceKey);
+                        if (!baseItem) throw new Error(`Base catalog item '${entry.sourceKey}' not found.`);
+                        const baseCost = entry.baseCost ?? baseItem.cost ?? 0;
+                        const engineItem = toEngineLyrianItem(baseItem);
+                        const baseBurden = resolveLyrianBurden(engineItem);
+                        if (!input.modId.trim() || input.modId.trim().toLowerCase() === 'none') {
+                            entry.slug = baseItem.slug;
+                            entry.name = baseItem.name;
+                            entry.unitCost = baseCost;
+                            entry.burden = baseBurden;
+                            entry.modId = undefined;
+                            entry.modName = undefined;
+                            entry.modEffect = undefined;
+                            entry.modBonus = undefined;
+                            entry.modDamageType = undefined;
+                            entry.modElement = undefined;
+                            entry.modDr = undefined;
+                            entry.modCSlots = undefined;
+                        } else {
+                            const mod = findMaterialModForItem({
+                                slug: baseItem.slug,
+                                name: baseItem.name,
+                                type: baseItem.type,
+                                subType: baseItem.subType,
+                                cost: baseItem.cost,
+                                craftingType: baseItem.craftingType,
+                            }, input.modId);
+                            if (!mod) throw new Error(`Invalid modId '${input.modId}' for '${baseItem.name}'.`);
+                            const newUnitCost = mod.kind === 'artifice_parts' ? mod.cost : baseCost + mod.cost;
+                            const costDelta = (newUnitCost - entry.unitCost) * entry.quantity;
+                            const budgets = computeDraftBudgets(state);
+                            if (costDelta > budgets.climRemaining) {
+                                throw new Error(`Not enough Clim to apply '${mod.name}' (needs +${costDelta} Clim; ${budgets.climRemaining} Clim remaining).`);
+                            }
+                            entry.slug = `${baseItem.slug}--mod-${mod.id}`;
+                            entry.name = `${baseItem.name} (${mod.name})`;
+                            entry.unitCost = newUnitCost;
+                            entry.baseCost = baseCost;
+                            entry.burden = mod.burdenDelta ? Math.max(1, baseBurden + mod.burdenDelta) : baseBurden;
+                            entry.modId = mod.id;
+                            entry.modName = mod.name;
+                            entry.modEffect = mod.effect;
+                            entry.modBonus = mod.bonus;
+                            entry.modDamageType = mod.damageType;
+                            entry.modElement = mod.element;
+                            entry.modDr = mod.dr;
+                            entry.modCSlots = mod.cSlots;
+                        }
                     }
                     const nextZone = input.storageZone ? normalizeLyrianStorageZone(input.storageZone) : entry.storageZone;
                     if (nextZone !== 'combat' && input.equipped === true) {
@@ -2994,7 +4025,17 @@ export class LyrianCharacterCreationService {
                 }
                 if (input.background !== undefined) { state.background = input.background; updatedFields.push('background'); }
                 if (input.alignment !== undefined) { state.alignment = input.alignment; updatedFields.push('alignment'); }
-                if (input.gender !== undefined) { state.gender = input.gender; updatedFields.push('gender'); }
+                if (input.gender !== undefined) {
+                    const genderLock = getCanonGenderLock({
+                        ancestry: state.ancestry,
+                        breakthroughSlugs: state.breakthroughs.map((b) => b.slug),
+                    });
+                    if (genderLock && input.gender.trim().toLowerCase() !== genderLock.lockedGender.toLowerCase()) {
+                        throw new Error(`Canon gender lock: ${genderLock.reason} Set gender to "${genderLock.lockedGender}".`);
+                    }
+                    state.gender = input.gender;
+                    updatedFields.push('gender');
+                }
                 if (input.ownerDiscordId !== undefined) { state.ownerDiscordId = input.ownerDiscordId; updatedFields.push('ownerDiscordId'); }
                 if (input.ownerDiscordName !== undefined) { state.ownerDiscordName = input.ownerDiscordName; updatedFields.push('ownerDiscordName'); }
                 if (input.tokenImageUrl !== undefined) { state.tokenImageUrl = input.tokenImageUrl; updatedFields.push('tokenImageUrl'); }
@@ -3106,11 +4147,22 @@ export class LyrianCharacterCreationService {
         if (!state.primaryRace || !state.baseMainStats || !state.baseSubStats) {
             throw new Error('Draft is missing required race or stat choices — cannot commit.');
         }
+        const genderLock = getCanonGenderLock({
+            ancestry: state.ancestry,
+            breakthroughSlugs: state.breakthroughs.map((b) => b.slug),
+        });
+        if (genderLock && state.gender && state.gender.trim().toLowerCase() !== genderLock.lockedGender.toLowerCase()) {
+            throw new Error(`Cannot commit — canon gender lock violated: ${genderLock.reason} (currently "${state.gender}").`);
+        }
 
         const race = findLyrianPrimaryRace(state.primaryRace);
         if (!race) throw new Error(`Unknown primary race '${state.primaryRace}'.`);
         const ancestry = state.ancestry ? findLyrianAncestry(state.ancestry) : undefined;
         const clan = state.ancestry ? findLyrianClan(race, state.ancestry) : undefined;
+        const profs = collectProficienciesAndLanguages(state);
+        const elems = collectElementalMasteries(state);
+        const kaPassives = getClassKeyAbilityPassiveTotals(state);
+        const reviewChecklist = buildReviewChecklist(state, computeDraftBudgets(state));
 
         // Compute creation-time base + racial/ancestry stats BEFORE class Heart/Soul steps
         // (class Heart/Soul steps are applied live by LyrianProgressionService.unlockClassAbility below).
@@ -3158,19 +4210,30 @@ export class LyrianCharacterCreationService {
         const characterId = randomUUID();
         const demonHouseObj = state.demonHouse ? DEMON_HOUSES.find((h) => h.id === state.demonHouse) : undefined;
         const demonHouseAb = demonHouseObj ? findLyrianAbility(demonHouseObj.abilitySlug) : undefined;
+        const demonHouse2Obj = state.demonHouse2 ? DEMON_HOUSES.find((h) => h.id === state.demonHouse2) : undefined;
+        const demonHouse2Ab = demonHouse2Obj ? findLyrianAbility(demonHouse2Obj.abilitySlug) : undefined;
 
         const backgroundParts: string[] = [];
         if (state.background?.trim()) backgroundParts.push(state.background.trim());
         if (demonHouseObj) backgroundParts.push(`Demon House ${demonHouseObj.name}${demonHouseAb ? ` (${demonHouseAb.name})` : ''}`);
+        if (demonHouse2Obj) backgroundParts.push(`Mixed House ${demonHouse2Obj.name}${demonHouse2Ab ? ` (${demonHouse2Ab.name})` : ''}`);
+        const divineChosen = resolveDivineChoice(state);
+        if (divineChosen) backgroundParts.push(`Divine: ${divineChosen}`);
         if (state.gender?.trim()) backgroundParts.push(`Gender: ${state.gender.trim()}`);
 
         const primaryClassName = state.classes[0]?.name ?? 'Adventurer';
+        const raceDisplay = state.hybridDisplayPrefix
+            ? `${state.hybridDisplayPrefix} ${ancestry?.name ?? race.name}`
+            : race.name;
+        const initialKnownSpells: string[] = [];
+        if (demonHouseAb) initialKnownSpells.push(demonHouseAb.name);
+        if (demonHouse2Ab && !initialKnownSpells.includes(demonHouse2Ab.name)) initialKnownSpells.push(demonHouse2Ab.name);
 
         // 1. Insert the Character row (one writer: CharacterRepository)
         const characterRecord: Record<string, unknown> = {
             id: characterId,
             name: finalName,
-            race: race.name,
+            race: raceDisplay,
             background: backgroundParts.length > 0 ? backgroundParts.join(' · ') : undefined,
             alignment: state.alignment,
             characterClass: primaryClassName,
@@ -3196,12 +4259,14 @@ export class LyrianCharacterCreationService {
             burdenLimit: budgets.burdenLimit,
             skills: {},
             expertises: [],
-            elementalMasteries: state.elementalMastery ? [state.elementalMastery] : [],
-            languages: [...race.proficiencies],
+            elementalMasteries: elems.masteries,
+            weaponProficiencies: profs.weaponProficiencies,
+            armorProficiencies: profs.armorProficiencies,
+            languages: profs.languages,
             resistances: [],
             vulnerabilities: [],
             immunities: [],
-            knownSpells: demonHouseAb ? [demonHouseAb.name] : [],
+            knownSpells: initialKnownSpells,
             preparedSpells: [],
             cantripsKnown: [],
             ownerDiscordId: state.ownerDiscordId ?? null,
@@ -3249,11 +4314,24 @@ export class LyrianCharacterCreationService {
         //    free creation pool EXP is discarded before Step 4 real-EXP purchases!
         const finalized = this.progression.finalizeCreation(characterId);
 
-        // 4a. Replay Step 4 Classes & Internal Ladder Steps 1..7
-        const classesApplied: Array<{ slug: string; name: string; tier: number; targetLevel: number; mastered: boolean; netExpSpent: number }> = [];
+        // 4a. Replay Step 4 Classes & Internal Ladder Steps 1..7 (free grants = 0 EXP/IP/SC; discounts subtract from unlock)
+        const classesApplied: Array<{
+            slug: string;
+            name: string;
+            tier: number;
+            targetLevel: number;
+            mastered: boolean;
+            netExpSpent: number;
+            isFreeGrant?: boolean;
+            grantSource?: string;
+        }> = [];
         for (const cls of state.classes) {
+            const isFree = cls.isFreeGrant === true;
+            const freeLevel = isFree ? (cls.freeLevel ?? 0) : -1;
             const unlockRes = this.progression.unlockClass(characterId, cls.slug, {
-                overrideRequirements: cls.overrideRequirements,
+                overrideRequirements: isFree || cls.overrideRequirements,
+                freeGrant: isFree || undefined,
+                expDiscount: !isFree ? cls.expDiscount : undefined,
             });
             let netExpSpent = unlockRes.costs.expNet;
             let mastered = false;
@@ -3262,6 +4340,7 @@ export class LyrianCharacterCreationService {
                     skillChoice: cls.skillChoice ?? 'allocated_in_skills_step',
                     heartChoice: cls.heartChoice,
                     soulChoice: cls.soulChoice,
+                    freeStep: step <= freeLevel || undefined,
                 });
                 netExpSpent += stepRes.costs.expNet;
                 mastered = stepRes.mastered;
@@ -3273,6 +4352,7 @@ export class LyrianCharacterCreationService {
                 targetLevel: cls.targetLevel,
                 mastered,
                 netExpSpent,
+                ...(isFree ? { isFreeGrant: true, grantSource: cls.grantSource } : {}),
             });
         }
 
@@ -3314,18 +4394,56 @@ export class LyrianCharacterCreationService {
         let totalItemCost = 0;
         for (const eq of state.equipment) {
             const mat = materializeLyrianItem(this.itemRepo, eq.sourceKey);
+            let persistedItem = mat.item;
+            if (eq.modId) {
+                // Distinct item id so modded items NEVER overwrite the shared base catalog template row.
+                const modItemId = `${mat.item.id}--mod-${eq.modId}`;
+                const existingModItem = this.itemRepo.findById(modItemId);
+                if (!existingModItem) {
+                    const modProps: Record<string, unknown> = {
+                        ...((mat.item.properties ?? {}) as Record<string, unknown>),
+                        burden: eq.burden,
+                        mod: {
+                            id: eq.modId,
+                            name: eq.modName,
+                            effect: eq.modEffect,
+                            bonus: eq.modBonus,
+                            damageType: eq.modDamageType,
+                            element: eq.modElement,
+                            dr: eq.modDr,
+                            cSlots: eq.modCSlots,
+                        },
+                        baseItemId: mat.item.id,
+                    };
+                    const modItemRecord = {
+                        ...mat.item,
+                        id: modItemId,
+                        name: eq.name,
+                        value: eq.unitCost,
+                        weight: eq.burden,
+                        description: eq.modEffect ? `${mat.item.description ?? ''}\n\n[Material Mod: ${eq.modName}] ${eq.modEffect}`.trim() : mat.item.description,
+                        properties: modProps,
+                        createdAt: now,
+                        updatedAt: now,
+                    };
+                    this.itemRepo.create(modItemRecord);
+                    persistedItem = modItemRecord;
+                } else {
+                    persistedItem = existingModItem;
+                }
+            }
             const zone = normalizeLyrianStorageZone(eq.storageZone);
             const isEquipped = zone === 'combat' && eq.equipped;
             const slot = isEquipped
-                ? (/shield/i.test(mat.item.name)
+                ? (/shield/i.test(persistedItem.name)
                     ? 'off_hand'
-                    : mat.item.type === 'armor'
+                    : persistedItem.type === 'armor'
                         ? 'armor'
-                        : mat.item.type === 'weapon'
+                        : persistedItem.type === 'weapon'
                             ? 'main_hand'
                             : 'equipped')
                 : undefined;
-            this.inventoryRepo.setEntry(characterId, mat.item.id, {
+            this.inventoryRepo.setEntry(characterId, persistedItem.id, {
                 quantity: eq.quantity,
                 equipped: isEquipped,
                 slot,
@@ -3334,8 +4452,8 @@ export class LyrianCharacterCreationService {
             const cost = eq.unitCost * eq.quantity;
             totalItemCost += cost;
             itemsGranted.push({
-                itemId: mat.item.id,
-                name: mat.item.name,
+                itemId: persistedItem.id,
+                name: persistedItem.name,
                 quantity: eq.quantity,
                 equipped: isEquipped,
                 storageZone: zone,
@@ -3343,19 +4461,34 @@ export class LyrianCharacterCreationService {
             });
         }
 
-        // Apply Wide Circuits mana bonus & deduct Clim spent on equipment
+        // Apply Wide Circuits + Class KA HP/Mana passives (Fighter +5 HP, Arcanist +2 Mana) & deduct Clim
         const preFinalChar = this.characterRepo.findById(characterId)!;
         const wideCircuitsBonus = countBreakthroughsMatching(state, (slug) => slug.startsWith('wide-circuits'));
+        const manaBonus = wideCircuitsBonus + kaPassives.mana;
         const finalClim = Math.max(0, (preFinalChar.clim ?? 0) - totalItemCost);
         const postPatch: Partial<Character> = {
             clim: finalClim,
             currency: { clim: finalClim },
+            weaponProficiencies: profs.weaponProficiencies,
+            armorProficiencies: profs.armorProficiencies,
+            languages: profs.languages,
+            elementalMasteries: elems.masteries,
         };
-        if (wideCircuitsBonus > 0) {
-            const nextMaxMana = (preFinalChar.maxMana ?? 0) + wideCircuitsBonus;
+        if (kaPassives.hp > 0) {
+            const nextMaxHp = (preFinalChar.maxHp ?? 0) + kaPassives.hp;
+            postPatch.maxHp = nextMaxHp;
+            postPatch.hp = nextMaxHp;
+        }
+        if (manaBonus > 0) {
+            const nextMaxMana = (preFinalChar.maxMana ?? 0) + manaBonus;
             postPatch.maxMana = nextMaxMana;
             postPatch.mana = nextMaxMana;
         }
+        // Re-ensure Demon House ability/abilities stay present after progression replay
+        const mergedSpells = new Set<string>(preFinalChar.knownSpells ?? []);
+        for (const sp of initialKnownSpells) mergedSpells.add(sp);
+        postPatch.knownSpells = [...mergedSpells];
+
         const finalCharacter = this.characterRepo.update(characterId, postPatch);
         if (!finalCharacter) throw new Error(`Failed to finalize character ${characterId}`);
 
@@ -3387,7 +4520,8 @@ export class LyrianCharacterCreationService {
             itemsGranted,
             burdenSummary: budgets.burdenSummary,
             interludeActions: state.interludeActions,
-            message: `Finalized and created Lyrian character "${finalCharacter.name}" (${race.name}${ancestry ? ` / ${ancestry.name}` : clan ? ` / ${clan.name}` : ''}) — Spirit Core ${finalSpiritCore} (Astra Resistance ${spiritCoreBreakdown.astraResistance}), ${finalCharacter.exp ?? 0} EXP remaining, ${finalCharacter.clim ?? 0} Clim remaining.`,
+            reviewChecklist,
+            message: `Finalized and created Lyrian character "${finalCharacter.name}" (${raceDisplay}${ancestry ? ` / ${ancestry.name}` : clan ? ` / ${clan.name}` : ''}) — Spirit Core ${finalSpiritCore} (Astra Resistance ${spiritCoreBreakdown.astraResistance}), ${finalCharacter.exp ?? 0} EXP remaining, ${finalCharacter.clim ?? 0} Clim remaining.`,
         };
     }
 
@@ -3474,18 +4608,69 @@ export class LyrianCharacterCreationService {
         return { heartChoice: resolvedHeart, soulChoice: resolvedSoul };
     }
 
+    private validateClassProficiencyPicks(slug: string, name: string, picks: string[]): string[] {
+        const spec = CLASS_KA_PROFICIENCIES[slug];
+        if (!spec?.picks || spec.picks.length === 0) {
+            return picks.map((p) => canonProficiencyLabel(p));
+        }
+        if (picks.length > spec.picks.length) {
+            throw new Error(`'${name}' accepts at most ${spec.picks.length} proficiency pick(s), got ${picks.length}.`);
+        }
+        return picks.map((raw, i) => {
+            const slot = spec.picks![i];
+            const canon = canonProficiencyLabel(raw);
+            const match = slot.options.find((opt) => canonProficiencyLabel(opt).toLowerCase() === canon.toLowerCase());
+            if (!match) {
+                throw new Error(
+                    `Invalid proficiency pick '${raw}' for '${name}' slot ${i + 1} (${slot.label}). Valid options: ${slot.options.join(', ')}.`,
+                );
+            }
+            return match;
+        });
+    }
+
+    private validateClassHeartProfPick(slug: string, name: string, pick: string): string {
+        const spec = CLASS_KA_PROFICIENCIES[slug]?.heartPick;
+        if (!spec) return canonProficiencyLabel(pick);
+        const canon = canonProficiencyLabel(pick);
+        const match = spec.options.find((opt) => canonProficiencyLabel(opt).toLowerCase() === canon.toLowerCase());
+        if (!match) {
+            throw new Error(`Invalid heartProfPick '${pick}' for '${name}'. Valid options: ${spec.options.join(', ')}.`);
+        }
+        return match;
+    }
+
+    private validateClassElementalPicks(slug: string, name: string, picks: string[]): string[] {
+        if (slug !== 'sorcerer') {
+            return picks.map((p) => normalizeElement(p));
+        }
+        if (picks.length > 1) {
+            throw new Error(`'${name}' grants 1 elemental mastery pick at Mastered (Arcane is already fixed).`);
+        }
+        return picks.map((p) => {
+            const elem = normalizeElement(p);
+            if (!(SELECTABLE_ELEMENTS as readonly string[]).includes(elem) && elem !== 'arcane') {
+                throw new Error(`Invalid elemental pick '${p}' for '${name}'. Options: ${SELECTABLE_ELEMENTS.join(', ')}.`);
+            }
+            return elem;
+        });
+    }
+
     /** Remove downstream breakthroughs/classes that became ineligible after an earlier edit. */
     private revalidateDownstream(state: LyrianCreationDraftState): void {
+        syncLockedBreakthroughs(state);
         state.breakthroughs = state.breakthroughs.filter((b) => {
+            if (b.locked) return true;
             const rec = findLyrianBreakthrough(b.slug);
             return rec ? checkBreakthroughEligibility(rec, state).eligible : true;
         });
+        syncFreeClassGrants(state);
         // Re-check class requirements in order
         const keptClasses: DraftClassEntry[] = [];
         for (const cls of state.classes) {
             const klass = findLyrianClass(cls.slug);
             if (!klass) continue;
-            if (cls.overrideRequirements) {
+            if (cls.isFreeGrant || cls.overrideRequirements) {
                 keptClasses.push(cls);
                 continue;
             }
@@ -3520,6 +4705,9 @@ export class LyrianCharacterCreationService {
             status: idx < completedIdx ? 'completed' : idx === completedIdx ? 'current' : 'locked',
         }));
 
+        const profs = collectProficienciesAndLanguages(state);
+        const elems = collectElementalMasteries(state);
+
         return {
             success: true,
             actionType: opts.actionType,
@@ -3536,11 +4724,19 @@ export class LyrianCharacterCreationService {
             draftSummary: {
                 name: state.name ?? state.workingName ?? null,
                 primaryRace: state.primaryRace ?? null,
+                hybridType: state.hybridType ?? null,
                 ancestry: state.ancestry ?? null,
                 demonHouse: state.demonHouse ?? null,
+                demonHouse2: state.demonHouse2 ?? null,
+                demonClanPerk: state.demonClanPerk ?? null,
                 humanMainStat: state.humanMainStat ?? null,
                 humanSubStat: state.humanSubStat ?? null,
+                divineChosen: resolveDivineChoice(state) ?? null,
                 elementalMastery: state.elementalMastery ?? null,
+                elementalMasteries: elems.masteries,
+                weaponProficiencies: profs.weaponProficiencies,
+                armorProficiencies: profs.armorProficiencies,
+                languages: profs.languages,
                 baseMainStats: state.baseMainStats ?? null,
                 baseSubStats: state.baseSubStats ?? null,
                 effectiveMainStats,

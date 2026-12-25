@@ -2634,13 +2634,23 @@ const CreationStepSchema = z.object({
     // Step 1a: race
     primaryRace: z.string().optional()
         .describe('Step 1a (race): human | demon | chimera | fae | youkai'),
+    hybridType: z.enum(['faerie-chimera', 'human-chimera']).optional()
+        .describe('Step 1a (race): Optional hybrid race — faerie-chimera (auto-locks 200-EXP BT) or human-chimera (auto-locks 200-EXP BT; keeps Human +1 Main/+1 Sub & weapon prof, forfeits +100 Bonus EXP)'),
     // Step 1b: race_detail
     ancestry: z.string().optional()
-        .describe('Step 1b (race_detail): Ancestry slug/name for Chimera/Fae/Youkai, or optional Demon Clan (Saboteurs / Aerial Mages / Magical Artillery)'),
+        .describe('Step 1b (race_detail): Ancestry slug/name for Chimera/Fae/Youkai (or opposite pool for hybrids), or optional Demon Clan (Saboteurs / Aerial Mages / Magical Artillery)'),
     subrace: z.string().optional()
         .describe('Step 1b (race_detail): Alias of ancestry'),
     demonHouse: z.string().optional()
         .describe('Step 1b (race_detail, Demon): Demon House (wi, lir, d, ar, lu, ni, un, vi, or none)'),
+    demonHouse2: z.string().optional()
+        .describe('Step 1b (race_detail, Demon): Optional 2nd distinct Demon House — auto-locks Mixed House (100 EXP in Step 3) and grants BOTH house abilities (and free class grants)'),
+    demonClanPerk: z.enum(['weapon', 'skills']).optional()
+        .describe('Step 1b (race_detail, Demon): Mutually exclusive Demon Clan perk — "weapon" (1 common weapon group via raceWeaponProf) OR "skills" (+5 skill points in Step 5)'),
+    raceWeaponProf: z.string().optional()
+        .describe('Step 1b (race_detail, Human / Human-Chimera / Demon with demonClanPerk="weapon"): Common weapon group proficiency'),
+    raceLanguageChoice: z.string().optional()
+        .describe('Step 1b (race_detail, Human / Human-Chimera): Bonus language of choice in addition to Common'),
     humanMainStat: z.string().optional()
         .describe('Step 1b (race_detail, Human): ONE Main Stat to gain +1 (power | focus | agility | toughness)'),
     humanSubStat: z.string().optional()
@@ -2648,7 +2658,7 @@ const CreationStepSchema = z.object({
     humanStatBonuses: z.array(z.string()).optional()
         .describe('Step 1b (race_detail, Human): Alternative pair [mainStat, subStat] — strictly 1 main + 1 sub'),
     elementalMastery: z.string().optional()
-        .describe('Step 1b (race_detail, Ryujin): Starting Elemental Mastery (fire, water, frost/ice, wind, lightning, or earth)'),
+        .describe('Step 1b (race_detail, Ryujin): Starting Elemental Mastery (fire, water, frost/ice, wind, lightning, or earth; dark/holy if Celestial Dragon owned)'),
     // Step 2a & 2b: stats
     mainStats: LyrianMainStatsSchema.optional()
         .describe('Step 2a (main_stats): Base Main Stat assignment from [5, 4, 4, 3]'),
@@ -2659,6 +2669,12 @@ const CreationStepSchema = z.object({
         .describe('Step 3 (breakthroughs — 300 free pool, +0 SC) OR Step 4 (classes — real starting EXP, 0 IP, +1 SC per EXP): Breakthrough slug or name to add'),
     removeBreakthrough: z.string().optional()
         .describe('Step 3 (breakthroughs) OR Step 4 (classes): Breakthrough slug or name to remove from that step'),
+    btChoice: z.string().optional()
+        .describe('Step 3/4 (breakthroughs): Required choice for Skill Training, Weapon Training, Speciality Weapon Training, Language Training, Elemental Affinity, Divine\'s Chosen, or optional element for Celestial Dragon (Ryujin)'),
+    btMainStat: z.string().optional()
+        .describe('Step 3/4 (breakthroughs): Main stat (+1) for Primary Stat Training or Universal Training (power | focus | agility | toughness)'),
+    btSubStat: z.string().optional()
+        .describe('Step 3/4 (breakthroughs): Sub stat (+1) for Secondary Stat Training or Universal Training (fitness | cunning | reason | awareness | presence)'),
     // Step 4: classes
     unlockClass: z.string().optional()
         .describe('Step 4 (classes): Class slug or name to unlock (1 IP + tier x 100 EXP)'),
@@ -2674,6 +2690,12 @@ const CreationStepSchema = z.object({
         .describe('Step 4 (classes): Step 6 Soul main-stat pick (+1) when advancing a class to level >= 6'),
     skillChoice: z.any().optional()
         .describe('Step 4 (classes): Optional Step 2 note (Step 2 +5 skill points are pooled into Step 5 Skills)'),
+    proficiencyPicks: z.array(z.string()).optional()
+        .describe('Step 4 (classes): Weapon/armor proficiency picks granted by a class Key Ability (e.g. Fighter 5 common weapons, Rogue 1 weapon, Ranger 1 ranged + 1 melee)'),
+    heartProfPick: z.string().optional()
+        .describe('Step 4 (classes): Armorsmith Step 4 Heart proficiency pick (Heavy Armor or Greatshields)'),
+    elementalPicks: z.array(z.string()).optional()
+        .describe('Step 4 (classes): Sorcerer Mastered (level 7) additional Elemental Mastery pick'),
     interludeAction: CreationInterludeActionSchema.optional()
         .describe('Step 4 (classes): Spend 1 unused IP on a creation Interlude Action (job = +300 Clim, train = +25 EXP, other = GM decides)'),
     removeInterludeAction: CreationInterludeActionSchema.optional()
@@ -2696,6 +2718,8 @@ const CreationStepSchema = z.object({
         .describe('Step 6 (equipment): Item slug or name already in the cart to move between storage zones (combat | pack | mount | airship) and/or toggle equipped'),
     storageZone: LyrianStorageZoneSchema.optional()
         .describe('Step 6 (equipment): Storage zone for addItem or moveItem — "combat" (counts toward Combat Burden), "pack" (Backpack, 0 Combat Burden, 4 AP to retrieve), "mount" (Saddlebags/Cart, 0 Combat Burden), or "airship" (0 Combat Burden)'),
+    modId: z.string().optional()
+        .describe('Step 6 (equipment): Optional material/mod ID to customize a weapon, armor, shield, or artifice item on addItem or moveItem (e.g. "silver", "mycelite", "tamahagane", "direhide", "mithril-artifice-parts"; pass "none" on moveItem to remove a mod)'),
     clearEquipment: z.boolean().optional()
         .describe('Step 6 (equipment): Clear all items from the equipment cart and refund 100% of spent Clim'),
     quantity: z.number().int().min(1).optional()
@@ -2787,9 +2811,14 @@ async function handleCreationStep(args: z.infer<typeof CreationStepSchema>): Pro
         confirmStep: args.confirmStep,
         confirmStats: args.confirmStats,
         primaryRace: args.primaryRace,
+        hybridType: args.hybridType,
         ancestry: args.ancestry,
         subrace: args.subrace,
         demonHouse: args.demonHouse,
+        demonHouse2: args.demonHouse2,
+        demonClanPerk: args.demonClanPerk,
+        raceWeaponProf: args.raceWeaponProf,
+        raceLanguageChoice: args.raceLanguageChoice,
         humanMainStat: args.humanMainStat,
         humanSubStat: args.humanSubStat,
         humanStatBonuses: args.humanStatBonuses,
@@ -2798,6 +2827,9 @@ async function handleCreationStep(args: z.infer<typeof CreationStepSchema>): Pro
         subStats: args.subStats,
         addBreakthrough: args.addBreakthrough,
         removeBreakthrough: args.removeBreakthrough,
+        btChoice: args.btChoice,
+        btMainStat: args.btMainStat,
+        btSubStat: args.btSubStat,
         unlockClass: args.unlockClass,
         advanceClass: args.advanceClass,
         removeClass: args.removeClass,
@@ -2805,6 +2837,9 @@ async function handleCreationStep(args: z.infer<typeof CreationStepSchema>): Pro
         heartChoice: args.heartChoice,
         soulChoice: args.soulChoice,
         skillChoice: args.skillChoice,
+        proficiencyPicks: args.proficiencyPicks,
+        heartProfPick: args.heartProfPick,
+        elementalPicks: args.elementalPicks,
         interludeAction: args.interludeAction,
         removeInterludeAction: args.removeInterludeAction,
         overrideRequirements: args.overrideRequirements,
@@ -2815,6 +2850,7 @@ async function handleCreationStep(args: z.infer<typeof CreationStepSchema>): Pro
         removeItem: args.removeItem,
         moveItem: args.moveItem,
         storageZone: args.storageZone,
+        modId: args.modId,
         clearEquipment: args.clearEquipment,
         quantity: args.quantity,
         equipped: args.equipped,
@@ -3415,14 +3451,25 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         confirmStep: z.boolean().optional(),
         confirmStats: z.boolean().optional(),
         demonHouse: z.string().optional(),
+        demonHouse2: z.string().optional(),
+        demonClanPerk: z.enum(['weapon', 'skills']).optional(),
+        hybridType: z.enum(['faerie-chimera', 'human-chimera']).optional(),
+        raceWeaponProf: z.string().optional(),
+        raceLanguageChoice: z.string().optional(),
         humanMainStat: z.string().optional(),
         humanSubStat: z.string().optional(),
         elementalMastery: z.string().optional(),
         addBreakthrough: z.string().optional(),
         removeBreakthrough: z.string().optional(),
+        btChoice: z.string().optional(),
+        btMainStat: z.string().optional(),
+        btSubStat: z.string().optional(),
         unlockClass: z.string().optional(),
         advanceClass: z.string().optional(),
         removeClass: z.string().optional(),
+        proficiencyPicks: z.array(z.string()).optional(),
+        heartProfPick: z.string().optional(),
+        elementalPicks: z.array(z.string()).optional(),
         interludeAction: CreationInterludeActionSchema.optional(),
         removeInterludeAction: CreationInterludeActionSchema.optional(),
         clearSkills: z.boolean().optional(),
@@ -3430,6 +3477,7 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         removeItem: z.string().optional(),
         moveItem: z.string().optional(),
         storageZone: LyrianStorageZoneSchema.optional(),
+        modId: z.string().optional(),
         clearEquipment: z.boolean().optional(),
         quantity: z.number().int().min(1).optional(),
         equipped: z.boolean().optional(),
@@ -3929,7 +3977,13 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                     'Current Step': `${data.step} (Step ${data.stepNumber ?? '?'}/${data.totalSteps ?? 7})`,
                     'Next Step': pacing.nextStep ?? '—',
                     ...(data.draftSummary?.primaryRace ? {
-                        'Race': `${data.draftSummary.primaryRace}${data.draftSummary.ancestry ? ` (${data.draftSummary.ancestry})` : ''}${data.draftSummary.demonHouse ? ` · House ${data.draftSummary.demonHouse}` : ''}`,
+                        'Race': `${data.draftSummary.hybridType ? `[${data.draftSummary.hybridType}] ` : ''}${data.draftSummary.primaryRace}${data.draftSummary.ancestry ? ` (${data.draftSummary.ancestry})` : ''}${data.draftSummary.demonHouse ? ` · House ${data.draftSummary.demonHouse}${data.draftSummary.demonHouse2 ? ` + ${data.draftSummary.demonHouse2}` : ''}` : ''}`,
+                    } : {}),
+                    ...(data.draftSummary?.weaponProficiencies?.length || data.draftSummary?.armorProficiencies?.length ? {
+                        'Proficiencies': [...(data.draftSummary.weaponProficiencies ?? []), ...(data.draftSummary.armorProficiencies ?? [])].join(', '),
+                    } : {}),
+                    ...(data.draftSummary?.elementalMasteries?.length ? {
+                        'Elemental Masteries': data.draftSummary.elementalMasteries.join(', '),
                     } : {}),
                     ...(budgets ? {
                         'Budgets': `BT ${budgets.breakthroughPoolRemaining}/${budgets.breakthroughPoolTotal} EXP · Class/Real ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP · ${budgets.ipRemaining}/${budgets.ipTotal} IP · Skills ${budgets.skillPointsRemaining}/${budgets.skillPointsTotal} · Clim ${budgets.climRemaining}/${budgets.climTotal}`,
@@ -3952,6 +4006,10 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                 if (guide.howToSubmit) {
                     output += RichFormatter.section('When The Player Replies');
                     output += `${guide.howToSubmit}\n`;
+                }
+                if (Array.isArray(data.options?.reviewChecklist?.warnings) && data.options.reviewChecklist.warnings.length > 0) {
+                    output += RichFormatter.section('Pre-Commit Checklist (Warnings)');
+                    output += RichFormatter.list(data.options.reviewChecklist.warnings);
                 }
                 output += RichFormatter.alert(data.message || 'Draft updated', 'info');
             }

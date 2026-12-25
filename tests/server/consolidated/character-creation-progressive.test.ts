@@ -1068,4 +1068,332 @@ describe('Progressive Lyrian Character Creation (character_manage)', () => {
             expect(cleared.data.draftSummary.budgets.climRemaining).toBe(6000);
         });
     });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // 7. Ground-truth v0.13.3 completeness:
+    //    - Proficiencies (race, class KA, training BTs)
+    //    - Breakthrough choices & stat/skill effects
+    //    - Free class grants & discounts (House Wi, Gnome, Selkie, Pigfolk, Sheepfolk->Aetherie)
+    //    - Step 5 skill sources (Demon +5 vs weapon, Rogue +10, Skill/Universal Training)
+    //    - Hybrids (Faerie-Chimera, Human-Chimera forfeiting +100 EXP) & Mixed Demon House
+    //    - Sorcerer mastery pick, Ryujin Celestial Dragon Dark/Holy, Fighter +5 HP / Arcanist +2 Mana / Merchant +1 Burden
+    //    - Equipment material mods (Silver, Mycelite -1 burden, Direhide, base template untouched)
+    //    - Step 7 pre-commit unspent budget checklist & canon gender locks (Yuki-Onna, Oni+Large Specimen)
+    // ═══════════════════════════════════════════════════════════════════════
+    describe('v0.13.3 rules parity: proficiencies, free grants, hybrids, choices, passives, mods, checklist & gender locks', () => {
+        it('Human weapon/language proficiencies, Fighter 5 picks (+5 HP), Breakthrough choices, and Step 7 checklist', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId, step: 'race', primaryRace: 'human', playerChoice: 'Human' });
+            await call({
+                action: 'creation_step',
+                draftId,
+                step: 'race_detail',
+                humanMainStat: 'power',
+                humanSubStat: 'reason',
+                raceWeaponProf: 'Katana',
+                raceLanguageChoice: 'Sylvan',
+                playerChoice: 'Human Power/Reason, Katana prof, Sylvan language',
+            });
+            await call({ action: 'creation_step', draftId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            const derived = await call({ action: 'creation_step', draftId, step: 'derived_review', confirmStats: true, playerChoice: 'Confirm stats' });
+            const baseMaxHp = derived.data.draftSummary.derivedStats.maxHp;
+
+            // Missing choice on Secondary Stat Training must reject with clear error
+            const missingChoice = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'breakthroughs',
+                addBreakthrough: 'secondary-stat-training',
+                playerChoice: 'Secondary stat training',
+            });
+            expect(missingChoice.isError).toBe(true);
+            expect(missingChoice.data.message).toContain('btSubStat');
+
+            // Add Secondary Stat Training (+1 awareness), Skill Training (+1 athletics), Weapon Training (Bow),
+            // Elemental Affinity (fire), and Divine's Chosen (Kari) — total 200+25+25+150+0 = 400 (300 pool + 100 Human bonus)
+            const bt1 = await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'secondary-stat-training', btSubStat: 'awareness', playerChoice: 'Awareness +1' });
+            expect(bt1.isError).toBeFalsy();
+            const bt2 = await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'skill-training', btChoice: 'athletics', playerChoice: 'Skill Training athletics' });
+            expect(bt2.isError).toBeFalsy();
+            const bt3 = await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'weapon-training', btChoice: 'Bow', playerChoice: 'Weapon Training Bow' });
+            expect(bt3.isError).toBeFalsy();
+            const bt4 = await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'elemental-affinity', btChoice: 'fire', playerChoice: 'Elemental Affinity fire' });
+            expect(bt4.isError).toBeFalsy();
+            const bt5 = await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'divine-s-chosen', btChoice: 'Kari', confirmStep: true, playerChoice: 'Worship Kari' });
+            expect(bt5.isError).toBeFalsy();
+            expect(bt5.data.draftSummary.effectiveSubStats.awareness).toBe(SUB_ARRAY.awareness + 1);
+            expect(bt5.data.draftSummary.elementalMasteries).toContain('fire');
+            expect(bt5.data.draftSummary.divineChosen).toBe('Kari');
+
+            // Unlock Fighter with 5 weapon picks -> +5 Max HP passive + Light/Medium/Shields armor profs
+            const fighter = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'fighter',
+                targetLevel: 0,
+                proficiencyPicks: ['Longsword', 'Axes', 'Polearms', 'Thrown', 'Crossbow'],
+                playerChoice: 'Unlock Fighter with 5 picks',
+            });
+            expect(fighter.isError).toBeFalsy();
+            expect(fighter.data.draftSummary.derivedStats.maxHp).toBe(baseMaxHp + 5);
+            expect(fighter.data.draftSummary.weaponProficiencies).toEqual(expect.arrayContaining(['Katana', 'Bow', 'Longsword', 'Axes', 'Polearms', 'Thrown', 'Crossbow']));
+            expect(fighter.data.draftSummary.armorProficiencies).toEqual(expect.arrayContaining(['Light Armor', 'Medium Armor', 'Shields']));
+
+            // Also unlock Arcanist (0, overrideRequirements since Arcanist is T2 needing Mage/Sorcerer mastered) -> +2 Max Mana passive
+            const manaBefore = fighter.data.draftSummary.derivedStats.maxMana;
+            const arcanist = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'arcanist',
+                targetLevel: 0,
+                overrideRequirements: true,
+                confirmStep: true,
+                playerChoice: 'Unlock Arcanist (GM override for T2 passive test)',
+            });
+            expect(arcanist.isError).toBeFalsy();
+            expect(arcanist.data.draftSummary.derivedStats.maxMana).toBe(manaBefore + 2);
+
+            // Step 5: Skill Training (+1) adds to pool (10 + 1 = 11)
+            expect(arcanist.data.options.skillPointsFromBreakthroughs).toBe(1);
+            expect(arcanist.data.options.skillPointsTotal).toBe(11);
+
+            await call({ action: 'creation_step', draftId, step: 'skills', confirmStep: true, playerChoice: 'Proceed' });
+            await call({ action: 'creation_step', draftId, step: 'equipment', confirmStep: true, playerChoice: 'Proceed' });
+
+            // Step 7 review checklist surfaces unspent Class EXP, IP, Skill Points, and Clim (non-blocking)
+            const nameRes = await call({ action: 'creation_step', draftId, step: 'review', name: 'Aldric', playerChoice: 'Aldric' });
+            expect(nameRes.data.options.reviewChecklist.allBudgetsSpent).toBe(false);
+            expect(nameRes.data.options.reviewChecklist.warnings.some((w: string) => w.includes('unspent Class EXP'))).toBe(true);
+            expect(nameRes.data.options.reviewChecklist.warnings.some((w: string) => w.includes('unspent Skill Point'))).toBe(true);
+            expect(nameRes.data.options.reviewChecklist.warnings.some((w: string) => w.includes('unspent Clim'))).toBe(true);
+
+            const committed = await call({ action: 'creation_commit', draftId, playerConfirmedSheet: true });
+            expect(committed.isError).toBeFalsy();
+            expect(committed.data.character.weaponProficiencies).toEqual(expect.arrayContaining(['Katana', 'Bow', 'Longsword']));
+            expect(committed.data.character.armorProficiencies).toEqual(expect.arrayContaining(['Light Armor', 'Medium Armor', 'Shields']));
+            expect(committed.data.character.languages).toEqual(expect.arrayContaining(['Common', 'Sylvan']));
+            expect(committed.data.character.elementalMasteries).toContain('fire');
+            expect(committed.data.character.maxHp).toBe(baseMaxHp + 5);
+            expect(committed.data.character.maxMana).toBe(manaBefore + 2);
+        });
+
+        it('Selkie free Hydromancer (level 1, 0 EXP/IP/SC) and Pigfolk free Merchant (+1 Burden) + Sheepfolk -> Aetherie (-100 EXP & waived reqs)', async () => {
+            // 1. Selkie -> Hydromancer L1 free (0 EXP, 0 IP, 0 SC)
+            const { data: { draftId: selkieId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId: selkieId, step: 'race', primaryRace: 'fae', playerChoice: 'Fae' });
+            const selkieDetail = await call({ action: 'creation_step', draftId: selkieId, step: 'race_detail', ancestry: 'selkie', playerChoice: 'Selkie' });
+            expect(selkieDetail.isError).toBeFalsy();
+            expect(selkieDetail.data.draftSummary.classes).toEqual([
+                expect.objectContaining({ slug: 'hydromancer', isFreeGrant: true, freeLevel: 1, targetLevel: 1 }),
+            ]);
+            expect(selkieDetail.data.draftSummary.budgets.classExpSpent).toBe(0);
+            expect(selkieDetail.data.draftSummary.budgets.ipSpentOnClasses).toBe(0);
+            expect(selkieDetail.data.draftSummary.budgets.projectedSpiritCore).toBe(0);
+            await call({ action: 'creation_step', draftId: selkieId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId: selkieId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId: selkieId, step: 'derived_review', confirmStats: true, playerChoice: 'Ok' });
+            await call({ action: 'creation_step', draftId: selkieId, step: 'breakthroughs', confirmStep: true, playerChoice: 'Skip' });
+            // Cannot remove a free racial class grant
+            const removeFree = await call({ action: 'creation_step', draftId: selkieId, step: 'classes', removeClass: 'hydromancer', playerChoice: 'Remove free class' });
+            expect(removeFree.isError).toBe(true);
+            await call({ action: 'creation_step', draftId: selkieId, step: 'classes', confirmStep: true, playerChoice: 'Done' });
+            await call({ action: 'creation_step', draftId: selkieId, step: 'skills', confirmStep: true, playerChoice: 'Done' });
+            await call({ action: 'creation_step', draftId: selkieId, step: 'equipment', confirmStep: true, playerChoice: 'Done' });
+            const selkieCommit = await call({ action: 'creation_commit', draftId: selkieId, playerConfirmedSheet: true, name: 'Selkie Tide' });
+            expect(selkieCommit.isError).toBeFalsy();
+            expect(selkieCommit.data.character.spiritCore).toBe(0);
+            expect(selkieCommit.data.character.exp).toBe(1000);
+            expect(selkieCommit.data.character.interludePoints).toBe(3);
+
+            // 2. Pigfolk -> Merchant free (+1 Burden Limit = 11)
+            const { data: { draftId: pigId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId: pigId, step: 'race', primaryRace: 'chimera', playerChoice: 'Chimera' });
+            const pigDetail = await call({ action: 'creation_step', draftId: pigId, step: 'race_detail', ancestry: 'pigfolk', playerChoice: 'Pigfolk' });
+            expect(pigDetail.data.draftSummary.classes.some((c: any) => c.slug === 'merchant' && c.isFreeGrant)).toBe(true);
+            expect(pigDetail.data.draftSummary.budgets.burdenLimit).toBe(11);
+
+            // 3. Sheepfolk -> Aetherie (-100 EXP discount + waives requirements)
+            const { data: { draftId: sheepId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId: sheepId, step: 'race', primaryRace: 'chimera', playerChoice: 'Chimera' });
+            await call({ action: 'creation_step', draftId: sheepId, step: 'race_detail', ancestry: 'sheepfolk', playerChoice: 'Sheepfolk' });
+            await call({ action: 'creation_step', draftId: sheepId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId: sheepId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId: sheepId, step: 'derived_review', confirmStats: true, playerChoice: 'Ok' });
+            await call({ action: 'creation_step', draftId: sheepId, step: 'breakthroughs', confirmStep: true, playerChoice: 'Skip' });
+            const aethRes = await call({ action: 'creation_step', draftId: sheepId, step: 'classes', unlockClass: 'aetherie', targetLevel: 0, playerChoice: 'Unlock Aetherie' });
+            expect(aethRes.isError).toBeFalsy();
+            expect(aethRes.data.draftSummary.budgets.classExpSpent).toBe(100); // Tier 2 (200) - 100 discount = 100!
+        });
+
+        it('Demon Mixed House auto-locks 100-EXP BT, grants both house abilities & free Saboteur, and +5 clan skills vs weapon prof', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId, step: 'race', primaryRace: 'demon', playerChoice: 'Demon' });
+            const detail = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'race_detail',
+                demonHouse: 'wi',
+                demonHouse2: 'd',
+                demonClanPerk: 'skills',
+                playerChoice: 'Mixed House Wi + D with +5 clan skills',
+            });
+            expect(detail.isError).toBeFalsy();
+            // Auto-locked Mixed House BT (100 EXP) + free Saboteur class (from House Wi)
+            expect(detail.data.draftSummary.breakthroughs.some((b: any) => b.slug === 'mixed-house--demon-' && b.locked === true && b.cost === 100)).toBe(true);
+            expect(detail.data.draftSummary.classes.some((c: any) => c.slug === 'saboteur' && c.isFreeGrant === true)).toBe(true);
+            expect(detail.data.draftSummary.budgets.skillPointsFromDemonClan).toBe(5);
+            expect(detail.data.draftSummary.budgets.skillPointsTotal).toBe(15);
+
+            await call({ action: 'creation_step', draftId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId, step: 'derived_review', confirmStats: true, playerChoice: 'Ok' });
+            // Cannot manually remove locked Mixed House BT
+            const removeLocked = await call({ action: 'creation_step', draftId, step: 'breakthroughs', removeBreakthrough: 'mixed-house--demon-', playerChoice: 'Remove' });
+            expect(removeLocked.isError).toBe(true);
+            await call({ action: 'creation_step', draftId, step: 'breakthroughs', confirmStep: true, playerChoice: 'Done' });
+            // Add Rogue (grants +10 KA skill points: 5 Roguecraft + 5 Flex!)
+            const rogue = await call({ action: 'creation_step', draftId, step: 'classes', unlockClass: 'rogue', targetLevel: 0, confirmStep: true, playerChoice: 'Unlock Rogue' });
+            expect(rogue.isError).toBeFalsy();
+            expect(rogue.data.options.skillPointsFromClassKeyAbilities).toBe(10);
+            expect(rogue.data.options.skillPointsTotal).toBe(25); // 10 personal + 5 Demon + 10 Rogue KA
+            await call({ action: 'creation_step', draftId, step: 'skills', confirmStep: true, playerChoice: 'Done' });
+            await call({ action: 'creation_step', draftId, step: 'equipment', confirmStep: true, playerChoice: 'Done' });
+            const committed = await call({ action: 'creation_commit', draftId, playerConfirmedSheet: true, name: 'Mixed Demon' });
+            expect(committed.isError).toBeFalsy();
+            expect(committed.data.character.knownSpells).toEqual(expect.arrayContaining(['Presence Concealment', 'Mana Burst']));
+        });
+
+        it('Human-Chimera hybrid keeps stats/weapon prof, forfeits +100 Bonus EXP, and auto-locks 200-EXP BT', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId, step: 'race', hybridType: 'human-chimera', primaryRace: 'human', playerChoice: 'Human-Chimera hybrid' });
+            const detail = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'race_detail',
+                ancestry: 'catfolk',
+                humanMainStat: 'agility',
+                humanSubStat: 'cunning',
+                raceWeaponProf: 'Light Swords',
+                playerChoice: 'Half Catfolk, Agility/Cunning, Light Swords',
+            });
+            expect(detail.isError).toBeFalsy();
+            expect(detail.data.draftSummary.budgets.humanBonusExpTotal).toBe(0); // Forfeited!
+            expect(detail.data.draftSummary.breakthroughs.some((b: any) => b.slug === 'human-chimera-hybrid--race-' && b.locked === true && b.cost === 200)).toBe(true);
+            expect(detail.data.draftSummary.weaponProficiencies).toContain('Light Swords');
+            expect(detail.data.draftSummary.statBonusSources.some((s: any) => s.source === 'Human Versatility' && s.stat === 'agility')).toBe(true);
+        });
+
+        it('Faerie-Chimera hybrid accepts opposite-pool ancestry and auto-locks 200-EXP BT', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId, step: 'race', hybridType: 'faerie-chimera', primaryRace: 'fae', playerChoice: 'Faerie-Chimera (Fae primary)' });
+            const detail = await call({ action: 'creation_step', draftId, step: 'race_detail', ancestry: 'catfolk', playerChoice: 'Catfolk ancestry' });
+            expect(detail.isError).toBeFalsy();
+            expect(detail.data.draftSummary.breakthroughs.some((b: any) => b.slug === 'faerie-chimera-hybrid--race-' && b.locked === true && b.cost === 200)).toBe(true);
+        });
+
+        it('Sorcerer mastered elemental pick, Ryujin Celestial Dragon Dark/Holy, and Equipment material mods (without mutating base template)', async () => {
+            // 1. Ryujin + Celestial Dragon (Dark)
+            const { data: { draftId: rId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId: rId, step: 'race', primaryRace: 'youkai', playerChoice: 'Youkai' });
+            await call({ action: 'creation_step', draftId: rId, step: 'race_detail', ancestry: 'ryujin', elementalMastery: 'fire', playerChoice: 'Ryujin fire' });
+            await call({ action: 'creation_step', draftId: rId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId: rId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId: rId, step: 'derived_review', confirmStats: true, playerChoice: 'Ok' });
+            const cd = await call({
+                action: 'creation_step',
+                draftId: rId,
+                step: 'breakthroughs',
+                addBreakthrough: 'celestial-dragon--ryujin-',
+                btChoice: 'dark',
+                confirmStep: true,
+                playerChoice: 'Celestial Dragon choosing Dark',
+            });
+            expect(cd.isError).toBeFalsy();
+            expect(cd.data.draftSummary.elementalMastery).toBe('dark');
+            expect(cd.data.draftSummary.elementalMasteries).toContain('dark');
+
+            // Master Sorcerer (800 EXP) with extra elemental pick (lightning) + fixed arcane
+            const sorc = await call({
+                action: 'creation_step',
+                draftId: rId,
+                step: 'classes',
+                unlockClass: 'sorcerer',
+                targetLevel: 7,
+                heartChoice: 'reason',
+                soulChoice: 'power',
+                elementalPicks: ['lightning'],
+                confirmStep: true,
+                playerChoice: 'Master Sorcerer with Lightning mastery',
+            });
+            expect(sorc.isError).toBeFalsy();
+            expect(sorc.data.draftSummary.elementalMasteries).toEqual(expect.arrayContaining(['dark', 'arcane', 'lightning']));
+
+            await call({ action: 'creation_step', draftId: rId, step: 'skills', confirmStep: true, playerChoice: 'Done' });
+
+            // Equipment mod: Two-Handed Axe (1000c, burden 2) + Mycelite (1550c, burden -1 -> min 1)
+            const modAdd = await call({
+                action: 'creation_step',
+                draftId: rId,
+                step: 'equipment',
+                addItem: 'axe--two-handed-',
+                modId: 'mycelite',
+                confirmStep: true,
+                playerChoice: 'Buy Mycelite Two-Handed Axe',
+            });
+            expect(modAdd.isError).toBeFalsy();
+            expect(modAdd.data.draftSummary.budgets.climSpent).toBe(2550);
+            expect(modAdd.data.draftSummary.budgets.combatBurden).toBe(1);
+
+            const committed = await call({ action: 'creation_commit', draftId: rId, playerConfirmedSheet: true, name: 'Ryujin Sorc' });
+            expect(committed.isError).toBeFalsy();
+            const db = getDb();
+            const inv = new InventoryRepository(db).getInventoryWithDetails(committed.data.characterId);
+            const modAxe = inv.items.find((i) => i.item.name === 'Axe (Two-Handed) (Mycelite)')!;
+            expect(modAxe).toBeDefined();
+            expect(modAxe.item.value).toBe(2550);
+            expect(modAxe.item.weight).toBe(1);
+            // Base catalog template row must NOT be mutated
+            const baseAxe = db.prepare(`SELECT name, value FROM items WHERE id = ?`).get('lyrian-axe--two-handed-') as any;
+            expect(baseAxe.name).toBe('Axe (Two-Handed)');
+            expect(baseAxe.value).toBe(1000);
+        });
+
+        it('enforces canon gender locks (Yuki-Onna Female, Oni + Large Specimen Male)', async () => {
+            // 1. Yuki-Onna -> Female
+            const { data: { draftId: yId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId: yId, step: 'race', primaryRace: 'youkai', playerChoice: 'Youkai' });
+            await call({ action: 'creation_step', draftId: yId, step: 'race_detail', ancestry: 'yuki-onna', playerChoice: 'Yuki-Onna' });
+            await call({ action: 'creation_step', draftId: yId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId: yId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId: yId, step: 'derived_review', confirmStats: true, playerChoice: 'Ok' });
+            await call({ action: 'creation_step', draftId: yId, step: 'breakthroughs', confirmStep: true, playerChoice: 'Skip' });
+            await call({ action: 'creation_step', draftId: yId, step: 'classes', confirmStep: true, playerChoice: 'Skip' });
+            await call({ action: 'creation_step', draftId: yId, step: 'skills', confirmStep: true, playerChoice: 'Skip' });
+            await call({ action: 'creation_step', draftId: yId, step: 'equipment', confirmStep: true, playerChoice: 'Skip' });
+            const badGender = await call({ action: 'creation_step', draftId: yId, step: 'review', name: 'Yuki', gender: 'Male', playerChoice: 'Male' });
+            expect(badGender.isError).toBe(true);
+            expect(badGender.data.message).toContain('Female');
+            const okGender = await call({ action: 'creation_step', draftId: yId, step: 'review', name: 'Yuki', gender: 'Female', playerChoice: 'Female' });
+            expect(okGender.isError).toBeFalsy();
+
+            // 2. Oni + Large Specimen -> Male
+            const { data: { draftId: oId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId: oId, step: 'race', primaryRace: 'youkai', playerChoice: 'Youkai' });
+            await call({ action: 'creation_step', draftId: oId, step: 'race_detail', ancestry: 'oni', playerChoice: 'Oni' });
+            await call({ action: 'creation_step', draftId: oId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId: oId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId: oId, step: 'derived_review', confirmStats: true, playerChoice: 'Ok' });
+            const ls = await call({ action: 'creation_step', draftId: oId, step: 'breakthroughs', addBreakthrough: 'large-specimen--nio--bullfolk--bearfolk-or-male-oni-', confirmStep: true, playerChoice: 'Large Specimen' });
+            expect(ls.isError).toBeFalsy();
+            await call({ action: 'creation_step', draftId: oId, step: 'classes', confirmStep: true, playerChoice: 'Skip' });
+            await call({ action: 'creation_step', draftId: oId, step: 'skills', confirmStep: true, playerChoice: 'Skip' });
+            await call({ action: 'creation_step', draftId: oId, step: 'equipment', confirmStep: true, playerChoice: 'Skip' });
+            const badOni = await call({ action: 'creation_step', draftId: oId, step: 'review', name: 'Big Oni', gender: 'Female', playerChoice: 'Female' });
+            expect(badOni.isError).toBe(true);
+            expect(badOni.data.message).toContain('Male');
+        });
+    });
 });

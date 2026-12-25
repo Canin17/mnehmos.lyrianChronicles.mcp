@@ -1076,6 +1076,11 @@ export interface UnlockClassOptions {
      *  exactly → half EXP refund (rulebook: "the abilities don't exactly
      *  match, but you still have everything else the ability has to give"). */
     partialKeyAbilities?: string[];
+    /** v0.13.3 racial free class grant (e.g. Gnome -> Miner, House Wi -> Saboteur):
+     *  0 EXP, 0 IP/EP, 0 Spirit Core. */
+    freeGrant?: boolean;
+    /** Flat unlock EXP discount (e.g. Sheepfolk -> Aetherie: 100 EXP off). */
+    expDiscount?: number;
 }
 
 export type LyrianKeyAbilityStatus = 'learned' | 'duplicate' | 'unusable' | 'partial';
@@ -1145,6 +1150,9 @@ export interface UnlockClassAbilityOptions {
      *  half EXP refund ("the abilities don't exactly match, but you still
      *  have everything else the ability has to give"). */
     partialAbilities?: string[];
+    /** v0.13.3 racial free class grant step (e.g. Selkie -> Hydromancer step 1):
+     *  0 EXP, 0 Spirit Core. */
+    freeStep?: boolean;
 }
 
 /** Step 1/3/5/7 grant abilities (step 7 the Ultimate); 2/4/6 are passive. */
@@ -1524,14 +1532,18 @@ export class LyrianProgressionService {
         const refundKind: UnlockClassCosts['refundKind'] = allDuplicateOrUnusable
             ? 'full'
             : refundable.length > 0 ? 'half' : 'none';
-        const expGross = klass.tier * EXP_PER_CLASS_TIER;
-        const expRefunded = refundKind === 'full' ? expGross : refundKind === 'half' ? halve(expGross) : 0;
+        const freeGrant = options.freeGrant === true;
+        const expDiscount = Math.max(0, options.expDiscount ?? 0);
+        const expGross = freeGrant ? 0 : Math.max(0, klass.tier * EXP_PER_CLASS_TIER - expDiscount);
+        const expRefunded = freeGrant
+            ? 0
+            : refundKind === 'full' ? expGross : refundKind === 'half' ? halve(expGross) : 0;
         const expNet = expGross - expRefunded;
 
         // ── Resource sufficiency (the listed cost is paid, then refunded) ──
         const mentored = options.mentored ?? false;
         const exp = character.exp ?? 0;
-        if (exp < expGross) {
+        if (!freeGrant && exp < expGross) {
             throw new Error(
                 `Not enough EXP to unlock '${klass.name}' (Tier ${klass.tier}): `
                 + `costs ${expGross} EXP, the character has ${exp}`,
@@ -1539,21 +1551,23 @@ export class LyrianProgressionService {
         }
         const interludePoints = character.interludePoints ?? 0;
         const errandPoints = character.errandPoints ?? 0;
-        if (mentored) {
-            if (errandPoints < 1) {
+        if (!freeGrant) {
+            if (mentored) {
+                if (errandPoints < 1) {
+                    throw new Error(
+                        `Mentored unlock of '${klass.name}' costs 1 Errand Point (EP) — the character has ${errandPoints} EP`,
+                    );
+                }
+            } else if (interludePoints < 1) {
                 throw new Error(
-                    `Mentored unlock of '${klass.name}' costs 1 Errand Point (EP) — the character has ${errandPoints} EP`,
+                    `Unlocking '${klass.name}' costs 1 Interlude Point (IP) — the character has ${interludePoints} IP`,
                 );
             }
-        } else if (interludePoints < 1) {
-            throw new Error(
-                `Unlocking '${klass.name}' costs 1 Interlude Point (IP) — the character has ${interludePoints} IP`,
-            );
         }
 
         // ── Spirit Core 9999 spend gate (Skybound Trial) ───────────────────
         const spiritCore = character.spiritCore ?? 0;
-        if (!character.skyboundCompleted && spiritCore + expNet > LYRIAN_SPIRIT_CORE_EXP_CAP) {
+        if (!freeGrant && !character.skyboundCompleted && spiritCore + expNet > LYRIAN_SPIRIT_CORE_EXP_CAP) {
             throw new Error(
                 `Spirit Core spend cap: ${spiritCore} + ${expNet} EXP = ${spiritCore + expNet} exceeds `
                 + `the ${LYRIAN_SPIRIT_CORE_EXP_CAP} EXP cap — "Until the trial is completed, EXP cannot be `
@@ -1571,8 +1585,8 @@ export class LyrianProgressionService {
         const updated = this.characterRepo.update(characterId, {
             exp: exp - expNet,
             spiritCore: spiritCore + expNet,
-            interludePoints: interludePoints - (mentored ? 0 : 1),
-            errandPoints: errandPoints - (mentored ? 1 : 0),
+            interludePoints: freeGrant ? interludePoints : interludePoints - (mentored ? 0 : 1),
+            errandPoints: freeGrant ? errandPoints : errandPoints - (mentored ? 1 : 0),
         });
         if (!updated) {
             throw new Error(`Failed to persist class unlock for character ${characterId}`);
@@ -1828,12 +1842,15 @@ export class LyrianProgressionService {
         }
 
         // ── Costs: 100 EXP, refunds netted off; 0 Interlude Points ─────────
-        const expGross = LYRIAN_CLASS_STEP_EXP_COST;
-        const expRefunded = ability
-            ? (ability.status === 'duplicate' || ability.status === 'unusable'
-                ? expGross
-                : ability.status === 'partial' ? halve(expGross) : 0)
-            : 0;
+        const freeStep = options.freeStep === true;
+        const expGross = freeStep ? 0 : LYRIAN_CLASS_STEP_EXP_COST;
+        const expRefunded = freeStep
+            ? 0
+            : ability
+                ? (ability.status === 'duplicate' || ability.status === 'unusable'
+                    ? expGross
+                    : ability.status === 'partial' ? halve(expGross) : 0)
+                : 0;
         const expNet = expGross - expRefunded;
         const refundKind: UnlockClassAbilityCosts['refundKind'] =
             expRefunded === expGross ? 'full' : expRefunded > 0 ? 'half' : 'none';
@@ -1841,7 +1858,7 @@ export class LyrianProgressionService {
         // Sufficiency is judged on the GROSS cost (the step is paid, then
         // refunded), mirroring unlockClass.
         const exp = character.exp ?? 0;
-        if (exp < expGross) {
+        if (!freeStep && exp < expGross) {
             throw new Error(
                 `Not enough EXP to learn step ${nextStep} of '${klass.name}': `
                 + `costs ${expGross} EXP, the character has ${exp}`,
@@ -1850,7 +1867,7 @@ export class LyrianProgressionService {
 
         // ── Spirit Core 9999 spend gate (Skybound Trial), on the NET spend ─
         const spiritCore = character.spiritCore ?? 0;
-        if (!character.skyboundCompleted && spiritCore + expNet > LYRIAN_SPIRIT_CORE_EXP_CAP) {
+        if (!freeStep && !character.skyboundCompleted && spiritCore + expNet > LYRIAN_SPIRIT_CORE_EXP_CAP) {
             throw new Error(
                 `Spirit Core spend cap: ${spiritCore} + ${expNet} EXP = ${spiritCore + expNet} exceeds `
                 + `the ${LYRIAN_SPIRIT_CORE_EXP_CAP} EXP cap — "Until the trial is completed, EXP cannot be `
