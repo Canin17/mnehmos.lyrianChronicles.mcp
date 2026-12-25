@@ -2610,6 +2610,14 @@ const CreationStatusSchema = z.object({
         .describe('Optional category filter for the CURRENT step (classes: "1"/"2"/"3"; equipment: "Equipment", "Adventuring Essentials", "Alchemy", "Artifice", "Crafting", "Mount", "Talisman")'),
     limit: z.number().int().min(1).max(60).optional()
         .describe('Max options to return when browsing the current step (default 25, max 60)'),
+    targetClass: z.string().optional()
+        .describe('READ-ONLY build planner: analyze ANY Tier 1/2/3 class (e.g. "chronomancer", "guardian") — shows whether it is reachable at creation (e.g. Master Tier 1 [800 EXP, 1 IP] + Unlock Tier 2 [200 EXP, 1 IP] = 1,000 EXP, 2 IP), exact prerequisites, Spirit Core, and resolved abilities'),
+    buildGoal: z.string().optional()
+        .describe('READ-ONLY build planner: get matching Tier 1 classes, creation-reachable Tier 2 paths (800 + 200 = 1,000 EXP), synergistic breakthroughs, and stat priorities for a player concept/role (e.g. "tank", "healer", "lightning", "stealth", "archer")'),
+    inspectClass: z.string().optional()
+        .describe('READ-ONLY inspector: full resolved Key Abilities, 7-step ladder (ability names, costs, descriptions, Heart/Soul picks), cost to master, and Tier 2 unlocks for a class'),
+    inspectBreakthrough: z.string().optional()
+        .describe('READ-ONLY inspector: full description, cost, eligibility, and linked ability for a breakthrough'),
 });
 
 const CreationStepSchema = z.object({
@@ -2646,11 +2654,11 @@ const CreationStepSchema = z.object({
         .describe('Step 2a (main_stats): Base Main Stat assignment from [5, 4, 4, 3]'),
     subStats: LyrianSubStatsSchema.optional()
         .describe('Step 2b (sub_stats): Base Sub Stat assignment from [5, 4, 3, 2, 1]'),
-    // Step 3: breakthroughs
+    // Step 3 (free 300 pool) & Step 4 (real Class EXP, 0 IP, +Spirit Core): breakthroughs
     addBreakthrough: z.string().optional()
-        .describe('Step 3 (breakthroughs): Breakthrough slug or name to add to the draft'),
+        .describe('Step 3 (breakthroughs — 300 free pool, +0 SC) OR Step 4 (classes — real starting EXP, 0 IP, +1 SC per EXP): Breakthrough slug or name to add'),
     removeBreakthrough: z.string().optional()
-        .describe('Step 3 (breakthroughs): Breakthrough slug or name to remove from the draft'),
+        .describe('Step 3 (breakthroughs) OR Step 4 (classes): Breakthrough slug or name to remove from that step'),
     // Step 4: classes
     unlockClass: z.string().optional()
         .describe('Step 4 (classes): Class slug or name to unlock (1 IP + tier x 100 EXP)'),
@@ -2757,6 +2765,10 @@ async function handleCreationStatus(args: z.infer<typeof CreationStatusSchema>):
         query: args.query,
         category: args.filterCategory,
         limit: args.limit,
+        targetClass: args.targetClass,
+        buildGoal: args.buildGoal,
+        inspectClass: args.inspectClass,
+        inspectBreakthrough: args.inspectBreakthrough,
     });
 }
 
@@ -3013,7 +3025,7 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: CreationStatusSchema,
         handler: handleCreationStatus,
         aliases: ['get_creation_draft', 'creation_draft', 'list_creation_drafts'],
-        description: 'Inspect an active character creation draft (with step guide, live budgets, and current-step option browsing via query/filterCategory/limit), or list all active drafts when draftId is omitted. READ-ONLY.'
+        description: 'Inspect an active character creation draft (with step guide, live budgets & Spirit Core breakdown, current-step browsing via query/filterCategory/limit, AND read-only build planner/inspector via targetClass, buildGoal, inspectClass, inspectBreakthrough), or list all active drafts when draftId is omitted. READ-ONLY.'
     },
     creation_step: {
         schema: CreationStepSchema,
@@ -3068,8 +3080,8 @@ Use the **Progressive Lyrian Chronicles v0.13.3 Character Builder** (ground trut
    - Step 2a (\`main_stats\`): Assign [5, 4, 4, 3] across Power, Focus, Agility, Toughness
    - Step 2b (\`sub_stats\`): Assign [5, 4, 3, 2, 1] across Fitness, Cunning, Reason, Awareness, Presence
    - Step 2c (\`derived_review\`): Review effective + derived stats & confirm (\`confirmStats: true\`)
-   - Step 3 (\`breakthroughs\`): Spend 300 creation-only breakthrough EXP (+ Human +100 shared; unspent creation pool EXP is lost after Step 3). Browse with \`creation_status\`, add/remove freely, advance with \`confirmStep: true\`.
-   - Step 4 (\`classes\`): Spend 1000 EXP (+ Human remainder, - Slow Starter) & 3 IP on classes, internal levels 1–7, and/or creation Interlude Actions (Job/Train/Other). Advance with \`confirmStep: true\`.
+   - Step 3 (\`breakthroughs\`): Spend 300 creation-only breakthrough EXP (+ Human +100 shared; free 300 pool NEVER adds to Spirit Core; unspent creation pool EXP is lost after Step 3). Browse with \`creation_status\`, add/remove freely, advance with \`confirmStep: true\`.
+   - Step 4 (\`classes\`): Spend 1,000 real EXP (+ Human remainder, - Slow Starter) & 3 IP. **KEY BUILD MATH:** Mastering a Tier 1 class costs 800 EXP + 1 IP (100 unlock + 7×100 steps), leaving 200 EXP + 2 IP — enough to immediately **unlock a Tier 2 class** (200 EXP + 1 IP, getting its Key Abilities) with 1 spare IP for Job/Train! You can ALSO spend Step 4 real EXP on **extra Breakthroughs** (\`addBreakthrough\`, 0 IP, adds 1:1 to Spirit Core), OR mix 2–3 Tier 1 classes! Use \`creation_status\` with \`targetClass\`, \`buildGoal\`, \`inspectClass\`, or \`inspectBreakthrough\` (read-only) to help the player plan builds. Advance with \`confirmStep: true\`.
    - Step 5 (\`skills\`): Spend 10 starting skill points (+ any Class Step 2 grants); 1 skill pt = +1 main skill OR +2 expertise points. Advance with \`confirmStep: true\`.
    - Step 6 (\`equipment\`): Spend 3000 Clim (+ Rich Parents +3000, + Job +300) watching Burden Limit. Advance with \`confirmStep: true\`.
    - Step 7 (\`review\`): Set Name/background/details, show the COMPLETE sheet to the player, and wait for explicit approval.
@@ -3414,6 +3426,10 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         playerConfirmedSheet: z.boolean().optional(),
         filterCategory: z.string().optional(),
         limit: z.number().int().min(1).max(60).optional(),
+        targetClass: z.string().optional(),
+        buildGoal: z.string().optional(),
+        inspectClass: z.string().optional(),
+        inspectBreakthrough: z.string().optional(),
         category: OptionCategorySchema.optional(),
         query: z.string().optional()
     })
@@ -3904,7 +3920,8 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                         'Race': `${data.draftSummary.primaryRace}${data.draftSummary.ancestry ? ` (${data.draftSummary.ancestry})` : ''}${data.draftSummary.demonHouse ? ` · House ${data.draftSummary.demonHouse}` : ''}`,
                     } : {}),
                     ...(budgets ? {
-                        'Budgets': `BT ${budgets.breakthroughPoolRemaining}/${budgets.breakthroughPoolTotal} EXP · Class ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP · ${budgets.ipRemaining}/${budgets.ipTotal} IP · Skills ${budgets.skillPointsRemaining}/${budgets.skillPointsTotal} · Clim ${budgets.climRemaining}/${budgets.climTotal}`,
+                        'Budgets': `BT ${budgets.breakthroughPoolRemaining}/${budgets.breakthroughPoolTotal} EXP · Class/Real ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP · ${budgets.ipRemaining}/${budgets.ipTotal} IP · Skills ${budgets.skillPointsRemaining}/${budgets.skillPointsTotal} · Clim ${budgets.climRemaining}/${budgets.climTotal}`,
+                        'Projected Spirit Core': `${budgets.projectedSpiritCore} SC (Astra Resistance ${budgets.spiritCoreBreakdown?.astraResistance ?? Math.floor((budgets.projectedSpiritCore ?? 0) / 500)}; free 300 BT pool adds 0 SC)`,
                     } : {}),
                 });
                 if (guide.whatThisStepIs) {

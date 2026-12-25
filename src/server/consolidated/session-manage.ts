@@ -75,8 +75,8 @@ function characterCreationBanner(): string {
         + '> the player through **ONE step per message** (always STOP and wait for their reply!):\n'
         + '> 1. **Race** (`race` → `race_detail`) — Primary Race + Ancestry / Human (+1 Main, +1 Sub, +100 EXP) / Demon House\n'
         + '> 2. **Stats** (`main_stats` → `sub_stats` → `derived_review`) — Main `[5, 4, 4, 3]`, Sub `[5, 4, 3, 2, 1]`, confirm Derived Stats\n'
-        + '> 3. **Breakthroughs** (`breakthroughs`) — 300 creation-only EXP (unspent discarded at `finalize_creation`)\n'
-        + '> 4. **Classes** (`classes`) — 1,000 EXP (+100 Human) & 3 IP (`unlock_class` / internal levels 1–7 / Interlude Actions)\n'
+        + '> 3. **Breakthroughs** (`breakthroughs`) — 300 free creation-only EXP (+0 Spirit Core; unspent discarded at `finalize_creation`)\n'
+        + '> 4. **Classes & Real-EXP Builds** (`classes`) — 1,000 EXP (+100 Human) & 3 IP (`unlock_class` / levels 1–7; e.g. Master Tier 1 [800] + Unlock Tier 2 [200], OR spend real EXP on extra Breakthroughs, OR mix Tier 1s; use `creation_status` `targetClass`/`buildGoal` to plan)\n'
         + '> 5. **Skills** (`skills`) — 10 starting points + Class Step 2 grants (1 pt = +1 skill or +2 expertise)\n'
         + '> 6. **Equipment** (`equipment`) — 3,000 Clim (+ Rich Parents / Job) watching Burden Limit\n'
         + '> 7. **Review & Finalize** (`review` → `creation_commit` with `playerConfirmedSheet: true`)\n';

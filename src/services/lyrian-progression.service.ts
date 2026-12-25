@@ -1238,6 +1238,12 @@ export interface BuyBreakthroughOptions {
      *  § Character Creation step 3); leftover pool EXP is removed by
      *  finalizeCreation. */
     useCreationPool?: boolean;
+    /** When useCreationPool is true and the breakthrough straddles the
+     *  remaining creation pool (e.g. Human spending 200 + 200 = 400 across
+     *  the 300 free pool + 100 Human bonus EXP), draw the remaining creation
+     *  pool first (+0 Spirit Core) and pay only the remainder from normal EXP
+     *  (+remainder Spirit Core). Default false to preserve strict pool checks. */
+    allowSplitCreationPool?: boolean;
 }
 
 export interface BuyBreakthroughCosts {
@@ -1245,12 +1251,17 @@ export interface BuyBreakthroughCosts {
      *  Training (+100 per acquisition, capped at 700). */
     expGross: number;
     /** Which pool paid: 'creation' = the creation breakthrough pool,
-     *  'exp' = normal EXP (the default once creation is finalized). */
-    pool: 'creation' | 'exp';
-    /** EXP deducted from the paying pool. */
+     *  'exp' = normal EXP (the default once creation is finalized),
+     *  'split' = remaining creation pool + normal EXP spillover. */
+    pool: 'creation' | 'exp' | 'split';
+    /** EXP deducted in total across the paying pool(s). */
     expSpent: number;
-    /** Spirit Core gained: the cost in normal-EXP mode ("Any EXP you spend is
-     *  added to your Spirit Core"), 0 from the creation pool. */
+    /** Portion paid from the free 300 creation breakthrough pool (+0 SC). */
+    creationPoolSpent?: number;
+    /** Portion paid from real EXP (+1 SC per EXP). */
+    realExpSpent?: number;
+    /** Spirit Core gained: the real EXP spent ("Any EXP you spend is
+     *  added to your Spirit Core"), 0 for creation pool EXP. */
     spiritCoreGained: number;
 }
 
@@ -1971,40 +1982,74 @@ export class LyrianProgressionService {
 
         // ── Spending modes ─────────────────────────────────────────────────
         const useCreationPool = options.useCreationPool ?? false;
-        const poolBalance = useCreationPool
-            ? (character.creationBreakthroughExp ?? 0)
-            : (character.exp ?? 0);
-        if (poolBalance < expGross) {
-            throw new Error(useCreationPool
-                ? `Not enough creation breakthrough EXP to buy '${record.name}': `
-                    + `costs ${expGross}, the creation pool has ${poolBalance}`
-                : `Not enough EXP to buy '${record.name}': `
-                    + `costs ${expGross} EXP, the character has ${poolBalance}`);
+        const allowSplit = useCreationPool && (options.allowSplitCreationPool ?? false);
+        const creationPoolBalance = character.creationBreakthroughExp ?? 0;
+        const normalExpBalance = character.exp ?? 0;
+
+        let creationPoolSpent = 0;
+        let realExpSpent = 0;
+
+        if (allowSplit) {
+            creationPoolSpent = Math.min(creationPoolBalance, expGross);
+            realExpSpent = expGross - creationPoolSpent;
+            if (normalExpBalance < realExpSpent) {
+                throw new Error(
+                    `Not enough EXP to buy '${record.name}': costs ${expGross} EXP `
+                    + `(${creationPoolBalance} creation pool + ${normalExpBalance} normal EXP available)`,
+                );
+            }
+        } else if (useCreationPool) {
+            if (creationPoolBalance < expGross) {
+                throw new Error(
+                    `Not enough creation breakthrough EXP to buy '${record.name}': `
+                    + `costs ${expGross}, the creation pool has ${creationPoolBalance}`,
+                );
+            }
+            creationPoolSpent = expGross;
+        } else {
+            if (normalExpBalance < expGross) {
+                throw new Error(
+                    `Not enough EXP to buy '${record.name}': `
+                    + `costs ${expGross} EXP, the character has ${normalExpBalance}`,
+                );
+            }
+            realExpSpent = expGross;
         }
 
-        // ── Spirit Core 9999 spend gate (Skybound Trial), normal EXP only:
-        //    pool EXP "is not added to your spirit core".
+        // ── Spirit Core 9999 spend gate (Skybound Trial), real EXP only:
+        //    creation pool EXP "is not added to your spirit core".
         const spiritCore = character.spiritCore ?? 0;
-        if (!useCreationPool && !character.skyboundCompleted
-            && spiritCore + expGross > LYRIAN_SPIRIT_CORE_EXP_CAP) {
+        if (realExpSpent > 0 && !character.skyboundCompleted
+            && spiritCore + realExpSpent > LYRIAN_SPIRIT_CORE_EXP_CAP) {
             throw new Error(
-                `Spirit Core spend cap: ${spiritCore} + ${expGross} EXP = ${spiritCore + expGross} exceeds `
+                `Spirit Core spend cap: ${spiritCore} + ${realExpSpent} EXP = ${spiritCore + realExpSpent} exceeds `
                 + `the ${LYRIAN_SPIRIT_CORE_EXP_CAP} EXP cap — "Until the trial is completed, EXP cannot be `
                 + `spent past 9999 exp" (complete the Skybound Trial)`,
             );
         }
-        const spiritCoreGained = useCreationPool ? 0 : expGross;
+        const spiritCoreGained = realExpSpent;
+        const poolKind: 'creation' | 'exp' | 'split' =
+            creationPoolSpent > 0 && realExpSpent > 0
+                ? 'split'
+                : creationPoolSpent > 0
+                    ? 'creation'
+                    : 'exp';
 
         // ── Persist: breakthrough row + character row (one writer per table) ──
         const breakthroughProgress = this.classRepo.recordBreakthrough({
             characterId,
             breakthroughId: record.slug,
             expSpent: expGross,
-            fromCreationPool: useCreationPool,
+            fromCreationPool: poolKind === 'creation',
         });
-        const updates: Partial<Character | NPC> = useCreationPool
-            ? { creationBreakthroughExp: poolBalance - expGross }
-            : { exp: poolBalance - expGross, spiritCore: spiritCore + spiritCoreGained };
+        const updates: Partial<Character | NPC> = {};
+        if (creationPoolSpent > 0) {
+            updates.creationBreakthroughExp = creationPoolBalance - creationPoolSpent;
+        }
+        if (realExpSpent > 0) {
+            updates.exp = normalExpBalance - realExpSpent;
+            updates.spiritCore = spiritCore + spiritCoreGained;
+        }
         // V2-05(a): Rich Parents credits its funds at purchase time —
         // "You start the game with an additional 3000 Clim of funds."
         // (catalog description). Keep currency.clim and the scalar clim
@@ -2036,15 +2081,19 @@ export class LyrianProgressionService {
             ability,
             costs: {
                 expGross,
-                pool: useCreationPool ? 'creation' : 'exp',
+                pool: poolKind,
                 expSpent: expGross,
+                creationPoolSpent,
+                realExpSpent,
                 spiritCoreGained,
             },
             breakthroughProgress,
             message: `Bought ${record.name} (rank ${breakthroughProgress.rank})`
-                + (useCreationPool
+                + (poolKind === 'creation'
                     ? ` from the creation breakthrough pool: spent ${expGross} pool EXP (Spirit Core unchanged)`
-                    : ` — spent ${expGross} EXP; Spirit Core ${spiritCore + spiritCoreGained}`)
+                    : poolKind === 'split'
+                        ? ` (split: ${creationPoolSpent} creation pool EXP [+0 SC] + ${realExpSpent} real EXP [+${realExpSpent} SC]; Spirit Core ${spiritCore + spiritCoreGained})`
+                        : ` — spent ${expGross} EXP; Spirit Core ${spiritCore + spiritCoreGained}`)
                 + abilityNote
                 + (richParents ? `; credited +${RICH_PARENTS_CLIM} Clim (Rich Parents funds)` : ''),
         };

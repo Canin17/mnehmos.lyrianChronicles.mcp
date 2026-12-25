@@ -50,6 +50,7 @@ import type {
     LyrianPrimaryRace,
 } from '../content/lyrian-catalog.schema.js';
 import { computeLyrianDerivedStats, type LyrianDerivedStats } from '../engine/lyrian/derived-stats.js';
+import { halve } from '../engine/lyrian/rules-math.js';
 import { validateSkillAllocation } from '../engine/lyrian/skill-caps.js';
 import { resolveLyrianBurden } from '../engine/lyrian/burden.js';
 import {
@@ -210,8 +211,8 @@ const FIELD_OWNER_STEP: Record<string, LyrianCreationStep[]> = {
     mainStats: ['main_stats'],
     subStats: ['sub_stats'],
     confirmStats: ['derived_review'],
-    addBreakthrough: ['breakthroughs'],
-    removeBreakthrough: ['breakthroughs'],
+    addBreakthrough: ['breakthroughs', 'classes'],
+    removeBreakthrough: ['breakthroughs', 'classes'],
     unlockClass: ['classes'],
     advanceClass: ['classes'],
     removeClass: ['classes'],
@@ -253,12 +254,13 @@ const SYSTEM_OVERVIEW = {
     sequence: [
         'Step 1: Race (Primary Race -> Ancestry, Human Bonus Stats, or Demon House/Clan)',
         'Step 2: Stats (Main Stats [5,4,4,3] -> Sub Stats [5,4,3,2,1] -> Derived Stats Review & Confirm)',
-        'Step 3: Breakthroughs (300 creation-only EXP; does NOT add to Spirit Core; unspent pool EXP is lost after Step 3)',
-        'Step 4: Classes (1000 EXP [+100 Human bonus] + 3 Interlude Points; unlock classes, learn ladder steps 1-7, or spend spare IP on Train/Job)',
+        'Step 3: Breakthroughs (300 creation-only EXP; NEVER adds to Spirit Core; unspent pool EXP is lost after Step 3)',
+        'Step 4: Classes & Real-EXP Builds (1000 EXP [+100 Human bonus] + 3 IP: Master a Tier 1 class for 800 EXP + unlock a Tier 2 class for 200 EXP = 1000 EXP, OR mix 2-3 Tier 1 classes, OR spend part of the 1000 EXP on extra Breakthroughs for 0 IP! Real EXP spent here adds 1:1 to Spirit Core)',
         'Step 5: Skills (10 starting points + any Class Step 2 grants; 1 skill point = +1 main skill OR +2 expertise points)',
         'Step 6: Equipment (3000 Clim [+3000 Rich Parents, +300 per Job IP]; track Burden vs Burden Limit)',
         'Step 7: Review & Finalize (Name, background, full sheet preview -> player confirms -> creation_commit)',
     ],
+    buildPlanningTip: 'Use creation_status with targetClass (e.g. "chronomancer", "guardian"), buildGoal (e.g. "tank", "healer", "stealth"), inspectClass, or inspectBreakthrough anytime (read-only) to help the player plan valid 1000-EXP builds without rushing ahead.',
     goldenPacingRules: [
         'ONE STEP AT A TIME: Never invent, assume, or auto-fill choices the player has not explicitly made.',
         'STOP AND ASK: After every creation_start or creation_step response, explain the current step clearly, present its options, and END YOUR TURN to wait for the player.',
@@ -274,6 +276,8 @@ export interface DraftBreakthroughEntry {
     slug: string;
     name: string;
     cost: number;
+    /** 'creation' = Step 3 free 300-EXP pool (+ Human spillover); 'exp' = Step 4 real Class EXP (+SC, 0 IP). */
+    pool?: 'creation' | 'exp';
 }
 
 export interface DraftClassEntry {
@@ -348,6 +352,14 @@ export interface CreationStatusInput {
     query?: string;
     category?: string;
     limit?: number;
+    /** Read-only build planner: analyze how to reach a Tier 1/2/3 class at creation. */
+    targetClass?: string;
+    /** Read-only build planner: recommend T1/T2 paths, breakthroughs, and stats for a concept/role. */
+    buildGoal?: string;
+    /** Read-only inspector: full resolved Key Abilities + 7-step ladder for a class. */
+    inspectClass?: string;
+    /** Read-only inspector: full catalog details for a breakthrough. */
+    inspectBreakthrough?: string;
 }
 
 export interface CreationStepInput {
@@ -628,16 +640,34 @@ function parseStep2SkillPoints(klass: LyrianClass): number {
     return match ? Number(match[1]) : 5;
 }
 
+export interface SpiritCoreBreakdown {
+    total: number;
+    fromCreationBreakthroughPool: 0;
+    creationBreakthroughPoolSpent: number;
+    fromHumanBreakthroughSpillover: number;
+    fromStep4RealExpBreakthroughs: number;
+    fromClassesNetExp: number;
+    duplicateAbilityRefunds: number;
+    astraResistance: number;
+    skyboundCap: number;
+    rule: string;
+}
+
 export interface DraftBudgetSummary {
     breakthroughPoolTotal: number;
     humanBonusExpTotal: number;
     breakthroughExpSpent: number;
     breakthroughPoolRemaining: number;
     humanBonusSpentOnBreakthroughs: number;
+    step4BreakthroughExpSpent: number;
     classExpBudget: number;
+    classExpGross: number;
+    duplicateAbilityRefunds: number;
     classExpSpent: number;
+    totalRealExpSpentInStep4: number;
     classExpRemaining: number;
     projectedSpiritCore: number;
+    spiritCoreBreakdown: SpiritCoreBreakdown;
     ipTotal: number;
     ipSpentOnClasses: number;
     ipSpentOnInterludes: number;
@@ -656,9 +686,92 @@ export interface DraftBudgetSummary {
     overBurdenLimit: boolean;
 }
 
+/** Simulate exact LyrianProgressionService duplicate-ability refunds across the draft's breakthroughs & classes. */
+function computeClassExpAndRefunds(state: LyrianCreationDraftState): {
+    classExpGross: number;
+    classExpNet: number;
+    duplicateAbilityRefunds: number;
+    skillPointsFromClasses: number;
+} {
+    const known = new Set<string>();
+    // Breakthrough-linked True Abilities learned before classes
+    for (const bt of state.breakthroughs) {
+        if ((bt.pool ?? 'creation') === 'exp') continue;
+        const rec = findLyrianBreakthrough(bt.slug);
+        if (rec?.abilityId) known.add(rec.abilityId);
+    }
+
+    let classExpGross = 0;
+    let duplicateAbilityRefunds = 0;
+    let skillPointsFromClasses = 0;
+
+    for (const cls of state.classes) {
+        const klass = findLyrianClass(cls.slug);
+        const unlockGross = cls.tier * EXP_PER_CLASS_TIER;
+        classExpGross += unlockGross;
+
+        if (klass) {
+            // Key-ability duplicate check (mirrors LyrianProgressionService.unlockClass)
+            const keyIds = klass.keyAbilityIds;
+            const dupCount = keyIds.filter((kaId) => {
+                if (known.has(kaId)) return true;
+                const ka = findLyrianKeyAbility(kaId);
+                return Boolean(ka?.associatedAbilityId && known.has(ka.associatedAbilityId));
+            }).length;
+            if (keyIds.length > 0 && dupCount === keyIds.length) {
+                duplicateAbilityRefunds += unlockGross;
+            } else if (dupCount > 0) {
+                duplicateAbilityRefunds += halve(unlockGross);
+            }
+            for (const kaId of keyIds) {
+                known.add(kaId);
+                const ka = findLyrianKeyAbility(kaId);
+                if (ka?.associatedAbilityId) known.add(ka.associatedAbilityId);
+            }
+
+            // Ladder steps 1..targetLevel (mirrors LyrianProgressionService.unlockClassAbility)
+            for (let step = 1; step <= cls.targetLevel; step += 1) {
+                classExpGross += LYRIAN_CLASS_STEP_EXP_COST;
+                if (step === 2) {
+                    skillPointsFromClasses += parseStep2SkillPoints(klass);
+                    continue;
+                }
+                const abId = step === 1 ? klass.progression.step1AbilityId
+                    : step === 3 ? klass.progression.step3AbilityId
+                        : step === 5 ? klass.progression.step5AbilityId
+                            : step === 7 ? klass.progression.step7UltimateAbilityId
+                                : null;
+                if (abId) {
+                    if (known.has(abId)) {
+                        duplicateAbilityRefunds += LYRIAN_CLASS_STEP_EXP_COST;
+                    } else {
+                        known.add(abId);
+                    }
+                }
+            }
+        } else {
+            classExpGross += cls.targetLevel * LYRIAN_CLASS_STEP_EXP_COST;
+            if (cls.targetLevel >= 2) skillPointsFromClasses += 5;
+        }
+    }
+
+    return {
+        classExpGross,
+        classExpNet: Math.max(0, classExpGross - duplicateAbilityRefunds),
+        duplicateAbilityRefunds,
+        skillPointsFromClasses,
+    };
+}
+
 export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudgetSummary {
     const humanBonusExpTotal = isHumanDraft(state) ? CREATION_HUMAN_BONUS_EXP : 0;
-    const breakthroughExpSpent = state.breakthroughs.reduce((sum, b) => sum + b.cost, 0);
+
+    // Separate Step 3 creation-pool breakthroughs from Step 4 real-EXP breakthroughs.
+    const creationStepBreakthroughs = state.breakthroughs.filter((b) => (b.pool ?? 'creation') !== 'exp');
+    const step4ExpBreakthroughs = state.breakthroughs.filter((b) => b.pool === 'exp');
+
+    const breakthroughExpSpent = creationStepBreakthroughs.reduce((sum, b) => sum + b.cost, 0);
+    const creationBreakthroughPoolSpent = Math.min(CREATION_BT_BUDGET, breakthroughExpSpent);
     const breakthroughPoolRemaining = Math.max(0, CREATION_BT_BUDGET - breakthroughExpSpent);
     const humanBonusSpentOnBreakthroughs = Math.min(
         humanBonusExpTotal,
@@ -673,20 +786,27 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
     );
     const classExpBudget = (CREATION_CLASS_EXP_BASE - slowStarterPenalty) + humanBonusForClasses + trainBonusExp;
 
-    let classExpSpent = 0;
-    let skillPointsFromClasses = 0;
-    for (const cls of state.classes) {
-        const unlockExp = cls.tier * EXP_PER_CLASS_TIER;
-        const stepsExp = cls.targetLevel * LYRIAN_CLASS_STEP_EXP_COST;
-        classExpSpent += unlockExp + stepsExp;
-        if (cls.targetLevel >= 2) {
-            const klass = findLyrianClass(cls.slug);
-            skillPointsFromClasses += klass ? parseStep2SkillPoints(klass) : 5;
-        }
-    }
-    const classExpRemaining = Math.max(0, classExpBudget - classExpSpent);
-    // Creation breakthrough pool does NOT add to Spirit Core; Human bonus spillover + class EXP DO.
-    const projectedSpiritCore = humanBonusSpentOnBreakthroughs + classExpSpent;
+    const { classExpGross, classExpNet, duplicateAbilityRefunds, skillPointsFromClasses } = computeClassExpAndRefunds(state);
+    const step4BreakthroughExpSpent = step4ExpBreakthroughs.reduce((sum, b) => sum + b.cost, 0);
+    const totalRealExpSpentInStep4 = classExpNet + step4BreakthroughExpSpent;
+    const classExpRemaining = Math.max(0, classExpBudget - totalRealExpSpentInStep4);
+
+    // Spirit Core = total REAL EXP spent.
+    // Free 300 creation breakthrough pool NEVER adds to Spirit Core.
+    // Human spillover over 300, Step 4 extra breakthroughs, and net Class EXP DO add 1:1.
+    const projectedSpiritCore = humanBonusSpentOnBreakthroughs + classExpNet + step4BreakthroughExpSpent;
+    const spiritCoreBreakdown: SpiritCoreBreakdown = {
+        total: projectedSpiritCore,
+        fromCreationBreakthroughPool: 0,
+        creationBreakthroughPoolSpent,
+        fromHumanBreakthroughSpillover: humanBonusSpentOnBreakthroughs,
+        fromStep4RealExpBreakthroughs: step4BreakthroughExpSpent,
+        fromClassesNetExp: classExpNet,
+        duplicateAbilityRefunds,
+        astraResistance: Math.floor(projectedSpiritCore / 500),
+        skyboundCap: 9999,
+        rule: 'Spirit Core = total REAL EXP spent. The free 300 creation breakthrough pool NEVER adds to Spirit Core; Human spillover, Step 4 extra breakthroughs, and net Class EXP (after duplicate refunds) DO add 1:1 to Spirit Core.',
+    };
 
     const ipSpentOnClasses = state.classes.length;
     const ipSpentOnInterludes = state.interludeActions.length;
@@ -725,10 +845,15 @@ export function computeDraftBudgets(state: LyrianCreationDraftState): DraftBudge
         breakthroughExpSpent,
         breakthroughPoolRemaining,
         humanBonusSpentOnBreakthroughs,
+        step4BreakthroughExpSpent,
         classExpBudget,
-        classExpSpent,
+        classExpGross,
+        duplicateAbilityRefunds,
+        classExpSpent: classExpNet,
+        totalRealExpSpentInStep4,
         classExpRemaining,
         projectedSpiritCore,
+        spiritCoreBreakdown,
         ipTotal: CREATION_IP_MAX,
         ipSpentOnClasses,
         ipSpentOnInterludes,
@@ -1028,20 +1153,22 @@ function buildStepGuide(step: LyrianCreationStep, state: LyrianCreationDraftStat
         case 'classes':
             return {
                 ...base,
-                whatThisStepIs: 'Spend your starting Class EXP and 3 Interlude Points (IP) to unlock classes, learn ordered internal class levels (1-7), and optionally take creation Interlude Actions.',
+                whatThisStepIs: 'Spend your starting real EXP (1,000 base [+100 Human bonus, -200 Slow Starter]) and 3 Interlude Points (IP) to build your class kit — unlock classes, master Tier 1 classes to immediately enter Tier 2, mix multiple classes, buy extra Breakthroughs with real EXP (0 IP), or spend spare IP on Interlude Actions.',
                 rules: [
-                    `Class EXP: ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP remaining | Interlude Points: ${budgets.ipRemaining}/${budgets.ipTotal} IP remaining | Projected Spirit Core: ${budgets.projectedSpiritCore}.`,
-                    'Unlocking a class costs 1 IP + (Tier x 100) EXP (Tier 1 = 100 EXP + 1 IP; Tier 2 = 200 EXP + 1 IP; Tier 3 = 300 EXP + 1 IP) and grants its Key Abilities (internal level 0).',
-                    'Advancing a class ladder costs 100 EXP per step (0 IP) in strict order 1 -> 7: Steps 1/3/5 = True Abilities; Step 2 = +5 Skill Points (spent in Step 5); Step 4 = Heart (+1 Sub Stat); Step 6 = Soul (+1 Main Stat); Step 7 = Ultimate/Secret Art -> MASTERED!',
-                    'Mastering a Tier 1 class (100 unlock + 700 ladder = 800 EXP, 1 IP) can unlock Tier 2 prerequisites.',
-                    'Unused IP can be spent on Interlude Actions: job (+300 Clim for Equipment), train (+25 EXP), or other (GM decides).',
-                    'Interactive step: unlocking/advancing/removing classes STAYS on Step 4 until you pass confirmStep: true.',
+                    `Real EXP: ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP remaining | Interlude Points: ${budgets.ipRemaining}/${budgets.ipTotal} IP remaining | Projected Spirit Core: ${budgets.projectedSpiritCore} (Astra Resistance ${budgets.spiritCoreBreakdown.astraResistance}).`,
+                    'LEVEL NUMBERING NOTE: Unlocking a class gives its Key Abilities (targetLevel: 0 in MCP, shown as "Level 1" on the web builder). Each ladder step 1-7 costs 100 EXP (targetLevel: 7 = Mastered, shown as "Level 8" on the web builder).',
+                    'MASTERING A TIER 1 CLASS COSTS 800 EXP + 1 IP (100 unlock + 700 ladder). That leaves 200 EXP + 2 IP — EXACTLY enough to UNLOCK A TIER 2 CLASS (200 EXP + 1 IP, getting its Key Abilities) AND still have 1 spare IP for Job (+300 Clim) or Train (+25 EXP)!',
+                    'YOU CAN ALSO SPEND REAL CLASS EXP ON EXTRA BREAKTHROUGHS right here in Step 4 using addBreakthrough (costs 0 IP, adds 1:1 to Spirit Core — e.g. Master a Tier 1 class for 800 EXP + buy a 200-EXP Breakthrough = 1,000 EXP, 1,000 Spirit Core)!',
+                    'Step costs: Tier 1 unlock = 100 EXP + 1 IP | Tier 2 unlock = 200 EXP + 1 IP | Tier 3 unlock = 300 EXP + 1 IP | Ladder step = 100 EXP, 0 IP (Steps 1/3/5 = True Abilities; Step 2 = +5 Skill Points pooled into Step 5; Step 4 = Heart +1 Sub Stat; Step 6 = Soul +1 Main Stat; Step 7 = Ultimate/Secret Art -> Mastered).',
+                    'Spirit Core rule: Every point of net real EXP spent in Step 4 (on classes OR extra breakthroughs; duplicate abilities are refunded!) adds 1:1 to Spirit Core. The free 300 creation breakthrough pool from Step 3 NEVER adds to Spirit Core.',
+                    'Interactive step: unlocking/advancing/removing classes or adding Step-4 breakthroughs STAYS on Step 4 until you pass confirmStep: true.',
                 ],
                 whatToExplainToPlayer: [
-                    'Explain how Lyrian classes work (NO character level; 1000 EXP + 3 IP to mix-and-match classes and internal levels 1-7; explain their remaining EXP & IP).',
-                    'Present relevant Tier 1 classes (or search with creation_status { draftId, query }) and ask which class(es) and levels the player wants.',
+                    `Explain clearly what their ${budgets.classExpBudget} EXP + ${budgets.ipTotal} IP can build: (1) Master 1 Tier 1 class (800 EXP, 1 IP) + unlock a Tier 2 class it qualifies for (200 EXP, 1 IP) + 1 spare IP; (2) Master 1 Tier 1 class (800 EXP) + spend 200 EXP on extra Breakthrough(s) (0 IP); or (3) Mix 2-3 Tier 1 classes for broader kits and extra Step 2 skill points.`,
+                    'Use creation_status with targetClass (e.g. "chronomancer", "guardian"), buildGoal (e.g. "tank", "healer", "lightning"), or inspectClass to show the player real Tier 2 paths and exact abilities before they choose.',
+                    'Ask which build direction / class(es) they want — do NOT auto-pick classes for them.',
                 ],
-                howToSubmit: 'Browse with creation_status { draftId, query }. Modify with creation_step { draftId, step: "classes", unlockClass | advanceClass (+ targetLevel/heartChoice/soulChoice) | removeClass | interludeAction, playerChoice }. Pass confirmStep: true when done.',
+                howToSubmit: 'Plan/inspect (read-only): creation_status { draftId, targetClass | buildGoal | inspectClass | query }. Modify: creation_step { draftId, step: "classes", unlockClass | advanceClass (+ targetLevel/heartChoice/soulChoice) | removeClass | addBreakthrough | removeBreakthrough | interludeAction, playerChoice }. Pass confirmStep: true when done.',
             };
 
         case 'skills':
@@ -1295,25 +1422,32 @@ function buildStepOptions(
                 .map((klass) => {
                     const reqCheck = evaluateClassRequirements(klass.requirements, reqCtx);
                     const { heartOptions, soulOptions } = lyrianClassStepStatOptions(klass);
+                    const ladderLength = lyrianClassLadderLength(klass);
+                    const unlockCostExp = klass.tier * EXP_PER_CLASS_TIER;
                     return {
                         slug: klass.slug,
                         name: klass.name,
                         tier: klass.tier,
                         role: klass.role2 ? `${klass.role1} / ${klass.role2}` : klass.role1,
                         difficulty: klass.difficulty,
-                        unlockCostExp: klass.tier * EXP_PER_CLASS_TIER,
+                        unlockCostExp,
                         unlockCostIp: 1,
                         stepCostExp: LYRIAN_CLASS_STEP_EXP_COST,
-                        ladderLength: lyrianClassLadderLength(klass),
+                        ladderLength,
+                        costToMaster: unlockCostExp + ladderLength * LYRIAN_CLASS_STEP_EXP_COST,
                         requirements: klass.requirements || 'None',
                         requirementsMet: reqCheck.met,
                         heartOptions,
                         soulOptions,
                         alreadyOwned: ownedSlugs.has(klass.slug),
+                        ...(klass.tier === 1 ? { masteringUnlocksTier2: getTier2UpgradesForTier1(klass) } : {}),
                         summary: summarizeText(klass.description, 150),
                     };
                 })
                 .sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
+
+            const buildPatterns = buildStartingBuildPatterns(budgets.classExpBudget, budgets.ipTotal);
+            const remainingBudgetSuggestions = buildRemainingBudgetSuggestions(state, budgets);
 
             return {
                 totalMatching: matching.length,
@@ -1324,9 +1458,14 @@ function buildStepOptions(
                     expBudget: budgets.classExpBudget,
                     ipRemaining: budgets.ipRemaining,
                     ipTotal: budgets.ipTotal,
+                    projectedSpiritCore: budgets.projectedSpiritCore,
+                    duplicateAbilityRefunds: budgets.duplicateAbilityRefunds,
                 },
+                buildPatterns,
+                remainingBudgetSuggestions,
                 classes: matching.slice(0, limit),
                 selectedClasses: state.classes,
+                step4ExpBreakthroughs: state.breakthroughs.filter((b) => b.pool === 'exp'),
                 interludeActions: Object.values(CREATION_INTERLUDE_ACTIONS),
                 selectedInterludeActions: state.interludeActions,
             };
@@ -1479,6 +1618,429 @@ function buildPacingBlock(step: LyrianCreationStep, state: LyrianCreationDraftSt
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// BUILD PLANNING & CATALOG INSPECTION HELPERS (Read-only LLM aids)
+// ═══════════════════════════════════════════════════════════════════════════
+
+function escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Return Tier 2 classes whose requirements text mentions mastering this Tier 1 class. */
+function getTier2UpgradesForTier1(t1Class: LyrianClass): Array<{ slug: string; name: string; role: string; unlockCostExp: number }> {
+    const catalog = getLyrianCatalog();
+    const pattern = new RegExp(`\\b${escapeRegex(t1Class.name)}\\b`, 'i');
+    return catalog.classes
+        .filter((c) => c.tier === 2 && pattern.test(c.requirements))
+        .map((c) => ({
+            slug: c.slug,
+            name: c.name,
+            role: c.role2 ? `${c.role1} / ${c.role2}` : c.role1,
+            unlockCostExp: c.tier * EXP_PER_CLASS_TIER,
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function buildStartingBuildPatterns(classExpBudget: number, ipTotal: number) {
+    const patterns: Array<{
+        pattern: string;
+        costSummary: string;
+        howItWorks: string;
+        feasibleWithCurrentBudget: boolean;
+    }> = [
+        {
+            pattern: 'Tier 2 Specialist (Master T1 + Unlock T2)',
+            costSummary: '800 EXP (Master T1, 1 IP) + 200 EXP (Unlock T2, 1 IP) = 1,000 EXP, 2 IP (+ 1 spare IP)',
+            howItWorks: 'Mastering a Tier 1 class costs 100 unlock + 7x100 ladder = 800 EXP (targetLevel: 7). That leaves 200 EXP to immediately unlock any Tier 2 class it qualifies for (targetLevel: 0, granting its Key Abilities — "Level 1" on the web builder), with 1 IP left for Job (+300 Clim) or Train (+25 EXP).'
+                + (classExpBudget >= 1100 ? ' With your 1,100 EXP (Human bonus), you can even buy Step 1 of that Tier 2 class!' : ''),
+            feasibleWithCurrentBudget: classExpBudget >= 1000 && ipTotal >= 2,
+        },
+        {
+            pattern: 'Mastered T1 + Extra Breakthrough (Real EXP)',
+            costSummary: '800 EXP (Master T1, 1 IP) + 200 EXP (Breakthrough, 0 IP) = 1,000 EXP, 1 IP (+ 2 spare IP)',
+            howItWorks: 'You can spend part of your Step 4 starting EXP on extra Breakthroughs using addBreakthrough (0 IP, adds 1:1 to Spirit Core) — e.g. Master a Tier 1 class for 800 EXP and buy a 200-EXP Breakthrough (or two 100-EXP Breakthroughs), leaving 2 IP for Job/Train!',
+            feasibleWithCurrentBudget: classExpBudget >= 800 && ipTotal >= 1,
+        },
+        {
+            pattern: 'Dual-Class Hybrid (Two Tier 1 Classes)',
+            costSummary: 'e.g. T1 Class A to L4 (500 EXP, 1 IP) + T1 Class B to L4 (500 EXP, 1 IP) = 1,000 EXP, 2 IP (+ 1 spare IP)',
+            howItWorks: 'Two Tier 1 classes at internal level 4 each give two Key Ability kits, BOTH Step 2 skill grants (+10 bonus skill points for Step 5!), and BOTH Step 4 Heart (+1 Sub Stat) bonuses.',
+            feasibleWithCurrentBudget: classExpBudget >= 800 && ipTotal >= 2,
+        },
+        {
+            pattern: 'Tri-Class / Broad Foundation (Three Tier 1 Classes)',
+            costSummary: '300 EXP (3 unlocks, 3 IP) + 7 ladder steps (700 EXP) = 1,000 EXP, 3 IP',
+            howItWorks: 'Three Tier 1 classes (e.g. L3 + L2 + L2) grant three Key Ability kits and up to +15 bonus skill points from three Step 2 grants.',
+            feasibleWithCurrentBudget: classExpBudget >= 800 && ipTotal >= 3,
+        },
+    ];
+    return patterns;
+}
+
+function buildRemainingBudgetSuggestions(state: LyrianCreationDraftState, budgets: DraftBudgetSummary) {
+    const catalog = getLyrianCatalog();
+    const reqCtx = buildRequirementContextFromDraft(state);
+    const ownedClassSlugs = new Set(state.classes.map((c) => c.slug));
+    const ownedBtSlugs = new Set(state.breakthroughs.map((b) => b.slug));
+
+    const masteredNames = state.classes
+        .map((c) => {
+            const klass = findLyrianClass(c.slug);
+            return klass && c.targetLevel >= lyrianClassLadderLength(klass) ? klass.name : null;
+        })
+        .filter((n): n is string => n !== null);
+    const matchesMastered = (reqText: string) =>
+        masteredNames.some((name) => new RegExp(`\\b${escapeRegex(name)}\\b`, 'i').test(reqText));
+
+    const unlockedTier2Affordable = budgets.ipRemaining >= 1 && budgets.classExpRemaining >= 200
+        ? catalog.classes
+            .filter((c) => c.tier === 2 && !ownedClassSlugs.has(c.slug))
+            .filter((c) => evaluateClassRequirements(c.requirements, reqCtx).met)
+            .map((c) => ({
+                slug: c.slug,
+                name: c.name,
+                role: c.role2 ? `${c.role1} / ${c.role2}` : c.role1,
+                unlockCostExp: 200,
+                unlockCostIp: 1,
+                unlockedByMastery: matchesMastered(c.requirements),
+            }))
+            .sort((a, b) => Number(b.unlockedByMastery) - Number(a.unlockedByMastery) || a.name.localeCompare(b.name))
+            .slice(0, 12)
+        : [];
+
+    const affordableExtraBreakthroughs = budgets.classExpRemaining >= 100
+        ? catalog.breakthroughs
+            .filter((bt) => (bt.repeatable || !ownedBtSlugs.has(bt.slug)) && checkBreakthroughEligibility(bt, state).eligible)
+            .map((bt) => ({ slug: bt.slug, name: bt.name, cost: nextBreakthroughCost(state, bt), summary: summarizeText(bt.description, 100) }))
+            .filter((bt) => bt.cost > 0 && bt.cost <= budgets.classExpRemaining)
+            .sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name))
+            .slice(0, 8)
+        : [];
+
+    const options: string[] = [];
+    if (unlockedTier2Affordable.length > 0) {
+        options.push(
+            `Unlock a Tier 2 class you NOW qualify for (200 EXP + 1 IP, internal level 0 / Key Abilities): ${unlockedTier2Affordable.slice(0, 6).map((c) => c.name).join(', ')}${unlockedTier2Affordable.length > 6 ? `, +${unlockedTier2Affordable.length - 6} more` : ''}.`,
+        );
+    }
+    if (budgets.classExpRemaining >= 100) {
+        options.push(
+            `Spend up to ${budgets.classExpRemaining} remaining real EXP on extra Breakthrough(s) right here in Step 4 using addBreakthrough (0 IP, adds 1:1 to Spirit Core).`,
+        );
+    }
+    if (budgets.classExpRemaining >= 100 && state.classes.some((c) => c.targetLevel < 7)) {
+        options.push(`Advance an owned class further along its 1-7 ladder (100 EXP per step, 0 IP).`);
+    }
+    if (budgets.ipRemaining >= 1 && budgets.classExpRemaining >= 100) {
+        options.push(`Unlock another Tier 1 class (100 EXP + 1 IP) and invest remaining EXP into its ladder.`);
+    }
+    if (budgets.ipRemaining >= 1) {
+        options.push(`Spend ${budgets.ipRemaining} spare Interlude Point(s) on Job (+300 Clim each) or Train (+25 EXP each).`);
+    }
+
+    return {
+        expRemaining: budgets.classExpRemaining,
+        ipRemaining: budgets.ipRemaining,
+        summaryHints: options,
+        unlockedTier2Affordable,
+        affordableExtraBreakthroughs,
+    };
+}
+
+function formatAbilityCostShort(ab: { apCost: number | string | null; rpCost: number | string | null; manaCost: number | string | null; otherCosts: string }): string {
+    const parts: string[] = [];
+    if (ab.manaCost !== null && `${ab.manaCost}`.trim() !== '') parts.push(`${ab.manaCost} MP`);
+    if (ab.apCost !== null && `${ab.apCost}`.trim() !== '') parts.push(`${ab.apCost} AP`);
+    if (ab.rpCost !== null && `${ab.rpCost}`.trim() !== '') parts.push(`${ab.rpCost} RP`);
+    if (ab.otherCosts?.trim()) parts.push(ab.otherCosts.trim());
+    return parts.join(' · ') || 'Passive / Free';
+}
+
+function resolveClassDetails(klass: LyrianClass) {
+    const { heartOptions, soulOptions } = lyrianClassStepStatOptions(klass);
+    const ladderLength = lyrianClassLadderLength(klass);
+    const unlockCostExp = klass.tier * EXP_PER_CLASS_TIER;
+    const keyAbilities = klass.keyAbilityIds.map((id) => {
+        const ka = findLyrianKeyAbility(id);
+        if (!ka) return { id, name: id, benefits: [] as string[], associatedAbility: null };
+        const assoc = ka.associatedAbilityId ? findLyrianAbility(ka.associatedAbilityId) : undefined;
+        return {
+            slug: ka.slug,
+            name: ka.name,
+            benefits: ka.benefits,
+            associatedAbility: assoc ? { name: assoc.name, cost: formatAbilityCostShort(assoc), description: assoc.description } : null,
+        };
+    });
+
+    const resolveStepAb = (id: string | null) => {
+        if (!id) return null;
+        const ab = findLyrianAbility(id);
+        return ab ? { slug: ab.slug, name: ab.name, cost: formatAbilityCostShort(ab), description: ab.description } : { id };
+    };
+
+    const ladder = [
+        { internalLevel: 1, webLevel: 2, kind: 'ability', expCost: 100, ability: resolveStepAb(klass.progression.step1AbilityId) },
+        { internalLevel: 2, webLevel: 3, kind: 'skills', expCost: 100, text: klass.progression.step2SkillsText, skillPointsGranted: parseStep2SkillPoints(klass) },
+        { internalLevel: 3, webLevel: 4, kind: 'ability', expCost: 100, ability: resolveStepAb(klass.progression.step3AbilityId) },
+        { internalLevel: 4, webLevel: 5, kind: 'heart', expCost: 100, text: klass.progression.step4HeartText, heartOptions },
+        { internalLevel: 5, webLevel: 6, kind: 'ability', expCost: 100, ability: resolveStepAb(klass.progression.step5AbilityId) },
+        { internalLevel: 6, webLevel: 7, kind: 'soul', expCost: 100, text: klass.progression.step6SoulText, soulOptions },
+        { internalLevel: 7, webLevel: 8, kind: 'ultimate', expCost: 100, ability: resolveStepAb(klass.progression.step7UltimateAbilityId) },
+    ];
+
+    return {
+        slug: klass.slug,
+        name: klass.name,
+        tier: klass.tier,
+        role: klass.role2 ? `${klass.role1} / ${klass.role2}` : klass.role1,
+        difficulty: klass.difficulty,
+        requirements: klass.requirements || 'None',
+        unlockCostExp,
+        unlockCostIp: 1,
+        costToMaster: unlockCostExp + ladderLength * LYRIAN_CLASS_STEP_EXP_COST,
+        ladderLength,
+        description: klass.description,
+        guide: klass.guide || null,
+        keyAbilities,
+        ladder,
+        ...(klass.tier === 1 ? { masteringUnlocksTier2: getTier2UpgradesForTier1(klass) } : {}),
+    };
+}
+
+function resolveBreakthroughDetails(bt: LyrianBreakthrough, state: LyrianCreationDraftState) {
+    const linked = bt.abilityId ? findLyrianAbility(bt.abilityId) : undefined;
+    const elig = checkBreakthroughEligibility(bt, state);
+    return {
+        slug: bt.slug,
+        name: bt.name,
+        cost: nextBreakthroughCost(state, bt),
+        repeatable: bt.repeatable,
+        requirements: bt.requirements || 'None',
+        eligibleForDraft: elig.eligible,
+        ineligibleReason: elig.reason ?? null,
+        description: bt.description,
+        linkedAbility: linked ? { name: linked.name, cost: formatAbilityCostShort(linked), description: linked.description } : null,
+        buyingNote: 'Can be bought in Step 3 with the free 300 creation breakthrough pool (+0 Spirit Core), OR in Step 4 with real Class EXP (0 IP, adds 1:1 to Spirit Core).',
+    };
+}
+
+function planBuildForTargetClass(targetQuery: string, state: LyrianCreationDraftState) {
+    const klass = findLyrianClass(targetQuery);
+    if (!klass) {
+        const suggestions = searchLyrianCatalog(targetQuery, { types: ['classes'], limit: 6 })
+            .map((s) => `${s.name} (Tier ${s.tier})`);
+        return {
+            found: false,
+            query: targetQuery,
+            suggestions,
+            message: `Class '${targetQuery}' not found.${suggestions.length ? ` Closest matches: ${suggestions.join(', ')}.` : ''}`,
+        };
+    }
+
+    const budgets = computeDraftBudgets(state);
+    const totalAvailableExp = budgets.classExpBudget;
+    const details = resolveClassDetails(klass);
+    const catalog = getLyrianCatalog();
+
+    if (klass.tier === 1) {
+        const costToMaster = details.costToMaster; // 800
+        const expLeftAfterMaster = totalAvailableExp - costToMaster;
+        const t2Upgrades = getTier2UpgradesForTier1(klass);
+        return {
+            found: true,
+            targetClass: details,
+            reachableAtCreation: totalAvailableExp >= details.unlockCostExp,
+            creationPaths: [
+                {
+                    label: `Unlock ${klass.name} (Key Abilities only)`,
+                    totalExp: details.unlockCostExp,
+                    totalIp: 1,
+                    expRemaining: totalAvailableExp - details.unlockCostExp,
+                    ipRemaining: budgets.ipTotal - 1,
+                    spiritCore: details.unlockCostExp,
+                },
+                ...(totalAvailableExp >= costToMaster ? [{
+                    label: `Master ${klass.name} (all 7 steps) + ${expLeftAfterMaster >= 200 ? 'Unlock a Tier 2 class OR buy a 200-EXP Breakthrough' : 'Extra steps/breakthrough'}`,
+                    totalExp: costToMaster,
+                    totalIp: 1,
+                    expRemaining: expLeftAfterMaster,
+                    ipRemaining: budgets.ipTotal - 1,
+                    spiritCore: costToMaster,
+                    unlockedTier2Options: expLeftAfterMaster >= 200 ? t2Upgrades.slice(0, 10) : [],
+                }] : []),
+            ],
+        };
+    }
+
+    // Tier 2 or Tier 3: find Tier 1 prerequisites whose mastery unlocks this class!
+    const t1Prereqs = catalog.classes
+        .filter((c) => c.tier === 1 && new RegExp(`\\b${escapeRegex(c.name)}\\b`, 'i').test(klass.requirements));
+
+    // Check if the class can be unlocked directly (no mastered T1 needed, e.g. via elemental mastery / race / breakthrough)
+    const baseCtx = buildRequirementContextFromDraft(state);
+    const directlyMet = evaluateClassRequirements(klass.requirements, baseCtx).met;
+
+    const creationPaths: Array<Record<string, unknown>> = [];
+
+    if (directlyMet && totalAvailableExp >= details.unlockCostExp) {
+        const extraStepsPossible = Math.min(7, Math.floor((totalAvailableExp - details.unlockCostExp) / LYRIAN_CLASS_STEP_EXP_COST));
+        creationPaths.push({
+            label: `Direct unlock ${klass.name} (Tier ${klass.tier}) — requirements already met!`,
+            steps: [
+                `Unlock ${klass.name} (${details.unlockCostExp} EXP, 1 IP)`,
+                `Up to ${extraStepsPossible} internal ladder step(s) affordable with remaining ${totalAvailableExp - details.unlockCostExp} EXP`,
+            ],
+            totalExp: details.unlockCostExp,
+            totalIp: 1,
+            expRemaining: totalAvailableExp - details.unlockCostExp,
+            ipRemaining: budgets.ipTotal - 1,
+            spiritCore: details.unlockCostExp,
+        });
+    }
+
+    for (const prereq of t1Prereqs) {
+        const prereqMasterCost = prereq.tier * EXP_PER_CLASS_TIER + lyrianClassLadderLength(prereq) * LYRIAN_CLASS_STEP_EXP_COST; // 800
+        const totalExp = prereqMasterCost + details.unlockCostExp; // 800 + 200 = 1000 for Tier 2
+        const totalIp = 2;
+        if (totalExp <= totalAvailableExp && totalIp <= budgets.ipTotal) {
+            // Simulate mastering this T1 prereq to see if any secondary requirement remains (e.g. weapon proficiency, element, race)
+            const simCtx: LyrianRequirementContext = {
+                ...baseCtx,
+                masteredClassSlugs: new Set([...baseCtx.masteredClassSlugs, prereq.slug]),
+                ownedClassSteps: { ...baseCtx.ownedClassSteps, [prereq.slug]: 7 },
+            };
+            const simCheck = evaluateClassRequirements(klass.requirements, simCtx);
+            const remainingExp = totalAvailableExp - totalExp;
+            const remainingIp = budgets.ipTotal - totalIp;
+            creationPaths.push({
+                label: `Master ${prereq.name} (800 EXP, 1 IP) -> Unlock ${klass.name} (${details.unlockCostExp} EXP, 1 IP)`,
+                prereqClass: { slug: prereq.slug, name: prereq.name, targetLevel: 7 },
+                targetClassUnlock: { slug: klass.slug, name: klass.name, targetLevel: 0 },
+                totalExp,
+                totalIp,
+                expRemaining: remainingExp,
+                ipRemaining: remainingIp,
+                spiritCoreAfterBuild: totalExp,
+                requirementsSatisfiedAfterMasteringPrereq: simCheck.met,
+                additionalNotes: [
+                    ...(remainingExp >= 100 ? [`With ${remainingExp} EXP left (e.g. Human +100 bonus), you can even advance ${klass.name} to internal level ${Math.floor(remainingExp / 100)}!`] : []),
+                    ...(remainingIp >= 1 ? [`${remainingIp} spare Interlude Point left for Job (+300 Clim) or Train (+25 EXP).`] : []),
+                    ...(!simCheck.met ? [`Additional requirement to satisfy: ${klass.requirements}`] : []),
+                    ...(simCheck.unverifiable.length > 0 ? [`GM/gear check: ${simCheck.unverifiable.join(' | ')}`] : []),
+                ],
+            });
+        }
+    }
+
+    return {
+        found: true,
+        targetClass: details,
+        reachableAtCreation: creationPaths.length > 0,
+        creationBudget: { classExpBudget: totalAvailableExp, ipTotal: budgets.ipTotal },
+        creationPaths: creationPaths.slice(0, 8),
+        ...(creationPaths.length === 0 ? {
+            whyNotReachableAtCreation: klass.tier === 3
+                ? 'Tier 3 classes typically require mastering a Tier 2 class first (800 T1 + 900 T2 + 300 T3 = 2,000+ EXP), so aim for its Tier 1 -> Tier 2 stepping stone at character creation!'
+                : `Requires ${klass.requirements} within your ${totalAvailableExp} EXP / ${budgets.ipTotal} IP budget.`,
+        } : {}),
+    };
+}
+
+function planBuildForGoal(goalQuery: string, state: LyrianCreationDraftState) {
+    const q = goalQuery.trim().toLowerCase();
+    const catalog = getLyrianCatalog();
+    const budgets = computeDraftBudgets(state);
+
+    // Map common player archetype keywords to catalog search terms + stat priorities
+    const roleHints: Array<{ match: RegExp; roleTags: string[]; statFocus: string; subStatFocus: string }> = [
+        { match: /\b(tank|defender|guard|shield|protect|frontline)\b/, roleTags: ['defender', 'guard', 'shield', 'armor'], statFocus: 'Toughness (5) for HP/Guard/Saves, then Power or Agility (4)', subStatFocus: 'Fitness (5), Awareness (4)' },
+        { match: /\b(heal|healer|support|cleric|medic|buff|priest)\b/, roleTags: ['healer', 'support', 'medic', 'acolyte'], statFocus: 'Focus (5) for Potency/accuracy & Power (4) for Mana, Toughness (4) for survivability', subStatFocus: 'Reason (5) for Medicine/Magic, Presence (4) or Awareness (4)' },
+        { match: /\b(mage|wizard|caster|magic|spell|sorcer|element|fire|water|wind|lightning|ice|frost|earth|chrono)\b/, roleTags: ['mage', 'sorcerer', 'spell', 'magic', 'element'], statFocus: 'Power (5) for Max Mana & damage, Focus (4) for Potency/accuracy, Agility (4) for Evasion/RP', subStatFocus: 'Reason (5) for Magic/Linguistics, Awareness (4)' },
+        { match: /\b(rogue|stealth|assassin|thief|ninja|shadow|scout)\b/, roleTags: ['rogue', 'stealth', 'assassin', 'shadow', 'ranger'], statFocus: 'Agility (5) for Evasion/RP/Initiative, Focus (4) for accuracy, Power (4) for burst damage', subStatFocus: 'Cunning (5) for Stealth/Roguecraft, Awareness (4) for Perception' },
+        { match: /\b(fighter|warrior|sword|striker|dps|melee|berserk|knight|samurai|lancer|martial)\b/, roleTags: ['striker', 'fighter', 'sword', 'martial', 'knight'], statFocus: 'Power (5) for attack damage, Agility (4) or Toughness (4) for defense, Focus (4) for hit rate', subStatFocus: 'Fitness (5) for Athletics, Awareness (4)' },
+        { match: /\b(archer|bow|ranger|sniper|gun|ranged)\b/, roleTags: ['ranger', 'bow', 'ranged', 'striker'], statFocus: 'Focus (5) for accuracy/Potency, Agility (4) for Evasion/Initiative, Power (4) for damage', subStatFocus: 'Awareness (5) for Perception/Survival, Cunning (4) for Stealth' },
+        { match: /\b(craft|artisan|smith|alchem|cook|gather|merchant)\b/, roleTags: ['artisan', 'gatherer', 'craft', 'alchemist', 'blacksmith', 'artificer'], statFocus: 'Balanced combat stats (Focus/Toughness/Agility) so you survive adventures', subStatFocus: 'Reason (5) for Artifice/Appraise/Magic, Fitness (4) or Presence (4)' },
+    ];
+
+    const matchedHint = roleHints.find((h) => h.match.test(q));
+    const terms = Array.from(new Set([
+        ...q.split(/\s+/).filter((t) => t.length >= 2),
+        ...(matchedHint?.roleTags ?? []),
+    ]));
+
+    const scoreText = (text: string) => {
+        const lower = text.toLowerCase();
+        let score = 0;
+        if (lower.includes(q)) score += 6;
+        for (const t of terms) {
+            if (lower.includes(t)) score += 2;
+        }
+        return score;
+    };
+
+    const matchedT1 = catalog.classes
+        .filter((c) => c.tier === 1)
+        .map((c) => ({ klass: c, score: scoreText(`${c.name} ${c.role1} ${c.role2 ?? ''} ${c.description}`) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.klass.name.localeCompare(b.klass.name))
+        .slice(0, 6)
+        .map(({ klass }) => ({
+            slug: klass.slug,
+            name: klass.name,
+            role: klass.role2 ? `${klass.role1} / ${klass.role2}` : klass.role1,
+            costToMaster: 800,
+            masteringUnlocksTier2: getTier2UpgradesForTier1(klass).slice(0, 5),
+            summary: summarizeText(klass.description, 130),
+        }));
+
+    // Find creation-reachable Tier 2 classes matching the goal (where a T1 prereq exists and 800+200 <= budget)
+    const matchedT2Paths = catalog.classes
+        .filter((c) => c.tier === 2)
+        .map((c) => ({ klass: c, score: scoreText(`${c.name} ${c.role1} ${c.role2 ?? ''} ${c.description} ${c.requirements}`) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.klass.name.localeCompare(b.klass.name))
+        .slice(0, 8)
+        .map(({ klass }) => {
+            const t1Prereqs = catalog.classes
+                .filter((c1) => c1.tier === 1 && new RegExp(`\\b${escapeRegex(c1.name)}\\b`, 'i').test(klass.requirements))
+                .map((c1) => c1.name);
+            return {
+                tier2Class: { slug: klass.slug, name: klass.name, role: klass.role2 ? `${klass.role1} / ${klass.role2}` : klass.role1 },
+                requirements: klass.requirements,
+                creationRecipe: t1Prereqs.length > 0 && budgets.classExpBudget >= 1000
+                    ? `Master ${t1Prereqs.slice(0, 3).join(' or ')} (800 EXP, 1 IP) + Unlock ${klass.name} (200 EXP, 1 IP) = 1,000 EXP, 2 IP (1 IP spare!)`
+                    : `Unlock ${klass.name} (200 EXP, 1 IP) once requirements are met`,
+                summary: summarizeText(klass.description, 120),
+            };
+        });
+
+    const matchedBreakthroughs = catalog.breakthroughs
+        .filter((bt) => checkBreakthroughEligibility(bt, state).eligible)
+        .map((bt) => ({ bt, score: scoreText(`${bt.name} ${bt.description}`) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score || a.bt.cost - b.bt.cost)
+        .slice(0, 6)
+        .map(({ bt }) => ({
+            slug: bt.slug,
+            name: bt.name,
+            cost: nextBreakthroughCost(state, bt),
+            affordableInStep3Pool: nextBreakthroughCost(state, bt) <= CREATION_BT_BUDGET,
+            summary: summarizeText(bt.description, 120),
+        }));
+
+    return {
+        goal: goalQuery,
+        readOnlyAdviceNote: 'Present these build ideas to the player for discussion — NEVER auto-fill steps without their choice!',
+        suggestedStatPriority: matchedHint
+            ? { mainStats: matchedHint.statFocus, subStats: matchedHint.subStatFocus }
+            : { mainStats: 'Assign [5,4,4,3] based on offense (Power/Focus) vs defense (Agility/Toughness)', subStats: 'Assign [5,4,3,2,1] based on desired out-of-combat skills' },
+        tier1Candidates: matchedT1,
+        tier2CreationPaths: matchedT2Paths,
+        synergisticBreakthroughs: matchedBreakthroughs,
+        buildPatterns: buildStartingBuildPatterns(budgets.classExpBudget, budgets.ipTotal),
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // SERVICE
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -1522,8 +2084,10 @@ export class LyrianCharacterCreationService {
         });
     }
 
-    /** Inspect one draft (with optional current-step option browsing) or list active drafts. */
+    /** Inspect one draft (with optional current-step option browsing, build planning, or catalog inspection) or list active drafts. */
     status(input: CreationStatusInput = {}) {
+        const hasPlannerQuery = Boolean(input.targetClass || input.buildGoal || input.inspectClass || input.inspectBreakthrough);
+
         if (!input.draftId) {
             const active = this.draftRepo.list({ status: 'active' }).map((r) => {
                 const st = parseDraftState(r);
@@ -1540,25 +2104,57 @@ export class LyrianCharacterCreationService {
                     updatedAt: r.updatedAt,
                 };
             });
+            const emptyState = emptyDraftState();
+            const buildPlanner = hasPlannerQuery ? this.runBuildPlanner(input, emptyState) : undefined;
             return {
                 success: true,
                 actionType: 'creation_status',
                 activeDrafts: active,
                 count: active.length,
-                message: active.length > 0
-                    ? `Found ${active.length} active character creation draft(s). Pass draftId to inspect or resume one.`
-                    : 'No active character creation drafts. Call creation_start to begin a progressive Lyrian character build.',
+                ...(buildPlanner ? { buildPlanner } : {}),
+                message: buildPlanner
+                    ? 'Build planner / catalog inspection results (read-only). Discuss with the player before advancing any creation step.'
+                    : active.length > 0
+                        ? `Found ${active.length} active character creation draft(s). Pass draftId to inspect or resume one.`
+                        : 'No active character creation drafts. Call creation_start to begin a progressive Lyrian character build.',
             };
         }
 
         const record = this.requireDraft(input.draftId);
         const state = parseDraftState(record);
-        return this.formatDraftResponse(record, state, {
+        const buildPlanner = hasPlannerQuery ? this.runBuildPlanner(input, state) : undefined;
+        const base = this.formatDraftResponse(record, state, {
             actionType: 'creation_status',
             includeOverview: false,
             browse: { query: input.query, category: input.category, limit: input.limit },
-            message: `Creation draft ${record.id} is on ${STEP_META[record.currentStep as LyrianCreationStep]?.phaseLabel ?? record.currentStep}.`,
+            message: buildPlanner
+                ? `Build planner / inspection for draft ${record.id} (currently on ${STEP_META[record.currentStep as LyrianCreationStep]?.phaseLabel ?? record.currentStep}). Read-only — share these findings with the player before submitting any step.`
+                : `Creation draft ${record.id} is on ${STEP_META[record.currentStep as LyrianCreationStep]?.phaseLabel ?? record.currentStep}.`,
         });
+        return buildPlanner ? { ...base, buildPlanner } : base;
+    }
+
+    private runBuildPlanner(input: CreationStatusInput, state: LyrianCreationDraftState): Record<string, unknown> {
+        const result: Record<string, unknown> = {};
+        if (input.targetClass) {
+            result.targetClassPlan = planBuildForTargetClass(input.targetClass, state);
+        }
+        if (input.buildGoal) {
+            result.goalRecommendations = planBuildForGoal(input.buildGoal, state);
+        }
+        if (input.inspectClass) {
+            const klass = findLyrianClass(input.inspectClass);
+            result.classInspection = klass
+                ? resolveClassDetails(klass)
+                : { found: false, query: input.inspectClass, suggestions: searchLyrianCatalog(input.inspectClass, { types: ['classes'], limit: 5 }).map((s) => `${s.name} (T${s.tier})`) };
+        }
+        if (input.inspectBreakthrough) {
+            const bt = findLyrianBreakthrough(input.inspectBreakthrough);
+            result.breakthroughInspection = bt
+                ? resolveBreakthroughDetails(bt, state)
+                : { found: false, query: input.inspectBreakthrough, suggestions: searchLyrianCatalog(input.inspectBreakthrough, { types: ['breakthroughs'], limit: 5 }).map((s) => s.name) };
+        }
+        return result;
     }
 
     /** Apply one step decision strictly for `draft.currentStep`. */
@@ -1803,7 +2399,7 @@ export class LyrianCharacterCreationService {
                             `Not enough creation breakthrough EXP for '${bt.name}' (costs ${cost} EXP; only ${maxSpendable} EXP available in Step 3).`,
                         );
                     }
-                    state.breakthroughs.push({ slug: bt.slug, name: bt.name, cost });
+                    state.breakthroughs.push({ slug: bt.slug, name: bt.name, cost, pool: 'creation' });
                     notes.push(`Added breakthrough: ${bt.name} (${cost} EXP).`);
                 }
                 if (input.confirmStep === true) {
@@ -1937,12 +2533,59 @@ export class LyrianCharacterCreationService {
                     notes.push(`Added creation Interlude Action: ${def.label} (${def.description})`);
                 }
 
+                // Allow spending real Step 4 EXP (0 IP, +Spirit Core) on extra Breakthroughs!
+                if (input.removeBreakthrough) {
+                    const target = findLyrianBreakthrough(input.removeBreakthrough);
+                    const targetSlug = target?.slug ?? normalizedLookup(input.removeBreakthrough);
+                    const idx = [...state.breakthroughs].reverse().findIndex(
+                        (b) => b.pool === 'exp' && (b.slug === targetSlug || normalizedLookup(b.name) === normalizedLookup(input.removeBreakthrough!)),
+                    );
+                    if (idx === -1) {
+                        throw new Error(
+                            `No Step-4 real-EXP breakthrough matching '${input.removeBreakthrough}' is in this draft. `
+                            + '(To remove a Step 3 creation-pool breakthrough, use creation_back to Step 3.)',
+                        );
+                    }
+                    const realIdx = state.breakthroughs.length - 1 - idx;
+                    const [removed] = state.breakthroughs.splice(realIdx, 1);
+                    this.revalidateDownstream(state);
+                    notes.push(`Removed Step-4 real-EXP breakthrough: ${removed.name} (+${removed.cost} EXP refunded).`);
+                }
+
+                if (input.addBreakthrough) {
+                    const bt = findLyrianBreakthrough(input.addBreakthrough);
+                    if (!bt) {
+                        const suggestions = searchLyrianCatalog(input.addBreakthrough, { types: ['breakthroughs'], limit: 5 })
+                            .map((s) => s.name);
+                        throw new Error(
+                            `Breakthrough '${input.addBreakthrough}' not found.${suggestions.length ? ` Did you mean: ${suggestions.join(', ')}?` : ''}`,
+                        );
+                    }
+                    const alreadyOwned = state.breakthroughs.some((b) => b.slug === bt.slug);
+                    if (alreadyOwned && !bt.repeatable) {
+                        throw new Error(`Breakthrough '${bt.name}' can only be taken once (already owned in this draft).`);
+                    }
+                    const elig = checkBreakthroughEligibility(bt, state);
+                    if (!elig.eligible) {
+                        throw new Error(`Cannot take '${bt.name}': ${elig.reason}`);
+                    }
+                    const cost = nextBreakthroughCost(state, bt);
+                    const budgets = computeDraftBudgets(state);
+                    if (cost > budgets.classExpRemaining) {
+                        throw new Error(
+                            `Not enough Step-4 real EXP to buy '${bt.name}' (costs ${cost} EXP; ${budgets.classExpRemaining} EXP remaining).`,
+                        );
+                    }
+                    state.breakthroughs.push({ slug: bt.slug, name: bt.name, cost, pool: 'exp' });
+                    notes.push(`Bought extra breakthrough with real EXP: ${bt.name} (${cost} EXP, 0 IP, +${cost} Spirit Core).`);
+                }
+
                 if (input.confirmStep === true) {
                     nextStep = 'skills';
-                    notes.push('Classes & Interlude Points locked in! Moving to Step 5 (Skills & Expertises).');
+                    notes.push('Classes & real-EXP purchases locked in! Moving to Step 5 (Skills & Expertises).');
                 } else if (notes.length === 0) {
                     throw new Error(
-                        'Step 4 (classes) expects unlockClass, advanceClass, removeClass, interludeAction, removeInterludeAction, or confirmStep: true to advance to Skills.',
+                        'Step 4 (classes) expects unlockClass, advanceClass, removeClass, addBreakthrough, removeBreakthrough, interludeAction, removeInterludeAction, or confirmStep: true to advance to Skills.',
                     );
                 }
                 stepNote = notes.join(' ');
@@ -2305,29 +2948,48 @@ export class LyrianCharacterCreationService {
         };
         this.characterRepo.create(characterRecord as unknown as Character);
 
-        // 2. Replay Breakthroughs (spending 300 creation pool first; Human spillover spends normal EXP)
-        const breakthroughsApplied: Array<{ slug: string; name: string; cost: number; pool: 'creation' | 'exp' }> = [];
-        for (const bt of state.breakthroughs) {
-            const currentChar = this.characterRepo.findById(characterId)!;
-            const useCreationPool = (currentChar.creationBreakthroughExp ?? 0) >= bt.cost;
-            const res = this.progression.buyBreakthrough(characterId, bt.slug, { useCreationPool });
+        // 2. Replay Step 3 Creation-Pool Breakthroughs (300 free pool [+0 SC] + Human +100 spillover [+SC]).
+        //    allowSplitCreationPool: true guarantees a breakthrough straddling the 300 boundary
+        //    consumes the remaining free pool first (+0 SC) and only charges the spillover to real EXP (+SC)!
+        const breakthroughsApplied: Array<{
+            slug: string;
+            name: string;
+            cost: number;
+            pool: 'creation' | 'exp' | 'split';
+            creationPoolSpent: number;
+            realExpSpent: number;
+            spiritCoreGained: number;
+        }> = [];
+        const step3Breakthroughs = state.breakthroughs.filter((b) => (b.pool ?? 'creation') !== 'exp');
+        const step4Breakthroughs = state.breakthroughs.filter((b) => b.pool === 'exp');
+
+        for (const bt of step3Breakthroughs) {
+            const res = this.progression.buyBreakthrough(characterId, bt.slug, {
+                useCreationPool: true,
+                allowSplitCreationPool: true,
+            });
             breakthroughsApplied.push({
                 slug: res.breakthroughId,
                 name: res.name,
                 cost: res.costs.expSpent,
                 pool: res.costs.pool,
+                creationPoolSpent: res.costs.creationPoolSpent ?? (res.costs.pool === 'creation' ? res.costs.expSpent : 0),
+                realExpSpent: res.costs.realExpSpent ?? res.costs.spiritCoreGained,
+                spiritCoreGained: res.costs.spiritCoreGained,
             });
         }
 
-        // 3. Finalize creation breakthrough pool (discard leftover pool EXP)
+        // 3. Finalize creation breakthrough pool IMMEDIATELY after Step 3 so unused
+        //    free creation pool EXP is discarded before Step 4 real-EXP purchases!
         const finalized = this.progression.finalizeCreation(characterId);
 
-        // 4. Replay Classes & Internal Ladder Steps 1..7
-        const classesApplied: Array<{ slug: string; name: string; tier: number; targetLevel: number; mastered: boolean }> = [];
+        // 4a. Replay Step 4 Classes & Internal Ladder Steps 1..7
+        const classesApplied: Array<{ slug: string; name: string; tier: number; targetLevel: number; mastered: boolean; netExpSpent: number }> = [];
         for (const cls of state.classes) {
-            this.progression.unlockClass(characterId, cls.slug, {
+            const unlockRes = this.progression.unlockClass(characterId, cls.slug, {
                 overrideRequirements: cls.overrideRequirements,
             });
+            let netExpSpent = unlockRes.costs.expNet;
             let mastered = false;
             for (let step = 1; step <= cls.targetLevel; step += 1) {
                 const stepRes = this.progression.unlockClassAbility(characterId, cls.slug, {
@@ -2335,6 +2997,7 @@ export class LyrianCharacterCreationService {
                     heartChoice: cls.heartChoice,
                     soulChoice: cls.soulChoice,
                 });
+                netExpSpent += stepRes.costs.expNet;
                 mastered = stepRes.mastered;
             }
             classesApplied.push({
@@ -2343,6 +3006,23 @@ export class LyrianCharacterCreationService {
                 tier: cls.tier,
                 targetLevel: cls.targetLevel,
                 mastered,
+                netExpSpent,
+            });
+        }
+
+        // 4b. Replay Step 4 Real-EXP Breakthroughs (0 IP, 100% real EXP -> +Spirit Core)
+        for (const bt of step4Breakthroughs) {
+            const res = this.progression.buyBreakthrough(characterId, bt.slug, {
+                useCreationPool: false,
+            });
+            breakthroughsApplied.push({
+                slug: res.breakthroughId,
+                name: res.name,
+                cost: res.costs.expSpent,
+                pool: res.costs.pool,
+                creationPoolSpent: 0,
+                realExpSpent: res.costs.expSpent,
+                spiritCoreGained: res.costs.spiritCoreGained,
             });
         }
 
@@ -2405,18 +3085,26 @@ export class LyrianCharacterCreationService {
             updatedAt: new Date().toISOString(),
         });
 
+        const finalSpiritCore = finalCharacter.spiritCore ?? 0;
+        const spiritCoreBreakdown: SpiritCoreBreakdown = {
+            ...budgets.spiritCoreBreakdown,
+            total: finalSpiritCore,
+            astraResistance: Math.floor(finalSpiritCore / 500),
+        };
+
         return {
             success: true,
             actionType: 'creation_commit' as const,
             draftId: record.id,
             characterId,
             character: finalCharacter,
+            spiritCoreBreakdown,
             breakthroughsApplied,
             discardedCreationBreakthroughExp: finalized.discardedExp,
             classesApplied,
             itemsGranted,
             interludeActions: state.interludeActions,
-            message: `Finalized and created Lyrian character "${finalCharacter.name}" (${race.name}${ancestry ? ` / ${ancestry.name}` : clan ? ` / ${clan.name}` : ''}) — Spirit Core ${finalCharacter.spiritCore ?? 0}, ${finalCharacter.exp ?? 0} EXP remaining, ${finalCharacter.clim ?? 0} Clim remaining.`,
+            message: `Finalized and created Lyrian character "${finalCharacter.name}" (${race.name}${ancestry ? ` / ${ancestry.name}` : clan ? ` / ${clan.name}` : ''}) — Spirit Core ${finalSpiritCore} (Astra Resistance ${spiritCoreBreakdown.astraResistance}), ${finalCharacter.exp ?? 0} EXP remaining, ${finalCharacter.clim ?? 0} Clim remaining.`,
         };
     }
 

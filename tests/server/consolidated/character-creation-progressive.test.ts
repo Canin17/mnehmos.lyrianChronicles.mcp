@@ -592,4 +592,256 @@ describe('Progressive Lyrian Character Creation (character_manage)', () => {
             expect(text.indexOf('Classes')).toBeLessThan(text.indexOf('Skills'));
         });
     });
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // 5. Build planning, Tier 2 at creation, Step-4 real-EXP breakthroughs,
+    //    and exact Spirit Core accounting
+    // ═══════════════════════════════════════════════════════════════════════
+    describe('build planning, Tier 2 creation builds, and Spirit Core accuracy', () => {
+        async function advanceToBreakthroughs(race: 'human' | 'chimera' = 'chimera') {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+            await call({ action: 'creation_step', draftId, step: 'race', primaryRace: race, playerChoice: race });
+            if (race === 'human') {
+                await call({ action: 'creation_step', draftId, step: 'race_detail', humanMainStat: 'power', humanSubStat: 'reason', playerChoice: 'Power & Reason' });
+            } else {
+                await call({ action: 'creation_step', draftId, step: 'race_detail', ancestry: 'catfolk', playerChoice: 'Catfolk' });
+            }
+            await call({ action: 'creation_step', draftId, step: 'main_stats', mainStats: MAIN_ARRAY, playerChoice: 'Main' });
+            await call({ action: 'creation_step', draftId, step: 'sub_stats', subStats: SUB_ARRAY, playerChoice: 'Sub' });
+            await call({ action: 'creation_step', draftId, step: 'derived_review', confirmStats: true, playerChoice: 'Confirmed' });
+            return draftId as string;
+        }
+
+        it('1000 EXP Tier 2 build: Master Fighter (800) + Unlock Guardian (200) -> Spirit Core 1000, Astra Resistance 2', async () => {
+            const draftId = await advanceToBreakthroughs('chimera');
+
+            // Step 3: spend all 300 free creation breakthrough EXP (adds 0 to Spirit Core!)
+            await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'rich-parents', confirmStep: true, playerChoice: 'Rich Parents' });
+
+            // Step 4: Master Fighter (800 EXP, 1 IP)
+            const masterFighter = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'fighter',
+                targetLevel: 7,
+                heartChoice: 'fitness',
+                soulChoice: 'toughness',
+                playerChoice: 'Master Fighter (level 7, Fitness Heart, Toughness Soul)',
+            });
+            expect(masterFighter.isError).toBeFalsy();
+            expect(masterFighter.data.draftSummary.budgets.classExpRemaining).toBe(200);
+            expect(masterFighter.data.draftSummary.budgets.ipRemaining).toBe(2);
+            expect(masterFighter.data.draftSummary.budgets.projectedSpiritCore).toBe(800);
+            // Remaining budget suggestions IMMEDIATELY surface newly unlocked Tier 2 classes (200 EXP, 1 IP)!
+            const unlockedT2 = masterFighter.data.options.remainingBudgetSuggestions.unlockedTier2Affordable;
+            expect(unlockedT2.some((c: any) => c.slug === 'guardian')).toBe(true);
+            expect(unlockedT2.some((c: any) => c.slug === 'battlemaster')).toBe(true);
+
+            // Unlock Tier 2 Guardian (200 EXP, 1 IP, internal level 0 / Key Abilities) + spend 3rd IP on Job
+            const unlockGuardian = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'guardian',
+                targetLevel: 0,
+                interludeAction: 'job',
+                confirmStep: true,
+                playerChoice: 'Unlock Tier 2 Guardian + Job interlude and move to Skills',
+            });
+            expect(unlockGuardian.isError).toBeFalsy();
+            expect(unlockGuardian.data.step).toBe('skills');
+            expect(unlockGuardian.data.draftSummary.budgets.classExpRemaining).toBe(0);
+            expect(unlockGuardian.data.draftSummary.budgets.ipRemaining).toBe(0);
+            expect(unlockGuardian.data.draftSummary.budgets.projectedSpiritCore).toBe(1000);
+            expect(unlockGuardian.data.draftSummary.budgets.spiritCoreBreakdown.fromCreationBreakthroughPool).toBe(0);
+            expect(unlockGuardian.data.draftSummary.budgets.spiritCoreBreakdown.fromClassesNetExp).toBe(1000);
+            expect(unlockGuardian.data.draftSummary.budgets.spiritCoreBreakdown.astraResistance).toBe(2);
+
+            await call({ action: 'creation_step', draftId, step: 'skills', confirmStep: true, playerChoice: 'Skip skills for test' });
+            await call({ action: 'creation_step', draftId, step: 'equipment', confirmStep: true, playerChoice: 'Skip gear for test' });
+
+            const committed = await call({
+                action: 'creation_commit',
+                draftId,
+                playerConfirmedSheet: true,
+                name: 'Vanguard Cat',
+            });
+            expect(committed.isError).toBeFalsy();
+            expect(committed.data.character.spiritCore).toBe(1000);
+            expect(committed.data.character.exp).toBe(0);
+            expect(committed.data.character.creationBreakthroughExp).toBe(0);
+            expect(committed.data.derivedStats.astraResistance).toBe(2);
+            expect(committed.data.spiritCoreBreakdown.total).toBe(1000);
+            expect(committed.data.classesApplied).toEqual([
+                expect.objectContaining({ slug: 'fighter', targetLevel: 7, mastered: true }),
+                expect.objectContaining({ slug: 'guardian', targetLevel: 0, mastered: false }),
+            ]);
+        });
+
+        it('allows spending Step 4 real EXP on extra Breakthroughs (0 IP, +Spirit Core) while discarding unused Step 3 pool EXP', async () => {
+            const draftId = await advanceToBreakthroughs('chimera');
+
+            // Step 3: spend only 200 of 300 free pool (100 unused free pool MUST be discarded before Step 4!)
+            await call({
+                action: 'creation_step',
+                draftId,
+                step: 'breakthroughs',
+                addBreakthrough: 'fearless',
+                confirmStep: true,
+                playerChoice: 'Take Fearless (200 pool EXP) and continue',
+            });
+
+            // Step 4: Master Fighter (800 EXP, 1 IP) + buy Kit Expert (200 real EXP, 0 IP, +200 SC)
+            await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'fighter',
+                targetLevel: 7,
+                heartChoice: 'fitness',
+                soulChoice: 'power',
+                playerChoice: 'Master Fighter',
+            });
+            const step4Bt = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                addBreakthrough: 'kit-expert',
+                confirmStep: true,
+                playerChoice: 'Spend remaining 200 real EXP on Kit Expert breakthrough',
+            });
+            expect(step4Bt.isError).toBeFalsy();
+            expect(step4Bt.data.draftSummary.budgets.classExpRemaining).toBe(0);
+            expect(step4Bt.data.draftSummary.budgets.step4BreakthroughExpSpent).toBe(200);
+            expect(step4Bt.data.draftSummary.budgets.ipRemaining).toBe(2); // extra breakthrough cost 0 IP!
+            expect(step4Bt.data.draftSummary.budgets.projectedSpiritCore).toBe(1000); // 800 Fighter + 200 real-EXP BT
+
+            await call({ action: 'creation_step', draftId, step: 'skills', confirmStep: true, playerChoice: 'Done' });
+            await call({ action: 'creation_step', draftId, step: 'equipment', confirmStep: true, playerChoice: 'Done' });
+
+            const committed = await call({
+                action: 'creation_commit',
+                draftId,
+                playerConfirmedSheet: true,
+                name: 'Prepared Striker',
+            });
+            expect(committed.isError).toBeFalsy();
+            // 100 unused Step 3 creation pool discarded cleanly — NEVER leaked into Step 4!
+            expect(committed.data.discardedCreationBreakthroughExp).toBe(100);
+            expect(committed.data.character.creationBreakthroughExp).toBe(0);
+            // Spirit Core = 0 (Step 3 Fearless) + 800 (Fighter) + 200 (Step 4 Kit Expert) = 1000!
+            expect(committed.data.character.spiritCore).toBe(1000);
+            expect(committed.data.character.exp).toBe(0);
+            expect(committed.data.character.interludePoints).toBe(2);
+
+            const db = getDb();
+            const bts = new ClassProgressionRepo(db).getBreakthroughs(committed.data.characterId);
+            const fearless = bts.find((b) => b.breakthroughId === 'fearless')!;
+            const kitExpert = bts.find((b) => b.breakthroughId === 'kit-expert')!;
+            expect(fearless.fromCreationPool).toBe(true);
+            expect(kitExpert.fromCreationPool).toBe(false);
+        });
+
+        it('Human split-pool breakthroughs (200 + 200 = 400) charge 300 free (+0 SC) + 100 real (+100 SC) accurately on commit', async () => {
+            const draftId = await advanceToBreakthroughs('human');
+
+            // Two 200-EXP breakthroughs straddle the 300 creation pool boundary!
+            await call({ action: 'creation_step', draftId, step: 'breakthroughs', addBreakthrough: 'fearless', playerChoice: 'Fearless (200)' });
+            const secondBt = await call({
+                action: 'creation_step',
+                draftId,
+                step: 'breakthroughs',
+                addBreakthrough: 'kit-expert',
+                confirmStep: true,
+                playerChoice: 'Kit Expert (200 -> uses 100 free pool + 100 Human bonus EXP)',
+            });
+            expect(secondBt.isError).toBeFalsy();
+            expect(secondBt.data.draftSummary.budgets.breakthroughPoolRemaining).toBe(0);
+            expect(secondBt.data.draftSummary.budgets.humanBonusSpentOnBreakthroughs).toBe(100);
+            expect(secondBt.data.draftSummary.budgets.classExpBudget).toBe(1000);
+            expect(secondBt.data.draftSummary.budgets.projectedSpiritCore).toBe(100);
+
+            // Master Mage (800) + Unlock Chronomancer (200) = 1000 real EXP
+            await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'mage',
+                targetLevel: 7,
+                heartChoice: 'reason',
+                soulChoice: 'power',
+                playerChoice: 'Master Mage',
+            });
+            await call({
+                action: 'creation_step',
+                draftId,
+                step: 'classes',
+                unlockClass: 'chronomancer',
+                targetLevel: 0,
+                confirmStep: true,
+                playerChoice: 'Unlock Tier 2 Chronomancer',
+            });
+            await call({ action: 'creation_step', draftId, step: 'skills', confirmStep: true, playerChoice: 'Done' });
+            await call({ action: 'creation_step', draftId, step: 'equipment', confirmStep: true, playerChoice: 'Done' });
+
+            const committed = await call({
+                action: 'creation_commit',
+                draftId,
+                playerConfirmedSheet: true,
+                name: 'Chrono Human',
+            });
+            expect(committed.isError).toBeFalsy();
+            // EXACT Spirit Core: 0 (300 free pool) + 100 (Human split spillover) + 1000 (Mage+Chronomancer) = 1100!
+            expect(committed.data.discardedCreationBreakthroughExp).toBe(0);
+            expect(committed.data.character.creationBreakthroughExp).toBe(0);
+            expect(committed.data.character.spiritCore).toBe(1100);
+            expect(committed.data.character.exp).toBe(0);
+            expect(committed.data.spiritCoreBreakdown).toMatchObject({
+                total: 1100,
+                fromCreationBreakthroughPool: 0,
+                fromHumanBreakthroughSpillover: 100,
+                fromClassesNetExp: 1000,
+                astraResistance: 2,
+            });
+        });
+
+        it('creation_status provides read-only build planning (targetClass, buildGoal, inspectClass, inspectBreakthrough)', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+
+            // Plan for Tier 2 Chronomancer before even leaving Step 1 — read-only!
+            const plan = await call({
+                action: 'creation_status',
+                draftId,
+                targetClass: 'chronomancer',
+                buildGoal: 'tank',
+                inspectClass: 'fighter',
+                inspectBreakthrough: 'rich-parents',
+            });
+            expect(plan.isError).toBeFalsy();
+            // Draft step unchanged (still 'race', zero auto-fill!)
+            expect(plan.data.step).toBe('race');
+
+            const tc = plan.data.buildPlanner.targetClassPlan;
+            expect(tc.found).toBe(true);
+            expect(tc.reachableAtCreation).toBe(true);
+            expect(tc.creationPaths.some((p: any) => p.prereqClass?.slug === 'mage' && p.totalExp === 1000 && p.totalIp === 2)).toBe(true);
+
+            const goal = plan.data.buildPlanner.goalRecommendations;
+            expect(goal.tier1Candidates.length).toBeGreaterThan(0);
+            expect(goal.tier2CreationPaths.length).toBeGreaterThan(0);
+            expect(goal.suggestedStatPriority.mainStats).toContain('Toughness');
+
+            const clsInspect = plan.data.buildPlanner.classInspection;
+            expect(clsInspect.slug).toBe('fighter');
+            expect(clsInspect.costToMaster).toBe(800);
+            expect(clsInspect.ladder).toHaveLength(7);
+            expect(clsInspect.masteringUnlocksTier2.some((c: any) => c.slug === 'guardian')).toBe(true);
+
+            const btInspect = plan.data.buildPlanner.breakthroughInspection;
+            expect(btInspect.slug).toBe('rich-parents');
+            expect(btInspect.cost).toBe(300);
+            expect(btInspect.buyingNote).toContain('Step 4');
+        });
+    });
 });
