@@ -90,6 +90,10 @@ import {
     lyrianClassStepStatOptions,
 } from '../../services/lyrian-progression.service.js';
 import {
+    LyrianCharacterCreationService,
+    LYRIAN_CREATION_STEPS,
+} from '../../services/lyrian-character-creation.service.js';
+import {
     buildDiscordSheetPayload,
     DISCORD_SHEET_DEFAULT_VIEW,
     DISCORD_SHEET_VIEWS,
@@ -105,7 +109,7 @@ import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'wizard_options', 'discord_wizard', 'wizard_submit', 'export_character', 'import_character', 'set_token', 'clear_token'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'wizard_options', 'discord_wizard', 'wizard_submit', 'export_character', 'import_character', 'set_token', 'clear_token', 'creation_start', 'creation_status', 'creation_step', 'creation_back', 'creation_commit', 'creation_cancel'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -2580,6 +2584,271 @@ async function handleImportCharacter(args: z.infer<typeof ImportCharacterSchema>
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
+// PROGRESSIVE CHARACTER CREATION (Ground truth: clio.angelssword.com/characterbuilder)
+// ═══════════════════════════════════════════════════════════════════════════
+
+const LyrianCreationStepSchema = z.enum(LYRIAN_CREATION_STEPS);
+const CreationInterludeActionSchema = z.enum(['job', 'train', 'other']);
+
+const CreationStartSchema = z.object({
+    action: z.literal('creation_start'),
+    workingName: z.string().optional()
+        .describe('Optional working name/label for the draft (final character name is set/confirmed at Step 7 Review)'),
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Optional Discord user ID of the player creating this character'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Optional Discord display name of the player creating this character'),
+});
+
+const CreationStatusSchema = z.object({
+    action: z.literal('creation_status'),
+    draftId: z.string().optional()
+        .describe('Draft ID to inspect (omit to list all active character creation drafts)'),
+    query: z.string().optional()
+        .describe('Optional search filter for the CURRENT step options (e.g. search breakthroughs, classes, or items)'),
+    filterCategory: z.string().optional()
+        .describe('Optional category filter for the CURRENT step (classes: "1"/"2"/"3"; equipment: "Equipment", "Adventuring Essentials", "Alchemy", "Artifice", "Crafting", "Mount", "Talisman")'),
+    limit: z.number().int().min(1).max(60).optional()
+        .describe('Max options to return when browsing the current step (default 25, max 60)'),
+});
+
+const CreationStepSchema = z.object({
+    action: z.literal('creation_step'),
+    draftId: z.string().describe('Active creation draft ID returned by creation_start'),
+    step: LyrianCreationStepSchema
+        .describe('MUST match the draft\'s currentStep — prevents skipping ahead. Order: race -> race_detail -> main_stats -> sub_stats -> derived_review -> breakthroughs -> classes -> skills -> equipment -> review'),
+    playerChoice: z.string().min(2)
+        .describe('REQUIRED: Brief quote or summary of what the player explicitly chose in their message for THIS step. NEVER fabricate or guess this — if the player has not answered this step yet, STOP calling tools and ask them first.'),
+    confirmStep: z.boolean().optional()
+        .describe('Set true on multi-choice steps (breakthroughs, classes, skills, equipment) or derived_review ONLY after the player confirms they are ready to advance to the next step'),
+    confirmStats: z.boolean().optional()
+        .describe('Step 2c (derived_review): set true after showing the player their Effective & Derived Stats and receiving their confirmation'),
+    // Step 1a: race
+    primaryRace: z.string().optional()
+        .describe('Step 1a (race): human | demon | chimera | fae | youkai'),
+    // Step 1b: race_detail
+    ancestry: z.string().optional()
+        .describe('Step 1b (race_detail): Ancestry slug/name for Chimera/Fae/Youkai, or optional Demon Clan (Saboteurs / Aerial Mages / Magical Artillery)'),
+    subrace: z.string().optional()
+        .describe('Step 1b (race_detail): Alias of ancestry'),
+    demonHouse: z.string().optional()
+        .describe('Step 1b (race_detail, Demon): Demon House (wi, lir, d, ar, lu, ni, un, vi, or none)'),
+    humanMainStat: z.string().optional()
+        .describe('Step 1b (race_detail, Human): ONE Main Stat to gain +1 (power | focus | agility | toughness)'),
+    humanSubStat: z.string().optional()
+        .describe('Step 1b (race_detail, Human): ONE Sub Stat to gain +1 (fitness | cunning | reason | awareness | presence)'),
+    humanStatBonuses: z.array(z.string()).optional()
+        .describe('Step 1b (race_detail, Human): Alternative pair [mainStat, subStat] — strictly 1 main + 1 sub'),
+    elementalMastery: z.string().optional()
+        .describe('Step 1b (race_detail, Ryujin): Starting Elemental Mastery (fire, water, frost/ice, wind, lightning, or earth)'),
+    // Step 2a & 2b: stats
+    mainStats: LyrianMainStatsSchema.optional()
+        .describe('Step 2a (main_stats): Base Main Stat assignment from [5, 4, 4, 3]'),
+    subStats: LyrianSubStatsSchema.optional()
+        .describe('Step 2b (sub_stats): Base Sub Stat assignment from [5, 4, 3, 2, 1]'),
+    // Step 3: breakthroughs
+    addBreakthrough: z.string().optional()
+        .describe('Step 3 (breakthroughs): Breakthrough slug or name to add to the draft'),
+    removeBreakthrough: z.string().optional()
+        .describe('Step 3 (breakthroughs): Breakthrough slug or name to remove from the draft'),
+    // Step 4: classes
+    unlockClass: z.string().optional()
+        .describe('Step 4 (classes): Class slug or name to unlock (1 IP + tier x 100 EXP)'),
+    advanceClass: z.string().optional()
+        .describe('Step 4 (classes): Owned class slug or name to advance along internal levels 1-7 (100 EXP per step)'),
+    removeClass: z.string().optional()
+        .describe('Step 4 (classes): Class slug or name to remove from the draft'),
+    targetLevel: z.number().int().min(0).max(7).optional()
+        .describe('Step 4 (classes): Target internal class level 0-7 (0 = unlock only, 7 = Mastered)'),
+    heartChoice: z.string().optional()
+        .describe('Step 4 (classes): Step 4 Heart sub-stat pick (+1) when advancing a class to level >= 4'),
+    soulChoice: z.string().optional()
+        .describe('Step 4 (classes): Step 6 Soul main-stat pick (+1) when advancing a class to level >= 6'),
+    skillChoice: z.any().optional()
+        .describe('Step 4 (classes): Optional Step 2 note (Step 2 +5 skill points are pooled into Step 5 Skills)'),
+    interludeAction: CreationInterludeActionSchema.optional()
+        .describe('Step 4 (classes): Spend 1 unused IP on a creation Interlude Action (job = +300 Clim, train = +25 EXP, other = GM decides)'),
+    removeInterludeAction: CreationInterludeActionSchema.optional()
+        .describe('Step 4 (classes): Remove a previously added creation Interlude Action'),
+    overrideRequirements: z.boolean().optional()
+        .describe('Step 4 (classes): GM override to waive class prerequisites'),
+    // Step 5: skills
+    skills: LyrianSkillsRecordSchema.optional()
+        .describe('Step 5 (skills): Main skill points by skill id (merged onto draft; 0 removes)'),
+    expertises: z.array(LyrianExpertiseSchema).optional()
+        .describe('Step 5 (skills): Expertise list ({ skill, topic, points }; 1 skill point = 2 expertise points)'),
+    clearSkills: z.boolean().optional()
+        .describe('Step 5 (skills): Reset all draft skill & expertise allocations to 0'),
+    // Step 6: equipment
+    addItem: z.string().optional()
+        .describe('Step 6 (equipment): Lyrian catalog item slug or name to purchase with starting Clim'),
+    removeItem: z.string().optional()
+        .describe('Step 6 (equipment): Item slug or name to remove from the starting equipment cart'),
+    quantity: z.number().int().min(1).optional()
+        .describe('Step 6 (equipment): Quantity to add or remove (default 1)'),
+    equipped: z.boolean().optional()
+        .describe('Step 6 (equipment): Whether the item is equipped / carried in combat (counts toward Combat Burden)'),
+    // Step 7: review
+    name: z.string().min(1).optional()
+        .describe('Step 7 (review): Character\'s final name'),
+    background: z.string().optional()
+        .describe('Step 7 (review): Optional character background / bio'),
+    alignment: z.string().optional()
+        .describe('Step 7 (review): Optional alignment'),
+    gender: z.string().optional()
+        .describe('Step 7 (review): Optional gender / pronouns'),
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Step 7 (review): Discord user ID of the owning player'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Step 7 (review): Discord display name of the owning player'),
+    tokenImageUrl: z.string().nullable().optional()
+        .describe('Step 7 (review): Optional portrait/token image URL'),
+    tokenColor: z.string().nullable().optional()
+        .describe('Step 7 (review): Optional token color (#RRGGBB)'),
+    tokenLabel: z.string().nullable().optional()
+        .describe('Step 7 (review): Optional short token label (1-4 chars)'),
+    // Read-only browse helpers for the returned next-step options
+    query: z.string().optional(),
+    filterCategory: z.string().optional(),
+    limit: z.number().int().min(1).max(60).optional(),
+});
+
+const CreationBackSchema = z.object({
+    action: z.literal('creation_back'),
+    draftId: z.string().describe('Active creation draft ID'),
+    targetStep: LyrianCreationStepSchema.optional()
+        .describe('Optional earlier step to jump back to (defaults to the immediately previous step)'),
+    reason: z.string().optional()
+        .describe('Brief note on why the player is going back'),
+});
+
+const CreationCommitSchema = z.object({
+    action: z.literal('creation_commit'),
+    draftId: z.string().describe('Active creation draft ID (must be on Step 7 "review")'),
+    playerConfirmedSheet: z.literal(true)
+        .describe('MUST be true — set ONLY after showing the complete Step 7 review sheet to the player and receiving their explicit confirmation to finalize'),
+    name: z.string().min(1).optional()
+        .describe('Optional final character name if not already set on Step 7 review'),
+    background: z.string().optional(),
+    alignment: z.string().optional(),
+    gender: z.string().optional(),
+    ownerDiscordId: z.string().nullable().optional(),
+    ownerDiscordName: z.string().nullable().optional(),
+});
+
+const CreationCancelSchema = z.object({
+    action: z.literal('creation_cancel'),
+    draftId: z.string().describe('Active creation draft ID to cancel'),
+});
+
+async function handleCreationStart(args: z.infer<typeof CreationStartSchema>): Promise<object> {
+    const { db } = ensureDb();
+    return new LyrianCharacterCreationService(db).start({
+        workingName: args.workingName,
+        ownerDiscordId: args.ownerDiscordId,
+        ownerDiscordName: args.ownerDiscordName,
+    });
+}
+
+async function handleCreationStatus(args: z.infer<typeof CreationStatusSchema>): Promise<object> {
+    const { db } = ensureDb();
+    return new LyrianCharacterCreationService(db).status({
+        draftId: args.draftId,
+        query: args.query,
+        category: args.filterCategory,
+        limit: args.limit,
+    });
+}
+
+async function handleCreationStep(args: z.infer<typeof CreationStepSchema>): Promise<object> {
+    const { db } = ensureDb();
+    return new LyrianCharacterCreationService(db).submitStep({
+        draftId: args.draftId,
+        step: args.step,
+        playerChoice: args.playerChoice,
+        confirmStep: args.confirmStep,
+        confirmStats: args.confirmStats,
+        primaryRace: args.primaryRace,
+        ancestry: args.ancestry,
+        subrace: args.subrace,
+        demonHouse: args.demonHouse,
+        humanMainStat: args.humanMainStat,
+        humanSubStat: args.humanSubStat,
+        humanStatBonuses: args.humanStatBonuses,
+        elementalMastery: args.elementalMastery,
+        mainStats: args.mainStats,
+        subStats: args.subStats,
+        addBreakthrough: args.addBreakthrough,
+        removeBreakthrough: args.removeBreakthrough,
+        unlockClass: args.unlockClass,
+        advanceClass: args.advanceClass,
+        removeClass: args.removeClass,
+        targetLevel: args.targetLevel,
+        heartChoice: args.heartChoice,
+        soulChoice: args.soulChoice,
+        skillChoice: args.skillChoice,
+        interludeAction: args.interludeAction,
+        removeInterludeAction: args.removeInterludeAction,
+        overrideRequirements: args.overrideRequirements,
+        skills: args.skills,
+        expertises: args.expertises,
+        clearSkills: args.clearSkills,
+        addItem: args.addItem,
+        removeItem: args.removeItem,
+        quantity: args.quantity,
+        equipped: args.equipped,
+        name: args.name,
+        background: args.background,
+        alignment: args.alignment,
+        gender: args.gender,
+        ownerDiscordId: args.ownerDiscordId,
+        ownerDiscordName: args.ownerDiscordName,
+        tokenImageUrl: args.tokenImageUrl,
+        tokenColor: args.tokenColor,
+        tokenLabel: args.tokenLabel,
+        query: args.query,
+        category: args.filterCategory,
+        limit: args.limit,
+    });
+}
+
+async function handleCreationBack(args: z.infer<typeof CreationBackSchema>): Promise<object> {
+    const { db } = ensureDb();
+    return new LyrianCharacterCreationService(db).goBack({
+        draftId: args.draftId,
+        targetStep: args.targetStep,
+        reason: args.reason,
+    });
+}
+
+async function handleCreationCommit(args: z.infer<typeof CreationCommitSchema>): Promise<object> {
+    const { db } = ensureDb();
+    const committed = new LyrianCharacterCreationService(db).commit({
+        draftId: args.draftId,
+        playerConfirmedSheet: args.playerConfirmedSheet,
+        name: args.name,
+        background: args.background,
+        alignment: args.alignment,
+        gender: args.gender,
+        ownerDiscordId: args.ownerDiscordId,
+        ownerDiscordName: args.ownerDiscordName,
+    });
+    const { discordSheet, derivedStats } = buildCharacterDiscordSheet(db, committed.character, {
+        view: DISCORD_SHEET_DEFAULT_VIEW,
+    });
+    return {
+        ...committed,
+        derivedStats,
+        discordSheet,
+    };
+}
+
+async function handleCreationCancel(args: z.infer<typeof CreationCancelSchema>): Promise<object> {
+    const { db } = ensureDb();
+    return new LyrianCharacterCreationService(db).cancel(args.draftId);
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
 // ACTION ROUTER
 // ═══════════════════════════════════════════════════════════════════════════
 
@@ -2733,6 +3002,42 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         handler: handleImportCharacter,
         aliases: ['import', 'restore'],
         description: 'Import a portable character snapshot (export_character output) into the current database: recreates missing item templates (by id, then exact name), restores class tracks verbatim, replays breakthrough ranks; conflictPolicy new_id (default) or error, newName override'
+    },
+    creation_start: {
+        schema: CreationStartSchema,
+        handler: handleCreationStart,
+        aliases: ['start_creation', 'begin_creation', 'new_character_draft'],
+        description: 'Start a progressive step-by-step Lyrian Chronicles v0.13.3 character creation draft at Step 1a (Primary Race). PREFERRED path for player character creation — enforces one step at a time and explains every rule clearly so you never rush ahead or auto-fill a character.'
+    },
+    creation_status: {
+        schema: CreationStatusSchema,
+        handler: handleCreationStatus,
+        aliases: ['get_creation_draft', 'creation_draft', 'list_creation_drafts'],
+        description: 'Inspect an active character creation draft (with step guide, live budgets, and current-step option browsing via query/filterCategory/limit), or list all active drafts when draftId is omitted. READ-ONLY.'
+    },
+    creation_step: {
+        schema: CreationStepSchema,
+        handler: handleCreationStep,
+        aliases: ['submit_creation_step', 'advance_creation'],
+        description: 'Submit the player\'s explicit decision for ONLY the draft\'s currentStep (requires step === currentStep and playerChoice; rejects cross-step payloads). Multi-choice steps (breakthroughs, classes, skills, equipment) stay open until confirmStep: true.'
+    },
+    creation_back: {
+        schema: CreationBackSchema,
+        handler: handleCreationBack,
+        aliases: ['back_creation', 'previous_creation_step'],
+        description: 'Go back one step (or jump to an earlier targetStep) in an active character creation draft while preserving valid selections.'
+    },
+    creation_commit: {
+        schema: CreationCommitSchema,
+        handler: handleCreationCommit,
+        aliases: ['commit_creation', 'finish_creation', 'complete_creation'],
+        description: 'Finalize a Step 7 ("review") creation draft into a persisted Lyrian Character in ONE atomic transaction (replays breakthroughs, classes, skills, equipment, Clim, and returns the live sheet). Requires playerConfirmedSheet: true.'
+    },
+    creation_cancel: {
+        schema: CreationCancelSchema,
+        handler: handleCreationCancel,
+        aliases: ['cancel_creation', 'abandon_creation'],
+        description: 'Cancel/abandon an active character creation draft.'
     }
 };
 
@@ -2752,7 +3057,24 @@ export const CharacterManageTool = {
 
 📋 SHOWING A SHEET IN DISCORD: When a player asks to show, display, or pull up a character sheet in Discord, ALWAYS call action: 'discord_sheet' (aliases: sheet, discord) — do NOT call action: 'get' and hand-format stats as prose. discord_sheet returns the ready-to-post embeds/components payload; 'get' stays the compact silent/internal-DM lookup.
 
-🧭 GM ONBOARDING: When the campaign has no PCs yet (session_manage flags needsCharacterCreation), ask the player for their choices and walk them through the 6-step Lyrian v0.13.3 creation flow below — do NOT invent or auto-generate PCs.
+🧭 GM ONBOARDING & PROGRESSIVE PLAYER CHARACTER CREATION (PREFERRED FOR ALL NEW PCs):
+When a player wants to create a character (or session_manage flags needsCharacterCreation), DO NOT rush ahead or call action: 'create' directly to dump a finished character!
+Use the **Progressive Lyrian Chronicles v0.13.3 Character Builder** (ground truth: https://clio.angelssword.com/characterbuilder/index.html):
+1. Call \`creation_start\` — opens a persisted draft at Step 1a (Primary Race) and explains the full Lyrian Chronicles creation rules + Step 1a options.
+2. Present ONLY the current step to the player, explain what it means in plain English, and **STOP YOUR TURN** to wait for the player's reply.
+3. Call \`creation_step\` with \`draftId\`, \`step\` (must match \`currentStep\`), \`playerChoice\` (what the player explicitly chose), and ONLY the fields for that step. The engine enforces the exact 7-step order and rejects skipping ahead or cross-step fields:
+   - Step 1a (\`race\`): Primary Race (Human, Demon, Chimera, Fae, Youkai)
+   - Step 1b (\`race_detail\`): Human Bonus (+1 Main & +1 Sub) | Demon House/Clan | Ancestry (+ Ryujin element)
+   - Step 2a (\`main_stats\`): Assign [5, 4, 4, 3] across Power, Focus, Agility, Toughness
+   - Step 2b (\`sub_stats\`): Assign [5, 4, 3, 2, 1] across Fitness, Cunning, Reason, Awareness, Presence
+   - Step 2c (\`derived_review\`): Review effective + derived stats & confirm (\`confirmStats: true\`)
+   - Step 3 (\`breakthroughs\`): Spend 300 creation-only breakthrough EXP (+ Human +100 shared; unspent creation pool EXP is lost after Step 3). Browse with \`creation_status\`, add/remove freely, advance with \`confirmStep: true\`.
+   - Step 4 (\`classes\`): Spend 1000 EXP (+ Human remainder, - Slow Starter) & 3 IP on classes, internal levels 1–7, and/or creation Interlude Actions (Job/Train/Other). Advance with \`confirmStep: true\`.
+   - Step 5 (\`skills\`): Spend 10 starting skill points (+ any Class Step 2 grants); 1 skill pt = +1 main skill OR +2 expertise points. Advance with \`confirmStep: true\`.
+   - Step 6 (\`equipment\`): Spend 3000 Clim (+ Rich Parents +3000, + Job +300) watching Burden Limit. Advance with \`confirmStep: true\`.
+   - Step 7 (\`review\`): Set Name/background/details, show the COMPLETE sheet to the player, and wait for explicit approval.
+4. Call \`creation_commit\` with \`playerConfirmedSheet: true\` ONLY after the player confirms the Step 7 Review sheet. (Use \`creation_back\` anytime the player wants to revisit an earlier step; \`creation_cancel\` to abandon.)
+- Note: Direct \`create\` is for NPCs, GM quick-spawns, or pre-built imports — NOT for rushing a player's character creation.
 
 🧙 DISCORD CREATION WIZARD (CW-A1): When a player wants to create a new character interactively in Discord, call action: 'discord_wizard' (aliases: create_wizard, char_wizard, new_character_wizard) — READ-ONLY; returns the CHARACTER_WIZARD_JSON payload (version 1 + the options catalog + ownerDiscordId/ownerDiscordName/initialName passthrough) for the bot's wizard UI.
 - wizard_options (aliases: creation_wizard_options, char_wizard_options) — the same compact ZERO-description options catalog standalone: races, sub-races (Demon carries the 3 canon clans — Aerial Mages / Magical Artillery / Saboteurs), canon stat arrays + wizard stat codes, the 21 main skills grouped by sub stat, the 28 Tier-1 classes with unlock costs + their Heart/Soul step picks, starting budget.
@@ -2920,7 +3242,7 @@ export const CharacterManageTool = {
   cured / GM override) and clears the marker.
 
 Actions: ${ACTIONS.join(', ')}
-Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, creation_wizard_options/char_wizard_options->wizard_options, create_wizard/char_wizard/new_character_wizard->discord_wizard, submit_wizard/create_from_wizard->wizard_submit, export/backup->export_character, import/restore->import_character, update_token/token_set->set_token, delete_token/remove_token->clear_token`,
+Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->unlock_class, unlock_ability/class_ability->unlock_class_ability, breakthrough->buy_breakthrough, finalize->finalize_creation, skybound_trial/skybound->complete_skybound_trial, allocate/skill_points->allocate_skills, elemental_mastery/mastery->grant_elemental_mastery, astra_exposure/apply_astra_corruption->evaluate_astra_exposure, discord/sheet->discord_sheet, creation_wizard_options/char_wizard_options->wizard_options, create_wizard/char_wizard/new_character_wizard->discord_wizard, submit_wizard/create_from_wizard->wizard_submit, export/backup->export_character, import/restore->import_character, update_token/token_set->set_token, delete_token/remove_token->clear_token, start_creation/begin_creation/new_character_draft->creation_start, get_creation_draft/creation_draft/list_creation_drafts->creation_status, submit_creation_step/advance_creation->creation_step, back_creation/previous_creation_step->creation_back, commit_creation/finish_creation/complete_creation->creation_commit, cancel_creation/abandon_creation->creation_cancel`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
@@ -3062,6 +3384,36 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         // Level up fields
         hpIncrease: z.number().int().optional(),
         targetLevel: z.number().int().optional(),
+        // Progressive character creation draft fields — declared here too for
+        // the same withSession / SDK wire-parity reason as the fields above.
+        draftId: z.string().optional(),
+        workingName: z.string().optional(),
+        step: LyrianCreationStepSchema.optional(),
+        targetStep: LyrianCreationStepSchema.optional(),
+        playerChoice: z.string().optional(),
+        confirmStep: z.boolean().optional(),
+        confirmStats: z.boolean().optional(),
+        demonHouse: z.string().optional(),
+        humanMainStat: z.string().optional(),
+        humanSubStat: z.string().optional(),
+        elementalMastery: z.string().optional(),
+        addBreakthrough: z.string().optional(),
+        removeBreakthrough: z.string().optional(),
+        unlockClass: z.string().optional(),
+        advanceClass: z.string().optional(),
+        removeClass: z.string().optional(),
+        interludeAction: CreationInterludeActionSchema.optional(),
+        removeInterludeAction: CreationInterludeActionSchema.optional(),
+        clearSkills: z.boolean().optional(),
+        addItem: z.string().optional(),
+        removeItem: z.string().optional(),
+        quantity: z.number().int().min(1).optional(),
+        equipped: z.boolean().optional(),
+        gender: z.string().optional(),
+        reason: z.string().optional(),
+        playerConfirmedSheet: z.boolean().optional(),
+        filterCategory: z.string().optional(),
+        limit: z.number().int().min(1).max(60).optional(),
         category: OptionCategorySchema.optional(),
         query: z.string().optional()
     })
@@ -3514,6 +3866,78 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                 'Inventory items imported': data.importedCounts?.items ?? 0,
             });
             output += RichFormatter.alert(data.message || 'Character imported', 'success');
+        } else if (
+            data.actionType === 'creation_start'
+            || data.actionType === 'creation_status'
+            || data.actionType === 'creation_step'
+            || data.actionType === 'creation_back'
+        ) {
+            if (data.activeDrafts) {
+                output = RichFormatter.header(`Active Creation Drafts (${data.count ?? 0})`, '🧭');
+                if (data.activeDrafts.length > 0) {
+                    output += RichFormatter.table(
+                        ['Draft ID', 'Step', 'Name', 'Race', 'Owner'],
+                        data.activeDrafts.map((d: any) => [
+                            d.draftId,
+                            d.phaseLabel,
+                            d.workingName ?? '—',
+                            d.primaryRace ? `${d.primaryRace}${d.ancestry ? ` (${d.ancestry})` : ''}` : '—',
+                            d.ownerDiscordName ?? '—',
+                        ]),
+                    );
+                } else {
+                    output += '*No active drafts. Call `creation_start` to begin.*\n';
+                }
+            } else {
+                const guide = data.stepGuide ?? {};
+                const pacing = data.pacing ?? {};
+                const budgets = data.draftSummary?.budgets;
+                output = `> ⏸️ **STOP — WAIT FOR THE PLAYER'S REPLY**\n`
+                    + `> Do NOT auto-fill, assume, or chain into future steps. Explain **${guide.phaseLabel ?? data.step}** below and wait for the player.\n`
+                    + (pacing.promptForPlayer ? `> **Next for player:** ${pacing.promptForPlayer}\n\n` : '\n');
+                output += RichFormatter.header(`Character Builder — ${guide.phaseLabel ?? data.step}`, '🧭');
+                output += RichFormatter.keyValue({
+                    'Draft ID': data.draftId,
+                    'Current Step': `${data.step} (Step ${data.stepNumber ?? '?'}/${data.totalSteps ?? 7})`,
+                    'Next Step': pacing.nextStep ?? '—',
+                    ...(data.draftSummary?.primaryRace ? {
+                        'Race': `${data.draftSummary.primaryRace}${data.draftSummary.ancestry ? ` (${data.draftSummary.ancestry})` : ''}${data.draftSummary.demonHouse ? ` · House ${data.draftSummary.demonHouse}` : ''}`,
+                    } : {}),
+                    ...(budgets ? {
+                        'Budgets': `BT ${budgets.breakthroughPoolRemaining}/${budgets.breakthroughPoolTotal} EXP · Class ${budgets.classExpRemaining}/${budgets.classExpBudget} EXP · ${budgets.ipRemaining}/${budgets.ipTotal} IP · Skills ${budgets.skillPointsRemaining}/${budgets.skillPointsTotal} · Clim ${budgets.climRemaining}/${budgets.climTotal}`,
+                    } : {}),
+                });
+                if (guide.whatThisStepIs) {
+                    output += RichFormatter.section('What Is Happening Now');
+                    output += `${guide.whatThisStepIs}\n`;
+                }
+                if (Array.isArray(guide.rules) && guide.rules.length > 0) {
+                    output += RichFormatter.section('Rules For This Step');
+                    output += RichFormatter.list(guide.rules);
+                }
+                if (Array.isArray(guide.whatToExplainToPlayer) && guide.whatToExplainToPlayer.length > 0) {
+                    output += RichFormatter.section('What To Ask / Explain To The Player');
+                    output += RichFormatter.list(guide.whatToExplainToPlayer);
+                }
+                if (guide.howToSubmit) {
+                    output += RichFormatter.section('When The Player Replies');
+                    output += `${guide.howToSubmit}\n`;
+                }
+                output += RichFormatter.alert(data.message || 'Draft updated', 'info');
+            }
+        } else if (data.actionType === 'creation_commit') {
+            output = RichFormatter.characterSheet(data.character, data.derivedStats);
+            output += RichFormatter.keyValue({
+                'Draft ID': data.draftId,
+                'Breakthroughs': (data.breakthroughsApplied ?? []).map((b: any) => b.name).join(', ') || 'none',
+                'Classes': (data.classesApplied ?? []).map((c: any) => `${c.name} (L${c.targetLevel}${c.mastered ? ' Mastered' : ''})`).join(', ') || 'none',
+                'Items Purchased': (data.itemsGranted ?? []).map((i: any) => `${i.quantity}x ${i.name}`).join(', ') || 'none',
+            });
+            output += RichFormatter.alert(data.message || 'Character created', 'success');
+        } else if (data.actionType === 'creation_cancel') {
+            output = RichFormatter.header('Character Creation Cancelled', '🗑️');
+            output += RichFormatter.keyValue({ 'Draft ID': data.draftId, 'Status': data.status });
+            output += RichFormatter.alert(data.message || 'Draft cancelled', 'info');
         } else {
             // Fallback for unknown actions
             output = RichFormatter.header('Character Operation', '👤');

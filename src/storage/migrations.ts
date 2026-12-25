@@ -3,6 +3,7 @@ import { migrateClassProgression } from './migrations.class-progression.js';
 import { migrateCraftingTables } from './repos/crafting.repo.js';
 import { migrateOutcropTables } from './repos/outcrop.repo.js';
 import { migrateHousingTables } from './repos/housing.repo.js';
+import { migrateCharacterCreationDraftTables } from './repos/character-creation-draft.repo.js';
 
 /**
  * Bring a database up to the current schema.
@@ -1357,6 +1358,7 @@ function runMigrations(db: Database.Database) {
   migrateCraftingTables(db);
   migrateOutcropTables(db);
   migrateHousingTables(db);
+  migrateCharacterCreationDraftTables(db);
 }
 
 function createPostMigrationIndexes(db: Database.Database) {

@@ -268,7 +268,7 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
     const pcParticipants = new CharacterRepository(db).countPlayerCharacters(args.participants);
     const onboardingHint = pcParticipants === 0 ? {
         needsCharacterCreation: true,
-        hint: 'No player characters are participating in this scene. Do not invent or auto-create PCs — ask the player to walk through Lyrian v0.13.3 character creation (character_manage options → create) before or alongside the scene.'
+        hint: 'No player characters are participating in this scene. Do not invent, rush, or auto-create PCs — start the progressive Lyrian v0.13.3 builder (character_manage action: "creation_start") and walk the player ONE step per message through creation.'
     } : undefined;
 
     return {

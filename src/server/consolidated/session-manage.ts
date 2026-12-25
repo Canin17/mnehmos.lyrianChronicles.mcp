@@ -56,26 +56,30 @@ const ALIASES: Record<string, SessionAction> = {
 // GM walks the player through Lyrian v0.13.3 creation first.
 const GM_CHARACTER_CREATION_DIRECTIVE =
     'No player characters exist in this campaign. Before starting the adventure, ' +
-    'ask the player to build their character step-by-step (Lyrian Chronicles v0.13.3): ' +
-    '1) Primary Race (+ Human 2 stat picks) & Ancestry via character_manage action "options"; ' +
-    '2) Main Stats [5, 4, 4, 3] & Sub Stats [5, 4, 3, 2, 1]; ' +
-    '3) 10-point skill/expertise pool (each expertise point costs 2); ' +
-    '4) Tier-1 Class unlock via character_manage action "unlock_class" (1 IP + 100 EXP); ' +
-    '5) Creation Breakthroughs via character_manage action "buy_breakthrough" { useCreationPool: true } (300 breakthrough-only EXP), then "finalize_creation"; ' +
-    '6) Starting 3,000 Clim equipment via item_manage "catalog_search"/"materialize" + inventory_manage "give". ' +
-    'Do NOT invent, assume, or silently auto-create PCs.';
+    'use the PROGRESSIVE Lyrian Chronicles v0.13.3 character builder — call character_manage action "creation_start" ' +
+    'and walk the player ONE STEP PER MESSAGE through the 7 canonical steps (ground truth: https://clio.angelssword.com/characterbuilder/index.html): ' +
+    '1) Race (Primary Race -> Ancestry / Human +1 Main & +1 Sub / Demon House or Clan); ' +
+    '2) Stats (Main Stats [5, 4, 4, 3] -> Sub Stats [5, 4, 3, 2, 1] -> Derived Stats Review & Confirm); ' +
+    '3) Breakthroughs (300 creation-only EXP pool — unspent pool EXP is lost after Step 3; finalized via finalize_creation on commit); ' +
+    '4) Classes (1000 EXP [+100 Human bonus] + 3 Interlude Points — unlock classes via unlock_class & internal levels 1-7 or spend spare IP on Train/Job); ' +
+    '5) Skills (10 starting skill points + Class Step 2 grants; 1 skill point = +1 skill or +2 expertise); ' +
+    '6) Equipment (3,000 Clim [+3,000 Rich Parents, +300 per Job IP] watching Burden Limit); ' +
+    '7) Review & Finalize (Name, full sheet preview, explicit player confirmation -> creation_commit). ' +
+    'STOP after every step and wait for the player\'s reply. Do NOT rush ahead, chain steps, or one-shot character_manage "create" for a PC.';
 
 function characterCreationBanner(): string {
     return '\n'
         + '> ⛔ **STOP — NO PLAYER CHARACTERS IN THIS CAMPAIGN**\n'
-        + '> Do NOT invent, assume, or silently auto-create PCs. Ask the player to build\n'
-        + '> their character first, step-by-step (Lyrian Chronicles v0.13.3):\n'
-        + '> 1. Primary Race (+ Human 2 stat picks) & Ancestry — `character_manage` action `options`\n'
-        + '> 2. Main Stats `[5, 4, 4, 3]` & Sub Stats `[5, 4, 3, 2, 1]`\n'
-        + '> 3. 10-point skill/expertise pool (each expertise point costs 2)\n'
-        + '> 4. Tier-1 Class unlock — 1 IP + 100 EXP — `character_manage` action `unlock_class`\n'
-        + '> 5. Creation Breakthroughs — 300 breakthrough-only EXP — `character_manage` action `buy_breakthrough` `{ useCreationPool: true }`, then `finalize_creation`\n'
-        + '> 6. Starting 3,000 Clim equipment — `item_manage` `catalog_search`/`materialize` + `inventory_manage` `give`\n';
+        + '> Do NOT invent, assume, rush ahead, or one-shot `character_manage` `create` for a PC.\n'
+        + '> Start the **progressive builder** with `character_manage` action `creation_start` and walk\n'
+        + '> the player through **ONE step per message** (always STOP and wait for their reply!):\n'
+        + '> 1. **Race** (`race` → `race_detail`) — Primary Race + Ancestry / Human (+1 Main, +1 Sub, +100 EXP) / Demon House\n'
+        + '> 2. **Stats** (`main_stats` → `sub_stats` → `derived_review`) — Main `[5, 4, 4, 3]`, Sub `[5, 4, 3, 2, 1]`, confirm Derived Stats\n'
+        + '> 3. **Breakthroughs** (`breakthroughs`) — 300 creation-only EXP (unspent discarded at `finalize_creation`)\n'
+        + '> 4. **Classes** (`classes`) — 1,000 EXP (+100 Human) & 3 IP (`unlock_class` / internal levels 1–7 / Interlude Actions)\n'
+        + '> 5. **Skills** (`skills`) — 10 starting points + Class Step 2 grants (1 pt = +1 skill or +2 expertise)\n'
+        + '> 6. **Equipment** (`equipment`) — 3,000 Clim (+ Rich Parents / Job) watching Burden Limit\n'
+        + '> 7. **Review & Finalize** (`review` → `creation_commit` with `playerConfirmedSheet: true`)\n';
 }
 
 function characterCreationGate(characterRepo: CharacterRepository) {
