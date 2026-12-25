@@ -102,6 +102,21 @@ import {
     type DiscordSheetPayload,
     type DiscordSheetView,
 } from '../utils/discord-sheet.js';
+import {
+    buildDiscordSheetV2Payload,
+    DISCORD_SHEET_V2_DEFAULT_TAB,
+    DISCORD_SHEET_V2_TABS,
+    mapLegacyViewToV2Tab,
+    type DiscordSheetV2GearItem,
+    type DiscordSheetV2Payload,
+    type DiscordSheetV2Tab,
+} from '../utils/discord-sheet-v2.js';
+import {
+    ASCHAR_FORMAT,
+    ASCHAR_VERSION,
+    buildAscharEnvelope,
+    convertAscharToEngineData,
+} from '../utils/aschar-adapter.js';
 import { createActionRouter, type ActionDefinition, type McpResponse } from '../../utils/action-router.js';
 import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 
@@ -109,7 +124,7 @@ import { RichFormatter, prettifyLyrianToken } from '../utils/formatter.js';
 // CONSTANTS
 // ═══════════════════════════════════════════════════════════════════════════
 
-const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'wizard_options', 'discord_wizard', 'wizard_submit', 'export_character', 'import_character', 'set_token', 'clear_token', 'creation_start', 'creation_status', 'creation_step', 'creation_back', 'creation_commit', 'creation_cancel'] as const;
+const ACTIONS = ['create', 'get', 'update', 'list', 'delete', 'add_xp', 'get_progression', 'level_up', 'options', 'unlock_class', 'unlock_class_ability', 'buy_breakthrough', 'finalize_creation', 'complete_skybound_trial', 'allocate_skills', 'grant_elemental_mastery', 'evaluate_astra_exposure', 'discord_sheet', 'wizard_options', 'discord_wizard', 'wizard_submit', 'export_character', 'import_character', 'export_aschar', 'import_aschar', 'set_token', 'clear_token', 'creation_start', 'creation_status', 'creation_step', 'creation_back', 'creation_commit', 'creation_cancel'] as const;
 type CharacterAction = typeof ACTIONS[number];
 
 const CharacterTypeSchema = z.enum(['pc', 'npc', 'enemy', 'neutral']);
@@ -444,7 +459,9 @@ const DiscordSheetSchema = z.object({
     name: z.string().optional()
         .describe('Character name — case-insensitive exact match, then unique substring; used when characterId is omitted'),
     view: z.enum(DISCORD_SHEET_VIEWS).optional()
-        .describe('Sheet tab (default: overview — or combat when the character is in an active encounter)'),
+        .describe('Legacy 9-tab sheet view (default: overview — or combat when the character is in an active encounter)'),
+    v2Tab: z.enum(DISCORD_SHEET_V2_TABS).optional()
+        .describe('Discord Components V2 ground-truth 5-tab view (stats | abilities | battle | inventory | proficiencies; defaults from view or battle in combat)'),
     showAllSkills: z.boolean().optional()
         .describe('Include untrained (0-point) skills in the skills tab (default false)'),
 });
@@ -522,6 +539,28 @@ const ImportCharacterSchema = z.object({
         .describe("ID collision policy (default 'new_id'): mint a fresh UUID when the snapshot's character id already exists, or 'error' to fail"),
     newName: z.string().min(1).optional()
         .describe('Override the imported character\'s name'),
+});
+
+const ExportAscharSchema = z.object({
+    action: z.literal('export_aschar'),
+    characterId: z.string().optional()
+        .describe('Character ID (preferred lookup key; wins over name when both are passed)'),
+    name: z.string().optional()
+        .describe('Character name — case-insensitive exact match, then unique substring; used when characterId is omitted'),
+});
+
+const ImportAscharSchema = z.object({
+    action: z.literal('import_aschar'),
+    aschar: z.union([z.string().min(2), z.record(z.string(), z.unknown())])
+        .describe('Official clio.angelssword.com .aschar.json payload (raw JSON string, envelope object, or bare vault character object)'),
+    newName: z.string().min(1).optional()
+        .describe('Optional override for the imported character name'),
+    ownerDiscordId: z.string().nullable().optional()
+        .describe('Discord user ID (snowflake) of the player owning this imported character'),
+    ownerDiscordName: z.string().nullable().optional()
+        .describe('Discord display name / handle of the owning player'),
+    tokenImageUrl: z.string().nullable().optional()
+        .describe('Optional HTTPS portrait/token image URL override (useful when uploading an extracted base64 portrait)'),
 });
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -2104,30 +2143,53 @@ function summarizeDiscordSheet(payload: DiscordSheetPayload): string {
 function buildCharacterDiscordSheet(
     db: Database.Database,
     character: Character | NPC,
-    options: { view: DiscordSheetView; showAllSkills?: boolean },
-): { discordSheet: DiscordSheetPayload; derivedStats: ReturnType<typeof computeLyrianSheetDerivedStats> | Record<string, never> } {
+    options: { view: DiscordSheetView; v2Tab?: DiscordSheetV2Tab; showAllSkills?: boolean },
+): {
+    discordSheet: DiscordSheetPayload;
+    discordSheetV2: DiscordSheetV2Payload;
+    derivedStats: ReturnType<typeof computeLyrianSheetDerivedStats> | Record<string, never>;
+} {
     const derivedStats = character.mainStats ? computeLyrianSheetDerivedStats(character) : {};
     const classRepo = new ClassProgressionRepo(db);
     const classProgress = classRepo.getClasses(character.id);
-    const gear: DiscordSheetGearItem[] = new InventoryRepository(db)
-        .getInventoryWithDetails(character.id)
-        .items.map((row) => {
-            // Chunk A4: resolve per-item Burden with the engine's own math
-            // (explicit → canonical → weight; a stored kit counts 0 until
-            // retrieved, RB L1386-88) and carry the Clim cost (items.value)
-            // for the tab's Inventory Clim Value total.
-            const storedKit =
-                isLyrianKit(row.item) && row.storageZone !== 'combat';
-            return {
-                name: row.item.name,
-                quantity: row.quantity,
-                equipped: row.equipped,
-                slot: row.slot,
-                storageZone: row.storageZone,
-                burden: storedKit ? 0 : resolveLyrianBurden(row.item),
-                value: row.item.value,
-            };
-        });
+    const breakthroughRecords = classRepo.getBreakthroughs(character.id);
+    const inventoryRows = new InventoryRepository(db).getInventoryWithDetails(character.id).items;
+    const gear: DiscordSheetGearItem[] = inventoryRows.map((row) => {
+        // Chunk A4: resolve per-item Burden with the engine's own math
+        // (explicit → canonical → weight; a stored kit counts 0 until
+        // retrieved, RB L1386-88) and carry the Clim cost (items.value)
+        // for the tab's Inventory Clim Value total.
+        const storedKit =
+            isLyrianKit(row.item) && row.storageZone !== 'combat';
+        return {
+            name: row.item.name,
+            quantity: row.quantity,
+            equipped: row.equipped,
+            slot: row.slot,
+            storageZone: row.storageZone,
+            burden: storedKit ? 0 : resolveLyrianBurden(row.item),
+            value: row.item.value,
+        };
+    });
+
+    const v2Gear: DiscordSheetV2GearItem[] = inventoryRows.map((row, idx) => {
+        const props = (row.item.properties ?? {}) as Record<string, unknown>;
+        const mb = props.materialBonus as { material?: string; effects?: { dr?: Record<string, number> } } | undefined;
+        const elementalDr = mb?.effects?.dr && typeof mb.effects.dr === 'object' ? mb.effects.dr : undefined;
+        const mods = Array.isArray(props.mods) ? props.mods.filter((m): m is string => typeof m === 'string') : undefined;
+        const itemType = String(row.item.type);
+        const isConsumable = itemType === 'consumable' || itemType === 'talisman';
+        return {
+            ...gear[idx],
+            mods,
+            materialBadge: mb?.material,
+            elementalDr,
+            isConsumable,
+        };
+    });
+
+    const abilities = resolveDiscordSheetAbilities(classRepo, character);
+    const displayRace = character.race ?? character.primaryRace;
 
     const discordSheet = buildDiscordSheetPayload(
         {
@@ -2138,14 +2200,34 @@ function buildCharacterDiscordSheet(
             // the builder's header contract (primaryRace ?? race) expects
             // display names — feed it the race column so the embed header
             // matches the engine's own sheet (P3.8 renders char.race).
-            primaryRace: character.race ?? character.primaryRace,
+            primaryRace: displayRace,
         },
         derivedStats,
         classProgress,
         { view: options.view, showAll: options.showAllSkills ?? false },
-        resolveDiscordSheetAbilities(classRepo, character),
+        abilities,
     );
-    return { discordSheet, derivedStats };
+
+    const v2Tab = options.v2Tab ?? mapLegacyViewToV2Tab(options.view);
+    const discordSheetV2 = buildDiscordSheetV2Payload(
+        {
+            ...character,
+            primaryRace: displayRace,
+            gear: v2Gear,
+            breakthroughs: breakthroughRecords.map((bt) => ({
+                breakthroughId: bt.breakthroughId,
+                rank: bt.rank,
+                expSpent: bt.expSpent,
+                fromCreationPool: bt.fromCreationPool,
+            })),
+        },
+        derivedStats,
+        classProgress,
+        { tab: v2Tab, showAll: options.showAllSkills ?? false },
+        abilities,
+    );
+
+    return { discordSheet, discordSheetV2, derivedStats };
 }
 
 async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Promise<object> {
@@ -2157,20 +2239,28 @@ async function handleDiscordSheet(args: z.infer<typeof DiscordSheetSchema>): Pro
     const inActiveEncounter = findActiveEncounterIdsForCharacter(db, character.id).length > 0;
     const view: DiscordSheetView =
         args.view ?? (inActiveEncounter ? 'combat' : DISCORD_SHEET_DEFAULT_VIEW);
+    const v2Tab: DiscordSheetV2Tab =
+        args.v2Tab ?? (args.view ? mapLegacyViewToV2Tab(args.view) : (inActiveEncounter ? 'battle' : DISCORD_SHEET_V2_DEFAULT_TAB));
     const showAllSkills = args.showAllSkills ?? false;
 
-    const { discordSheet } = buildCharacterDiscordSheet(db, character, { view, showAllSkills });
+    const { discordSheet, discordSheetV2 } = buildCharacterDiscordSheet(db, character, {
+        view,
+        v2Tab,
+        showAllSkills,
+    });
 
     return {
         success: true,
         characterId: character.id,
         name: character.name,
         view,
+        v2Tab,
         showAllSkills,
         inActiveEncounter,
         summary: summarizeDiscordSheet(discordSheet),
         discordSheet,
-        message: `Discord sheet built for ${character.name} (${view} tab)`,
+        discordSheetV2,
+        message: `Discord sheet built for ${character.name} (${view} / V2 ${v2Tab} tab)`,
     };
 }
 
@@ -2580,6 +2670,179 @@ async function handleImportCharacter(args: z.infer<typeof ImportCharacterSchema>
         },
         message: `Imported ${name} as ${characterId}: ${snapshot.classProgress.length} class track(s), ` +
             `${snapshot.breakthroughs.length} breakthrough(s), ${snapshot.inventory.length} inventory item(s)`,
+    };
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// CLIO WEBSITE `.aschar.json` BRIDGE (export_aschar / import_aschar)
+// ═══════════════════════════════════════════════════════════════════════════
+
+async function handleExportAschar(args: z.infer<typeof ExportAscharSchema>): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const character = resolveDiscordSheetCharacter(characterRepo, args, 'export_aschar');
+    const classRepo = new ClassProgressionRepo(db);
+    const derivedStats = character.mainStats ? computeLyrianSheetDerivedStats(character) : undefined;
+    const classProgress = classRepo.getClasses(character.id);
+    const breakthroughs = classRepo.getBreakthroughs(character.id);
+    const inventory = new InventoryRepository(db).getInventoryWithDetails(character.id).items;
+
+    const aschar = buildAscharEnvelope({
+        character,
+        derivedStats: derivedStats as Record<string, unknown> | undefined,
+        classProgress,
+        breakthroughs,
+        inventory,
+    });
+    const filename = typeof aschar.character.exportFilename === 'string'
+        ? aschar.character.exportFilename
+        : 'character.aschar.json';
+
+    return {
+        success: true,
+        actionType: 'export_aschar',
+        format: ASCHAR_FORMAT,
+        version: ASCHAR_VERSION,
+        characterId: character.id,
+        name: character.name,
+        filename,
+        aschar,
+        message: `Exported ${character.name} as ${filename} (compatible with clio.angelssword.com/characterbuilder/vault.html)`,
+    };
+}
+
+async function handleImportAschar(args: z.infer<typeof ImportAscharSchema>): Promise<object> {
+    const { db, characterRepo } = ensureDb();
+    const converted = convertAscharToEngineData(args.aschar, { newName: args.newName });
+    const ci = converted.characterInput;
+
+    const derived = computeLyrianDerivedStats({
+        power: ci.mainStats.power,
+        focus: ci.mainStats.focus,
+        agility: ci.mainStats.agility,
+        toughness: ci.mainStats.toughness,
+        fitness: ci.subStats.fitness,
+        cunning: ci.subStats.cunning,
+        reason: ci.subStats.reason,
+        awareness: ci.subStats.awareness,
+        presence: ci.subStats.presence,
+        spiritCore: ci.spiritCore,
+        baseBurdenLimit: ci.burdenLimit,
+    });
+
+    const maxHp = derived.maxHp;
+    const maxMana = derived.maxMana;
+    const hp = ci.hp !== undefined ? Math.min(maxHp, ci.hp) : maxHp;
+    const mana = ci.mana !== undefined ? Math.min(maxMana, ci.mana) : maxMana;
+    const now = new Date().toISOString();
+    const characterId = randomUUID();
+
+    const characterRow = CharacterSchema.parse({
+        id: characterId,
+        name: ci.name,
+        race: ci.race,
+        primaryRace: ci.primaryRace,
+        ancestry: ci.ancestry,
+        characterClass: ci.characterClass,
+        characterType: 'pc',
+        mainStats: ci.mainStats,
+        subStats: ci.subStats,
+        hp,
+        maxHp,
+        mana,
+        maxMana,
+        tempHp: ci.tempHp,
+        spiritCore: ci.spiritCore,
+        exp: ci.exp,
+        clim: ci.clim,
+        currency: { clim: ci.clim },
+        interludePoints: ci.interludePoints,
+        errandPoints: ci.interludePoints,
+        burdenLimit: ci.burdenLimit,
+        skills: ci.skills,
+        expertises: ci.expertises,
+        elementalMasteries: ci.elementalMasteries,
+        weaponProficiencies: ci.weaponProficiencies,
+        armorProficiencies: ci.armorProficiencies,
+        toolProficiencies: ci.toolProficiencies,
+        languages: ci.languages,
+        knownSpells: ci.knownSpells,
+        background: ci.background,
+        alignment: ci.alignment,
+        ownerDiscordId: args.ownerDiscordId ?? null,
+        ownerDiscordName: args.ownerDiscordName ?? null,
+        tokenImageUrl: args.tokenImageUrl ?? ci.tokenImageUrl ?? null,
+        createdAt: now,
+        updatedAt: now,
+    });
+
+    // 1. Character row
+    characterRepo.create(characterRow);
+
+    // 2. Items + inventory links
+    const itemRepo = new ItemRepository(db);
+    const inventoryRepo = new InventoryRepository(db);
+    for (const entry of converted.inventory) {
+        let itemId = entry.item.id;
+        if (!itemRepo.findById(itemId)) {
+            itemRepo.create({ ...entry.item, createdAt: now, updatedAt: now } as Item);
+        }
+        inventoryRepo.setEntry(characterId, itemId, {
+            quantity: entry.quantity,
+            equipped: entry.equipped,
+            slot: entry.slot,
+            storageZone: entry.storageZone,
+        });
+    }
+
+    // 3. Class tracks
+    const classRepo = new ClassProgressionRepo(db);
+    for (const track of converted.classTracks) {
+        classRepo.restoreClassProgress({
+            characterId,
+            classId: track.classId,
+            tier: track.tier,
+            unlockedStep: track.unlockedStep,
+            isMastered: track.isMastered,
+            expSpent: track.expSpent,
+            stepChoices: track.stepChoices,
+        });
+    }
+
+    // 4. Breakthroughs
+    for (const bt of converted.breakthroughs) {
+        classRepo.recordBreakthrough({
+            characterId,
+            breakthroughId: bt.breakthroughId,
+            expSpent: bt.expSpent,
+            fromCreationPool: bt.fromCreationPool,
+        });
+    }
+
+    const hydrated = characterRepo.findById(characterId) ?? characterRow;
+    const { discordSheet, discordSheetV2, derivedStats } = buildCharacterDiscordSheet(db, hydrated, {
+        view: DISCORD_SHEET_DEFAULT_VIEW,
+        v2Tab: DISCORD_SHEET_V2_DEFAULT_TAB,
+    });
+
+    return {
+        success: true,
+        actionType: 'import_aschar',
+        characterId,
+        name: hydrated.name,
+        character: hydrated,
+        derivedStats,
+        importedCounts: {
+            classes: converted.classTracks.length,
+            breakthroughs: converted.breakthroughs.length,
+            items: converted.inventory.length,
+        },
+        audit: converted.audit,
+        discordSheet,
+        discordSheetV2,
+        message: `Imported ${hydrated.name} from .aschar.json as ${characterId}: ` +
+            `${converted.classTracks.length} class track(s), ${converted.breakthroughs.length} breakthrough(s), ` +
+            `${converted.inventory.length} inventory item(s)` +
+            (converted.audit.warnings.length > 0 ? ` (${converted.audit.warnings.length} audit note(s))` : ''),
     };
 }
 
@@ -3138,6 +3401,18 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         aliases: ['import', 'restore'],
         description: 'Import a portable character snapshot (export_character output) into the current database: recreates missing item templates (by id, then exact name), restores class tracks verbatim, replays breakthrough ranks; conflictPolicy new_id (default) or error, newName override'
     },
+    export_aschar: {
+        schema: ExportAscharSchema,
+        handler: handleExportAschar,
+        aliases: ['export_clio', 'export_website_character', 'aschar_export'],
+        description: 'Export a character as an official clio.angelssword.com .aschar.json envelope (importable straight into vault.html / sheet.html Battle Mode)'
+    },
+    import_aschar: {
+        schema: ImportAscharSchema,
+        handler: handleImportAschar,
+        aliases: ['import_clio', 'import_website_character', 'aschar_import'],
+        description: 'Import an official clio.angelssword.com .aschar.json file (raw JSON string, envelope, or bare vault character) into the active campaign DB with audit warnings and live Discord V1 + Components V2 sheets'
+    },
     creation_start: {
         schema: CreationStartSchema,
         handler: handleCreationStart,
@@ -3190,7 +3465,11 @@ export const CharacterManageTool = {
     name: 'character_manage',
     description: `Manage characters and progression.
 
-📋 SHOWING A SHEET IN DISCORD: When a player asks to show, display, or pull up a character sheet in Discord, ALWAYS call action: 'discord_sheet' (aliases: sheet, discord) — do NOT call action: 'get' and hand-format stats as prose. discord_sheet returns the ready-to-post embeds/components payload; 'get' stays the compact silent/internal-DM lookup.
+📋 SHOWING A SHEET IN DISCORD: When a player asks to show, display, or pull up a character sheet in Discord, ALWAYS call action: 'discord_sheet' (aliases: sheet, discord) — do NOT call action: 'get' and hand-format stats as prose. discord_sheet returns both the legacy 9-tab embeds payload (\`discordSheet\`) AND the native Discord Components V2 5-tab sheet (\`discordSheetV2\`, matching https://clio.angelssword.com/characterbuilder/sheet.html with portrait thumbnail, breakthroughs, proficiencies, expertises, elemental DR, and an Export \`.aschar.json\` button); 'get' stays the compact silent/internal-DM lookup.
+
+🌐 CLIO WEBSITE \`.aschar.json\` IMPORT / EXPORT (ALTERNATE CREATION PATH):
+- If a player already built their character on https://clio.angelssword.com/characterbuilder/ and exports a \`.aschar.json\` file, call \`import_aschar\` (aliases: \`import_clio\`, \`import_website_character\`) with \`aschar\` + optional \`ownerDiscordId\`/\`ownerDiscordName\`. It imports the character atomically, reports any override/homebrew audit notes, and returns live \`discordSheet\` + \`discordSheetV2\`.
+- Any character created in Discord can be exported back to the website via \`export_aschar\` (aliases: \`export_clio\`, \`export_website_character\`) so the player can open it in \`vault.html\` / \`sheet.html\` (including **⚔ Battle** mode) in their web browser.
 
 🧭 GM ONBOARDING & PROGRESSIVE PLAYER CHARACTER CREATION (PREFERRED FOR ALL NEW PCs):
 When a player wants to create a character (or session_manage flags needsCharacterCreation), DO NOT rush ahead or call action: 'create' directly to dump a finished character!
@@ -3460,12 +3739,10 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         areaAstraLevel: z.number().int().optional(),
         apply: z.boolean().optional(),
         clear: z.boolean().optional(),
-        // Discord sheet action fields (Chunk A2) — declared here too for the
-        // same withSession stripping reason as the fields above.
-        view: z.enum(DISCORD_SHEET_VIEWS).optional()
-            .describe('Discord sheet tab (discord_sheet action; default: overview — or combat in an active encounter)'),
-        showAllSkills: z.boolean().optional()
-            .describe('Include untrained (0-point) skills in the discord_sheet skills tab (default false)'),
+        view: z.enum(DISCORD_SHEET_VIEWS).optional(),
+        v2Tab: z.enum(DISCORD_SHEET_V2_TABS).optional(),
+        showAllSkills: z.boolean().optional(),
+        aschar: z.any().optional(),
         // Discord creation wizard fields (CW-A1) — declared here too for the
         // same withSession stripping reason as the fields above.
         subrace: z.string().optional()
@@ -4022,6 +4299,30 @@ export async function handleCharacterManage(args: unknown, ctx: SessionContext):
                 'Inventory items imported': data.importedCounts?.items ?? 0,
             });
             output += RichFormatter.alert(data.message || 'Character imported', 'success');
+        } else if (data.actionType === 'export_aschar') {
+            output = RichFormatter.header(`Clio .aschar.json Exported: ${data.name}`, '📤');
+            output += RichFormatter.keyValue({
+                'Character': data.name,
+                'Character ID': data.characterId,
+                'Filename': data.filename,
+                'Format': `${data.format} v${data.version}`,
+            });
+            output += RichFormatter.alert(data.message || 'Exported .aschar.json', 'success');
+        } else if (data.actionType === 'import_aschar') {
+            output = RichFormatter.header(`Clio .aschar.json Imported: ${data.name}`, '📥');
+            output += RichFormatter.keyValue({
+                'Character': data.name,
+                'Character ID': data.characterId,
+                'Source Vault ID': data.audit?.sourceVaultId ?? '—',
+                'Class tracks': data.importedCounts?.classes ?? 0,
+                'Breakthroughs': data.importedCounts?.breakthroughs ?? 0,
+                'Inventory items': data.importedCounts?.items ?? 0,
+            });
+            if (Array.isArray(data.audit?.warnings) && data.audit.warnings.length > 0) {
+                output += RichFormatter.section('Import Audit Notes');
+                output += RichFormatter.list(data.audit.warnings);
+            }
+            output += RichFormatter.alert(data.message || 'Imported .aschar.json', 'success');
         } else if (
             data.actionType === 'creation_start'
             || data.actionType === 'creation_status'
