@@ -48,7 +48,11 @@ const AttackSchema = z.object({
     damage: z.union([z.number(), z.string()]).optional(),
     damageType: z.string().optional(),
     range: z.number().int().min(5).max(600).optional()
-        .describe('Reach or range of the attack in feet. Omit for melee (5ft). Required to attack a target farther than 5ft away.')
+        .describe('Reach or range of the attack in feet. Omit for melee (5ft). Required to attack a target farther than 5ft away.'),
+    defenderReaction: z.enum(['dodge', 'block', 'none']).optional(),
+    awaitReaction: z.boolean().optional(),
+    skipReactionWindow: z.boolean().optional(),
+    pendingAttackId: z.string().optional(),
 });
 
 const HealSchema = z.object({
@@ -224,7 +228,11 @@ const definitions: Record<CombatAction, ActionDefinition> = {
                 dc: params.dc,
                 damage: params.damage,
                 damageType: params.damageType,
-                range: params.range
+                range: params.range,
+                defenderReaction: params.defenderReaction,
+                awaitReaction: params.awaitReaction,
+                skipReactionWindow: params.skipReactionWindow,
+                pendingAttackId: params.pendingAttackId,
             }, ctx);
             return extractResultData(result, 'attack');
         },
@@ -582,7 +590,8 @@ overchargeMana, seed. Aliases: cast_ability/ability→use_ability.
 
 🆚 LYRIAN ACTIONS (P6.7 — Lyrian encounters; rulebook §Actions in combat):
 - Attacks: light_attack (1 AP, 2d4+Power), heavy_attack (2 AP, 4d6+2xPower; 5d6 two-handed melee), precise_attack (2 AP, Pinpoint, focus x2), thrown_attack (1-2 AP light/heavy, 15ft), opportunity_attack (0 RP light / 1 RP heavy-precise, min damage = Power unless blocked)
-- Defense: dodge (1 RP reaction), block (1 RP reaction), defend (3 AP → next Dodge/Block costs 0 RP)
+- Defense: dodge (1 RP reaction — resolves an open pending attack targeting you!), block (1 RP reaction — resolves an open pending attack targeting you!), defend (3 AP → next Dodge/Block costs 0 RP)
+- Progressive RP/Guard Reaction Gate: Attacks hitting a PC who has affordable RP (or Defend active) and no pre-declared reaction PAUSE after rolling accuracy & raw damage, returning \`pendingReaction: true\` + \`pendingAttackId\` + exact Dodge/Block/Do-Nothing outcomes. STOP and ask the player before resolving with \`dodge\`, \`block\`, or \`defenderReaction: "none"\` + \`pendingAttackId\`! (Pass \`skipReactionWindow: true\` only to bypass explicitly.)
 - Tactical: move (1 AP per Speed), disengage (2 AP), stand (1 AP), crawl (2 AP, 5ft while Prone), push (2 AP, target may spend 1 RP), grapple (4 AP + 4 AP Upkeep, escape power to 8, no Bosses), prepare (1-2 AP, ends turn), interact_object (X AP), drop_object (0 AP), grab_ally (1 AP), aurasense (0 AP, 120ft unit-tier read), mount/dismount (1 AP; DC20 Riding = 0 AP fast variant)
 - Stealth: hide (3 AP — 2 at Stealth +10), sneak (2 AP), hunker_down (2 AP), overwatch (2 AP, 90°/90ft cone), search (2 AP, 30ft + 10ft per +5 Perception). A Hiding attacker marks the Trick Attack (double RP to react)
 - Escape: escape_map (start on a map edge, spend ALL AP as your first action)
@@ -702,9 +711,11 @@ export async function handleCombatAction(args: unknown, ctx: SessionContext): Pr
                 default:
                     // P6.7: Lyrian actions carry their own report (apSpent,
                     // rpSpent, effect, ...) — give them a proper header.
-                    output = parsed.lyrianAction
-                        ? RichFormatter.header(`Lyrian Action: ${parsed.actionType}`, '🎯')
-                        : RichFormatter.header('Combat Action', '⚔️');
+                    output = parsed.pendingReaction
+                        ? RichFormatter.header('Reaction Window Open — Awaiting Defender Choice', '⏸️')
+                        : parsed.lyrianAction
+                            ? RichFormatter.header(`Lyrian Action: ${parsed.actionType}`, '🎯')
+                            : RichFormatter.header('Combat Action', '⚔️');
             }
 
             // Add effect/message

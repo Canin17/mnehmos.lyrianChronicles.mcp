@@ -55,7 +55,7 @@ import type {
 } from '../../engine/combat/engine.js';
 import { resolveLyrianAbility, detectAttackIntent } from '../../engine/magic/ability-resolver.js';
 import { getAbility, registerPresetEnemyAbilities } from '../../engine/magic/ability-database.js';
-import { aggregateConditionModifiers } from '../../engine/combat/lyrian-conditions.js';
+import { aggregateConditionModifiers, removeLyrianCondition } from '../../engine/combat/lyrian-conditions.js';
 import { breakConcentration, startConcentration } from '../../engine/magic/concentration.js';
 import { createAura, replaceDomainAurasAtLocation } from '../../engine/magic/aura.js';
 import { AuraRepository } from '../../storage/repos/aura.repo.js';
@@ -71,6 +71,12 @@ import {
     type LyrianActionReport,
     type LyrianExecutionResult
 } from './combat-lyrian-actions.js';
+
+function parseDivineChosenFromBackground(background: string | undefined): string | undefined {
+    if (!background) return undefined;
+    const match = /\bDivine:\s*([^·\n]+)/i.exec(background);
+    return match ? match[1]!.trim() : undefined;
+}
 
 /** "Upkeep: You must spend 1 mana at the start of your turn ..." → numeric costs. */
 function parseUpkeepCosts(costText: string): { apCost?: number; rpCost?: number; manaCost?: number } {
@@ -167,6 +173,8 @@ export function executeLyrianAbilityUse(
     // AND the Prone surcharge flag ("All attacks without the Prone keyword
     // cost +1 AP and RP while Prone"; the validator applies the surcharge).
     const actorConditionModifiers = aggregateConditionModifiers(actor.lyrianConditions ?? []);
+    const actorChar = characterRepo.findById(actor.id);
+    const divineChosen = parseDivineChosenFromBackground(actorChar?.background);
     const resolution = resolveLyrianAbility({
         ability: abilityQuery,
         ap: actor.ap ?? 0,
@@ -187,6 +195,7 @@ export function executeLyrianAbilityUse(
             power: actor.mainStats?.power ?? 0,
             focus: actor.mainStats?.focus ?? 0,
             potencyBonus: input.potencyBonus,
+            divineChosen,
             // P6.9 (H3-09): the actor's active conditions modify the attack
             // (Blinded accuracy, Sickened stats, ...) via the aggregate.
             conditionModifiers: actorConditionModifiers
@@ -256,7 +265,8 @@ export function executeLyrianAbilityUse(
     actor.usedMiracleThisEncounter = cooldown.usedMiracleThisEncounter;
     actor.circuitReductionUsed = cooldown.circuitReductionUsed;
 
-    // --- Apply attacks (HP + Downed transitions, same as the P6.7 attacks) ----
+    // --- Apply attacks (HP + Expose crit consumption + Downed transitions) ---
+    const exposeRemovedFrom: string[] = [];
     for (const entry of resolution.attacks ?? []) {
         const target = targets.find(candidate => candidate.id === entry.targetId);
         if (!target) continue;
@@ -265,6 +275,14 @@ export function executeLyrianAbilityUse(
             target.tempHp = Math.max(0, (target.tempHp ?? 0) - attack.pools.temp.absorbed);
         }
         target.hp = attack.hpAfter;
+        // Canon: "Expose is removed once the target is critically hit (regardless of if they defend or not)."
+        if (attack.critical && (target.lyrianConditions ?? []).some(c => c.id === 'expose')) {
+            const removed = removeLyrianCondition(target.lyrianConditions ?? [], 'expose');
+            if (removed.removed) {
+                target.lyrianConditions = removed.conditions;
+                exposeRemovedFrom.push(target.name);
+            }
+        }
         if (attack.downed) {
             engine.applyLyrianDownedTransitions(target.id);
             // P7.4 (A2): "When a character gets Downed, they lose
@@ -284,6 +302,13 @@ export function executeLyrianAbilityUse(
         } catch {
             // Non-DB participants (mounts, tokens) have no character row.
         }
+    }
+
+    // Canon: "You lose Hiding if you move, attack or use any other ability that does not have the Stealth keyword."
+    let lostHiding = false;
+    if (actor.isHiding === true && (resolution.effectHints?.breaksHiding ?? true)) {
+        actor.isHiding = false;
+        lostHiding = true;
     }
 
     // --- Persistent effects ----------------------------------------------------
@@ -414,12 +439,19 @@ export function executeLyrianAbilityUse(
         targetIds: targets.map(target => target.id),
         persistentEffects: persistent,
         registeredEffects: registered,
+        keywordRules: resolution.keywordRules,
+        effectHints: resolution.effectHints,
+        lostHiding,
+        exposeRemovedFrom,
         warnings: resolution.warnings,
         message: `${actor.name} uses ${abilityName}` +
-            (outcomeParts.length > 0 ? ` — ${outcomeParts.join('; ')}` : ''),
+            (outcomeParts.length > 0 ? ` — ${outcomeParts.join('; ')}` : '') +
+            (lostHiding ? ' (Hiding broken)' : ''),
         effect: [
             ...outcomeParts,
             ...registered,
+            ...(lostHiding ? ['Hiding broken (non-Stealth ability)'] : []),
+            ...(exposeRemovedFrom.length > 0 ? [`Expose consumed on crit: ${exposeRemovedFrom.join(', ')}`] : []),
             costSummary
         ].join(' | ')
     };
@@ -430,6 +462,19 @@ export function executeLyrianAbilityUse(
     }
     output += `Targets: ${targets.map(target => `${target.name} (${target.id})`).join(', ') || '(none)'}\n`;
     output += resolution.breakdown.map(line => `  • ${line}`).join('\n') + '\n';
+    if ((resolution.keywordRules ?? []).length > 0) {
+        output += `Keywords:\n` + resolution.keywordRules!.map(k => `  [${k.name}] ${k.description}`).join('\n') + '\n';
+    }
+    const hints = resolution.effectHints;
+    if (hints && (hints.healingFormula || hints.tempHpFormula || hints.mentionedConditions.length > 0)) {
+        const hintParts: string[] = [];
+        if (hints.healingFormula) hintParts.push(`Healing: ${hints.healingFormula}`);
+        if (hints.tempHpFormula) hintParts.push(`Temp HP: ${hints.tempHpFormula}`);
+        if (hints.mentionedConditions.length > 0) hintParts.push(`Conditions: ${hints.mentionedConditions.join(', ')}`);
+        output += `Effect Hints: ${hintParts.join(' · ')}\n`;
+    }
+    if (lostHiding) output += `  ↳ Hiding broken (ability lacks Stealth keyword)\n`;
+    if (exposeRemovedFrom.length > 0) output += `  ↳ Expose consumed on critical hit: ${exposeRemovedFrom.join(', ')}\n`;
     if (resolution.warnings.length > 0) {
         output += `⚠️ ${resolution.warnings.join('\n⚠️ ')}\n`;
     }

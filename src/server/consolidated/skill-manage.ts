@@ -122,7 +122,7 @@ interface RollArgs {
  * Expertises, Starvation, Astra Corruption); without a characterId the
  * caller declares the stats inline.
  */
-function resolveSkillRoll(args: RollArgs, db: Database.Database): LyrianSkillEncounterSkillRollInput {
+function resolveSkillRoll(args: RollArgs, db: Database.Database): LyrianSkillEncounterSkillRollInput & { conditionIds?: string[] } {
     if (args.characterId) {
         const character = new CharacterRepository(db).findById(args.characterId);
         if (!character) {
@@ -130,6 +130,11 @@ function resolveSkillRoll(args: RollArgs, db: Database.Database): LyrianSkillEnc
                 `Character not found: ${args.characterId} — create it with character_manage or pass inline stats`,
             );
         }
+        const conditionIds = Array.isArray((character as { conditions?: unknown[] }).conditions)
+            ? (character as { conditions: Array<string | { name?: string; id?: string }> }).conditions
+                .map((c) => typeof c === 'string' ? c : (c.id ?? c.name ?? ''))
+                .filter(Boolean)
+            : [];
         return {
             skill: args.skill,
             skillPoints: character.skills?.[args.skill] ?? 0,
@@ -137,6 +142,7 @@ function resolveSkillRoll(args: RollArgs, db: Database.Database): LyrianSkillEnc
             expertises: character.expertises ?? [],
             starvationLevel: character.starvationLevel ?? 0,
             astraCorruptionLevel: character.astraCorruptionLevel ?? 0,
+            conditionIds,
         };
     }
     return {

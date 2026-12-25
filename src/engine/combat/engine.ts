@@ -273,6 +273,64 @@ export interface CombatState {
      * "Each character can only use one Encounter Start ability".
      */
     encounterStartDeclarations?: Record<string, LyrianEncounterStartDeclaration>;
+    /**
+     * Progressive combat reaction gate (canon: "After seeing the damage, the
+     * defender may choose how they wish to react to the attack"). Defaults to
+     * true for PC defenders with affordable RP and no pre-declared reaction;
+     * callers can pass `progressiveReactions: false` or `skipReactionWindow: true`
+     * to resolve immediately.
+     */
+    progressiveReactions?: boolean;
+    /** Open attacks awaiting a defender's RP / Guard / Dodge reaction decision. */
+    pendingAttacks?: PendingLyrianAttack[];
+}
+
+export interface PendingLyrianAttack {
+    id: string;
+    actionName: string;
+    attackerId: string;
+    attackerName: string;
+    targetId: string;
+    targetName: string;
+    attackType: 'light' | 'heavy' | 'precise';
+    isTwoHandedMelee: boolean;
+    damageType: string;
+    keywords: Record<string, boolean | number | undefined>;
+    damageProfile?: {
+        dice: string | null;
+        diceCount: number;
+        diceSides: number;
+        powerMultiplier: number;
+        flatDamage: number;
+        formula: string;
+    };
+    apSpent: number;
+    rpSpent: number;
+    trickAttack: boolean;
+    reactionRpCost: number;
+    accuracyRoll: number;
+    accuracyBonus: number;
+    damageBonus: number;
+    attackerPower: number;
+    attackerFocus: number;
+    /** Exact raw dice rolls captured at roll time so defender sees the real damage before reacting. */
+    damageDice: number[];
+    rawDamageTotal: number;
+    damageFormula: string;
+    effectiveEvasion: number;
+    dodgeEvasion: number;
+    effectiveGuard: number;
+    blockGuard: number;
+    inFullCover: boolean;
+    coverCanon: string | null;
+    defenderDr: number;
+    defenderDrNote: string | null;
+    targetWasDowned: boolean;
+    meleeOpportunityAttackers: string[];
+    hitIfNoReaction: boolean;
+    hitIfDodge: boolean;
+    criticalIfNoReaction: boolean;
+    createdAtRound: number;
 }
 
 /**

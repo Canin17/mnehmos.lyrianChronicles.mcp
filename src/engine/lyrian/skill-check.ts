@@ -91,6 +91,8 @@ export interface LyrianSkillCheckInput {
   astraCorruptionLevel?: number;
   /** Flat situational modifiers (GM-granted bonuses/penalties). */
   situationalModifiers?: number;
+  /** Optional active Lyrian condition IDs for canon-accurate advisory notes (e.g. blinded, stunned, petrified, sickened). */
+  conditionIds?: readonly string[];
   /** Deterministic RNG seed (seedrandom); ignored when rollD20 is given. */
   seed?: string;
   /** Injectable d20 roller (1-20) for reproducible tests; overrides seed. */
@@ -130,6 +132,8 @@ export interface LyrianSkillCheckResult {
   margin: number;
   /** Astra corruption auto-fail cause, if any. */
   autoFailedReason: LyrianSkillCheckAutoFail | null;
+  /** Canon-accurate advisory notes for active conditions on this check (present when non-empty). */
+  conditionNotes?: string[];
   /** Natural 20. */
   critSuccess: boolean;
   /** Natural 1. */
@@ -147,16 +151,24 @@ function rollD20(input: LyrianSkillCheckInput): number {
   return Math.floor(Math.random() * 20) + 1;
 }
 
-export function resolveSkillCheck(input: LyrianSkillCheckInput): LyrianSkillCheckResult {
-  // Affiliated sub stat with the starvation penalty (-1/level, floored at 0).
+/** Compute the passive bonus (sub stat - starvation + skill points + highest matching expertise) without rolling. */
+export function computeSkillCheckBonus(input: {
+  skill: LyrianSkillId;
+  skillPoints: number;
+  subStats?: Partial<Record<LyrianSubStat, number>>;
+  expertises?: LyrianExpertise[];
+  starvationLevel?: number;
+}): {
+  subStatBonus: number;
+  skillPoints: number;
+  appliedExpertise: LyrianSkillCheckExpertise | null;
+  ignoredExpertises: LyrianSkillCheckExpertise[];
+  totalBonus: number;
+} {
   const subStat = getAffiliatedSubStat(input.skill);
   const baseSubStat = subStat ? input.subStats?.[subStat] ?? 0 : 0;
   const starvationLevel = Math.max(0, input.starvationLevel ?? 0);
   const subStatBonus = Math.max(0, baseSubStat - starvationLevel);
-
-  // "Only 1 (the highest) expertise applies per roll." Highest points wins;
-  // ties go to the first-listed expertise. Expertises for other skills are
-  // out of scope for this check and never reported.
   const matching = (input.expertises ?? []).filter((expertise) => expertise.skill === input.skill);
   const entries: LyrianSkillCheckExpertise[] = matching.map((expertise) => ({
     topic: expertise.topic,
@@ -170,6 +182,24 @@ export function resolveSkillCheck(input: LyrianSkillCheckInput): LyrianSkillChec
   }
   const appliedExpertise = appliedIndex === -1 ? null : entries[appliedIndex];
   const ignoredExpertises = entries.filter((_, index) => index !== appliedIndex);
+  return {
+    subStatBonus,
+    skillPoints: input.skillPoints,
+    appliedExpertise,
+    ignoredExpertises,
+    totalBonus: subStatBonus + input.skillPoints + (appliedExpertise?.bonus ?? 0),
+  };
+}
+
+export function resolveSkillCheck(input: LyrianSkillCheckInput): LyrianSkillCheckResult {
+  const subStat = getAffiliatedSubStat(input.skill);
+  const { subStatBonus, appliedExpertise, ignoredExpertises, totalBonus } = computeSkillCheckBonus({
+    skill: input.skill,
+    skillPoints: input.skillPoints,
+    subStats: input.subStats,
+    expertises: input.expertises,
+    starvationLevel: input.starvationLevel,
+  });
 
   // Astra corruption auto-fails (cumulative stages: >= 3 perception,
   // >= 4 reason-affiliated). Perception is awareness-affiliated, so the
@@ -182,11 +212,23 @@ export function resolveSkillCheck(input: LyrianSkillCheckInput): LyrianSkillChec
     autoFailedReason = 'astra-stage-4-reason';
   }
 
+  // Canon-accurate condition advisory notes (without inventing non-canon sub-stat penalties).
+  const conditionNotes: string[] = [];
+  const conds = new Set((input.conditionIds ?? []).map((c) => c.trim().toLowerCase()));
+  if (conds.has('petrified')) conditionNotes.push('Petrified: character cannot act.');
+  if (conds.has('stun')) conditionNotes.push('Stunned: AP/RP set to 0 — check whether this action is permitted.');
+  if (conds.has('blinded') && input.skill === 'perception') {
+    conditionNotes.push('Blinded: sight-based Perception checks cannot locate hidden targets without non-visual senses.');
+  }
+  if (conds.has('sickened')) {
+    conditionNotes.push('Sickened: lowers main stats (Power/Focus/Agility/Toughness) by 1 — Sub-Stat skill checks are unaffected.');
+  }
+
   const roll = rollD20(input);
   const modifiers = input.situationalModifiers ?? 0;
-  const total = roll + subStatBonus + input.skillPoints + (appliedExpertise?.bonus ?? 0) + modifiers;
+  const total = roll + totalBonus + modifiers;
 
-  return {
+  const result: LyrianSkillCheckResult = {
     roll,
     subStatBonus,
     skillPoints: input.skillPoints,
@@ -201,4 +243,8 @@ export function resolveSkillCheck(input: LyrianSkillCheckInput): LyrianSkillChec
     critSuccess: roll === 20,
     critFail: roll === 1,
   };
+  if (conditionNotes.length > 0) {
+    result.conditionNotes = conditionNotes;
+  }
+  return result;
 }

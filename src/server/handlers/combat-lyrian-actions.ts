@@ -54,11 +54,13 @@ import type {
     CombatEngine,
     CombatActionResult,
     CombatParticipant,
-    CombatState
+    CombatState,
+    PendingLyrianAttack
 } from '../../engine/combat/engine.js';
 import { ConditionType, DurationType } from '../../engine/combat/conditions.js';
 import {
     resolveLyrianAttack,
+    getLyrianAttackDamageProfile,
     type LyrianAttackKeywords,
     type LyrianDefenseReaction
 } from '../../engine/combat/lyrian-attack-resolver.js';
@@ -92,10 +94,12 @@ import {
 } from '../../engine/combat/encounter-conclusion.js';
 import type { SizeCategory } from '../../schema/encounter.js';
 import { CharacterRepository } from '../../storage/repos/character.repo.js';
+import { InventoryRepository } from '../../storage/repos/inventory.repo.js';
 import { ConcentrationRepository } from '../../storage/repos/concentration.repo.js';
 import { getDb } from '../../storage/index.js';
 import { breakConcentration } from '../../engine/magic/concentration.js';
-import { aggregateConditionModifiers } from '../../engine/combat/lyrian-conditions.js';
+import { aggregateConditionModifiers, removeLyrianCondition } from '../../engine/combat/lyrian-conditions.js';
+import { computeSkillCheckBonus } from '../../engine/lyrian/skill-check.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // ACTION REGISTRY
@@ -199,8 +203,14 @@ export const lyrianActionExtraFields = {
     isProficient: z.boolean().optional().describe('Weapon proficiency (omitted = derived from the actor character\'s persisted weaponProficiencies, default proficient; unproficient downgrades to improvised)'),
     dualWield: z.boolean().optional()
         .describe('Dual Wield off-hand: "another light attack with the second weapon for 0 AP" (once per turn)'),
-    defenderReaction: z.enum(['dodge', 'block']).optional()
-        .describe('Defender reaction declared at attack time (paid through the reaction stack; Trick Attack doubles it)'),
+    defenderReaction: z.enum(['dodge', 'block', 'none']).optional()
+        .describe('Defender reaction (paid through the reaction stack; Trick Attack doubles RP). Pass "none" to explicitly decline reacting without spending RP.'),
+    awaitReaction: z.boolean().optional()
+        .describe('Progressive combat: force rolling accuracy + damage first and pausing BEFORE applying HP so the defender can choose Dodge (RP), Block (RP), or Do Nothing (defaults ON for PC defenders with affordable RP).'),
+    skipReactionWindow: z.boolean().optional()
+        .describe('Explicitly bypass the progressive RP/Guard reaction pause and resolve immediately (GM override / automated fixtures).'),
+    pendingAttackId: z.string().optional()
+        .describe('ID of an open pending attack awaiting a defender reaction (returned when an attack pauses). Resolved via dodge, block, or re-calling the attack with defenderReaction.'),
     coverTier: z.string().optional()
         .describe('Defender cover tier (none/low/high/full; legacy aliases normalize) — P6.6 cover defense'),
     mountId: z.string().optional().describe('Mount roster slug (P6.10: horse, boar, wolf, pegasus, wyvern, giant-dragonfly)'),
@@ -398,13 +408,75 @@ function characterSkillBonus(actorId: string, skill: 'stealth' | 'perception'): 
         const charRepo = new CharacterRepository(getDb());
         const character = charRepo.findById(actorId);
         if (!character) return 0;
-        const points = character.skills?.[skill] ?? 0;
-        const subStat = skill === 'stealth'
-            ? (character.subStats?.cunning ?? 0)
-            : (character.subStats?.awareness ?? 0);
-        return points + subStat;
+        // Reuses canonical Lyrian skill bonus math: affiliated sub stat - starvation + skill pts + highest matching expertise.
+        const { totalBonus } = computeSkillCheckBonus({
+            skill,
+            skillPoints: character.skills?.[skill] ?? 0,
+            subStats: character.subStats,
+            expertises: character.expertises ?? [],
+            starvationLevel: character.starvationLevel ?? 0,
+        });
+        return totalBonus;
     } catch {
         return 0;
+    }
+}
+
+/** Parse Step 6 material bonus strings: "+1", "+1/+1", "+2/+1", "+2/+2" -> { focus, power }. */
+function parseMaterialStatBonus(bonus: unknown): { focus: number; power: number } {
+    if (typeof bonus !== 'string') return { focus: 0, power: 0 };
+    const pair = /^\+(\d+)\/\+(\d+)$/.exec(bonus.trim());
+    if (pair) return { focus: Number(pair[1]), power: Number(pair[2]) };
+    const single = /^\+(\d+)$/.exec(bonus.trim());
+    if (single) return { focus: Number(single[1]), power: Number(single[1]) };
+    return { focus: 0, power: 0 };
+}
+
+/** Read Step 6 equipped weapon `properties.mod` (bonus, damageType conversion, shieldbreaker). */
+function getEquippedWeaponMod(actorId: string): {
+    name?: string;
+    focusBonus: number;
+    powerBonus: number;
+    damageType?: string;
+    shieldbreaker: boolean;
+} {
+    try {
+        const inv = new InventoryRepository(getDb()).getInventoryWithDetails(actorId);
+        const mainWeapon = inv.items.find(
+            (e) => e.equipped && e.item.type === 'weapon' && (e.slot === 'main_hand' || !e.slot),
+        );
+        const mod = (mainWeapon?.item.properties as Record<string, unknown> | undefined)?.mod as Record<string, unknown> | undefined;
+        if (!mod) return { focusBonus: 0, powerBonus: 0, shieldbreaker: false };
+        const { focus, power } = parseMaterialStatBonus(mod.bonus);
+        const modName = typeof mod.name === 'string' ? mod.name : undefined;
+        const damageType = typeof mod.damageType === 'string' ? mod.damageType.toLowerCase() : undefined;
+        const shieldbreaker = mod.id === 'nullite' || (typeof mod.effect === 'string' && /shieldbreaker/i.test(mod.effect));
+        return { name: modName, focusBonus: focus, powerBonus: power, damageType, shieldbreaker };
+    } catch {
+        return { focusBonus: 0, powerBonus: 0, shieldbreaker: false };
+    }
+}
+
+/** Read Step 6 equipped armor `properties.mod` elemental DR entries (e.g. Corvuskite DR 5 vs Dark). */
+function getEquippedArmorModDrs(targetId: string): Array<{ type: string; amount: number; name?: string }> {
+    try {
+        const inv = new InventoryRepository(getDb()).getInventoryWithDetails(targetId);
+        const out: Array<{ type: string; amount: number; name?: string }> = [];
+        for (const e of inv.items) {
+            if (!e.equipped || e.item.type !== 'armor') continue;
+            const mod = (e.item.properties as Record<string, unknown> | undefined)?.mod as Record<string, unknown> | undefined;
+            if (!mod) continue;
+            if (typeof mod.element === 'string' && typeof mod.dr === 'number' && mod.dr > 0) {
+                out.push({
+                    type: mod.element.toLowerCase(),
+                    amount: mod.dr,
+                    name: typeof mod.name === 'string' ? mod.name : undefined,
+                });
+            }
+        }
+        return out;
+    } catch {
+        return [];
     }
 }
 
@@ -488,6 +560,244 @@ function coverAdjacentTo(state: CombatState, pos: { x: number; y: number }): boo
 // ATTACKS (P6.5 resolver + P6.4 reaction stack + P8.4 weapon profiles)
 // ═══════════════════════════════════════════════════════════════════════════
 
+function finalizePendingLyrianAttack(
+    engine: CombatEngine,
+    state: CombatState,
+    pending: PendingLyrianAttack,
+    reactionChoice: LyrianDefenseReaction,
+    reactionSource: 'none' | 'at-attack' | 'declared' | 'pending_reaction',
+    reactionRpPaid: number,
+    weaponModNote?: string,
+    coverDefense?: LyrianCoverDefenseResult | null,
+): LyrianExecutionResult {
+    const actor = findParticipant(state, pending.attackerId);
+    const target = findParticipant(state, pending.targetId);
+
+    const armorModDrs = getEquippedArmorModDrs(target.id);
+    const damageReductions = armorModDrs.map((d) => ({ type: d.type, amount: d.amount }));
+
+    // Replay the EXACT frozen accuracy d20 & damage dice so the defender sees identical numbers.
+    let dieIdx = 0;
+    const resolution = resolveLyrianAttack({
+        attacker: {
+            power: pending.attackerPower,
+            focus: pending.attackerFocus,
+            attackType: pending.attackType,
+            isTwoHandedMelee: pending.isTwoHandedMelee,
+            accuracyBonus: pending.accuracyBonus,
+            damageType: pending.damageType,
+            keywords: pending.keywords as LyrianAttackKeywords,
+            damageProfile: pending.damageProfile as LyrianWeaponDamage | undefined,
+            damageModifiers: pending.damageBonus !== 0
+                ? [{ kind: 'flat', value: pending.damageBonus }]
+                : undefined,
+            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? []),
+        },
+        defender: {
+            evasion: pending.effectiveEvasion,
+            dodgeEvasion: pending.dodgeEvasion,
+            guard: pending.effectiveGuard,
+            blockGuard: pending.blockGuard,
+            hp: target.hp,
+            tempHp: target.tempHp ?? 0,
+            resistances: target.resistances,
+            vulnerabilities: target.vulnerabilities,
+            immunities: target.immunities,
+            damageReductions: damageReductions.length > 0 ? damageReductions : undefined,
+            incomingDamageBonus: new Set(target.injuries ?? []).has('wound') ? 1 : 0,
+            inFullCover: pending.inFullCover,
+            conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
+        },
+        reaction: reactionChoice,
+        rollD20: () => pending.accuracyRoll,
+        rollDie: (sides) => {
+            if (dieIdx < pending.damageDice.length) {
+                return pending.damageDice[dieIdx++]!;
+            }
+            return engine.lyrianDice().rollDie(sides);
+        },
+    });
+
+    // Remove pending frame once resolved
+    if (Array.isArray(state.pendingAttacks)) {
+        state.pendingAttacks = state.pendingAttacks.filter((p) => p.id !== pending.id);
+    }
+
+    // --- Apply ---------------------------------------------------------------
+    const hpBefore = target.hp;
+    if (resolution.pools.temp) {
+        target.tempHp = Math.max(0, (target.tempHp ?? 0) - resolution.pools.temp.absorbed);
+    }
+    target.hp = resolution.hpAfter;
+
+    // Canon: "Expose is removed once the target is critically hit (regardless of if they defend or not)."
+    let exposeRemoved = false;
+    if (resolution.critical && (target.lyrianConditions ?? []).some((c) => c.id === 'expose')) {
+        const res = removeLyrianCondition(target.lyrianConditions ?? [], 'expose');
+        if (res.removed) {
+            target.lyrianConditions = res.conditions;
+            exposeRemoved = true;
+        }
+    }
+
+    if (resolution.downed) {
+        engine.applyLyrianDownedTransitions(target.id);
+        try {
+            const concDb = getDb();
+            breakConcentration(
+                { characterId: target.id, reason: 'downed' },
+                new ConcentrationRepository(concDb),
+                new CharacterRepository(concDb),
+            );
+        } catch {
+            // Non-DB participants (mounts, tokens) have no character row.
+        }
+    }
+    actor.isHiding = false;
+    target.attackedSinceLastTurn = true;
+    trackLyrianAction(actor, pending.actionName);
+
+    try {
+        const charRepo = new CharacterRepository(getDb());
+        if (charRepo.findById(target.id)) {
+            charRepo.update(target.id, { hp: target.hp });
+        }
+    } catch {
+        // Non-DB participants (mounts, tokens) have no character row.
+    }
+
+    // --- Report --------------------------------------------------------------
+    const outcome = resolution.accuracy.hit
+        ? (resolution.hpLost > 0 ? `hits ${target.name} for ${resolution.hpLost} damage` : `hits ${target.name} (0 damage after pools)`)
+        : `misses ${target.name}`;
+    const report: LyrianActionReport = {
+        lyrianAction: true,
+        action: pending.actionName,
+        success: true,
+        apSpent: pending.apSpent,
+        rpSpent: pending.rpSpent + reactionRpPaid,
+        defenderRpPaid: reactionRpPaid,
+        attackType: pending.attackType,
+        damageType: pending.damageType,
+        hit: resolution.accuracy.hit,
+        critical: resolution.critical,
+        damage: resolution.hpLost,
+        reaction: reactionChoice,
+        reactionSource,
+        trickAttack: pending.trickAttack,
+        crushingMinimum: resolution.crushingMinimum,
+        meleeOpportunityAttackers: pending.meleeOpportunityAttackers,
+        downedTarget: pending.targetWasDowned,
+        coverDefense: coverDefense ?? null,
+        coverCanon: pending.coverCanon,
+        exposeRemoved,
+        pendingAttackId: pending.id,
+        weaponMod: weaponModNote ?? null,
+        message: `${actor.name} ${outcome}`,
+        effect: `${pending.attackType} attack (${pending.damageType}) on ${target.name}: ${outcome}`
+            + (pending.trickAttack ? ' (Trick Attack — double RP to react)' : '')
+            + (exposeRemoved ? ' [Expose consumed on crit]' : ''),
+    };
+
+    let output = `⚔️ LYRIAN ${pending.attackType.toUpperCase()} ATTACK — ${actor.name} → ${target.name}\n`;
+    if (pending.actionName === 'opportunity_attack') {
+        output += `Opportunity Attack — ${pending.attackType === 'light' ? '0 RP' : '1 RP'} light/heavy-precise melee reaction\n`;
+    }
+    if (pending.actionName === 'thrown_attack') {
+        output += `Thrown Attack — up to ${LYRIAN_THROWN_MAX_FT}ft; weapon group abilities do not trigger\n`;
+        if (pending.meleeOpportunityAttackers.length > 0) {
+            output += `  A ranged attack provokes opportunity attacks from `
+                + `${pending.meleeOpportunityAttackers.join(', ')} (enemies in melee range, RB L676)\n`;
+        }
+    }
+    if (weaponModNote) output += `  Weapon Mod: ${weaponModNote}\n`;
+    if (armorModDrs.length > 0) {
+        output += `  Armor DR: ${armorModDrs.map((d) => `${d.name ?? 'mod'} (${d.amount} vs ${d.type})`).join(', ')}\n`;
+    }
+    if (target.isDowned === true) {
+        output += `  Downed target — Sure Hit + Full Pierce (RB L706)\n`;
+    }
+    if (pending.trickAttack) {
+        output += `🎭 Trick Attack — the target must spend double RP to react\n`;
+    }
+    output += resolution.breakdown.map((line) => `  • ${line}`).join('\n') + '\n';
+    if (exposeRemoved) output += `  ↳ Expose consumed on critical hit!\n`;
+    if (pending.coverCanon) output += `  Cover: ${pending.coverCanon}\n`;
+    if (reactionSource === 'declared') {
+        output += `  ${target.name}'s declared ${reactionChoice} resolves (RP paid at declaration)\n`;
+    } else if (reactionSource === 'pending_reaction') {
+        output += `  ${target.name} reacted to pending attack ${pending.id} with ${reactionChoice}\n`;
+    }
+    output += `Costs: ${pending.apSpent} AP spent (${actor.ap ?? 0} remaining)`;
+    if (reactionRpPaid > 0) {
+        output += ` | ${target.name} paid ${reactionRpPaid} RP to ${reactionChoice}`;
+    }
+    output += '\n' + report.effect;
+
+    return {
+        report,
+        result: {
+            type: 'attack',
+            success: resolution.accuracy.hit,
+            actor: { id: actor.id, name: actor.name },
+            target: {
+                id: target.id, name: target.name,
+                hpBefore, hpAfter: target.hp, maxHp: target.maxHp,
+            },
+            defeated: target.hp <= 0,
+            damage: resolution.hpLost,
+            message: report.message,
+            detailedBreakdown: output,
+        },
+        output,
+    };
+}
+
+function resolveReactionPayment(
+    actor: CombatParticipant,
+    target: CombatParticipant,
+    actionName: string,
+    trickAttack: boolean,
+    reactionChoice: LyrianDefenseReaction,
+    apRefundOnFail: number,
+): number {
+    if (reactionChoice === 'none') return 0;
+    const baseRp = target.freeDefenseActive === true ? 0 : 1;
+    const stack = createReactionStack({ [target.id]: target.rp ?? 0 });
+    pushAction(stack, {
+        id: `${actionName}:${actor.id}`,
+        actorId: actor.id,
+        actionName,
+        kind: 'action',
+        targetIds: [target.id],
+        costs: { ap: 0, rp: 0, mana: 0 },
+        isTrickAttack: trickAttack,
+        execute: (world) => world,
+    });
+    let reactionRpPaid = 0;
+    try {
+        const frame = pushReaction(stack, {
+            id: `reaction:${target.id}`,
+            actorId: target.id,
+            actionName: reactionChoice,
+            kind: 'reaction',
+            targetIds: [],
+            costs: { ap: 0, rp: baseRp, mana: 0 },
+            execute: (world) => world,
+        });
+        reactionRpPaid = frame.costs.rp;
+    } catch (error) {
+        if (apRefundOnFail > 0) actor.ap = (actor.ap ?? 0) + apRefundOnFail;
+        throw new Error(
+            `${target.name} cannot pay for ${reactionChoice} against ${actor.name}: `
+            + `${(error as Error).message}`,
+        );
+    }
+    target.rp = (target.rp ?? 0) - reactionRpPaid;
+    if (target.freeDefenseActive === true) target.freeDefenseActive = false;
+    return reactionRpPaid;
+}
+
 function executeLyrianAttack(
     engine: CombatEngine,
     input: LyrianActionInput,
@@ -495,6 +805,22 @@ function executeLyrianAttack(
 ): LyrianExecutionResult {
     const state = requireState(engine);
     requireLyrianRuleset(state, actionName);
+
+    // ─── Phase 2: Resolve an already-open pending attack reaction ───────────
+    if (input.pendingAttackId) {
+        const pending = (state.pendingAttacks ?? []).find((p) => p.id === input.pendingAttackId);
+        if (!pending) {
+            throw new Error(
+                `Pending attack '${input.pendingAttackId}' not found (already resolved or expired).`,
+            );
+        }
+        const actor = findParticipant(state, pending.attackerId);
+        const target = findParticipant(state, pending.targetId);
+        const reactionChoice: LyrianDefenseReaction = input.defenderReaction ?? 'none';
+        const reactionRpPaid = resolveReactionPayment(actor, target, pending.actionName, pending.trickAttack, reactionChoice, 0);
+        return finalizePendingLyrianAttack(engine, state, pending, reactionChoice, 'pending_reaction', reactionRpPaid);
+    }
+
     const actor = findParticipant(state, input.actorId);
     if (!input.targetId) throw new Error(`${actionName} requires targetId`);
     const target = findParticipant(state, input.targetId);
@@ -510,25 +836,13 @@ function executeLyrianAttack(
     let rpCost = 0;
     const keywords: LyrianAttackKeywords = {};
     let isTwoHandedMelee = false;
-    // P8.4 weapon damage (improvised/unarmed/2H) — passed to the resolver so
-    // the group rules actually execute in live combat (Ponytail #1).
     let damageProfile: LyrianWeaponDamage | undefined;
 
     if (actionName === 'opportunity_attack') {
-        // "0 RP or 1 RP - you can use light melee attack (0 RP), Heavy Melee
-        // Attack (1 RP) or Precise Melee Attack (1 RP) against a target that
-        // is leaving your weapon range."
         apCost = 0;
         rpCost = attackType === 'light' ? 0 : 1;
-        // "If your attack hits, you deal a minimum damage equal to your Power
-        // regardless of the target's guard unless the target blocks the attack."
-        // — that IS the Crushing keyword.
         keywords.crushing = true;
     } else if (actionName === 'thrown_attack') {
-        // "Thrown Attack: 1 or 2 AP: you can make either a light (1 AP) or
-        // heavy (2 AP) up to 15ft range." — 15ft is the generic improvised
-        // default; an item's printed range (Grapeshot/Flame Oil: 40ft) rides
-        // in the declared `range` field (V2-02).
         if (attackType === 'precise') {
             throw new Error('Thrown Attack is a light (1 AP) or heavy (2 AP) attack only');
         }
@@ -554,20 +868,13 @@ function executeLyrianAttack(
                 group: weaponGroup as LyrianWeaponGroupId | 'unarmed' | 'improvised',
                 isTwoHanded: input.isTwoHanded
             },
-            // AF-07: an undeclared proficiency is derived from the actor's
-            // persisted weaponProficiencies (defaults to proficient).
             isProficient: input.isProficient ?? characterWeaponProficiency(actor.id, weaponGroup),
             attackType,
             dualWieldUsedThisTurn: actor.dualWieldUsedThisTurn ?? false
         });
         apCost = profile.apCost;
         if (profile.hasPinpoint) keywords.pinpoint = true;
-        // "Deals 5d6 + (2 x Power) if using a Two-Handed melee weapon and
-        // making a melee attack" — the resolver applies it.
         isTwoHandedMelee = profile.isTwoHanded && profile.effectiveRangeFt === null;
-        // Ponytail #1: the weapon's own damage rule (improvised "2d4" no
-        // Power / "2d6 + Power", unproficient-unarmed flat 1, 2H 5d6) wins
-        // over the resolver's attack-type base profile.
         damageProfile = profile.damage;
         if (input.dualWield) {
             if (!profile.canUseDualWieldOffhand) {
@@ -582,11 +889,6 @@ function executeLyrianAttack(
         throw new Error('Dual Wield requires a weaponGroup (One-Handed light attack)');
     }
 
-    // V2-02: a declared numeric `damage` is the item's printed fixed damage
-    // (Grapeshot: "5 full pierce physical damage") — it overrides the
-    // attack-type base profile (0 dice, no Power, flat N). The printed
-    // alchemy flasks (Grapeshot/Flame Oil) carry "full pierce" with the
-    // fixed damage, so the damage lands un-reduced by Guard.
     if (damageProfile === undefined && typeof input.damage === 'number') {
         damageProfile = {
             dice: null,
@@ -599,98 +901,38 @@ function executeLyrianAttack(
         keywords.fullPierce = true;
     }
 
-    // P7.4 seam: ability-driven attacks declare their own AP cost — the
-    // declared cost wins over the basic-action table (and gates the
-    // Trick Attack AP <= 2 rule below, RB L698).
+    // Step 6 equipped weapon material mod hydration (bonus, damageType conversion, shieldbreaker)
+    const weaponMod = getEquippedWeaponMod(actor.id);
+    if (weaponMod.shieldbreaker) keywords.shieldbreaker = true;
+    const resolvedDamageType = input.damageType ?? weaponMod.damageType ?? 'slashing';
+    const weaponModNote = weaponMod.name
+        ? `${weaponMod.name}${weaponMod.focusBonus || weaponMod.powerBonus ? ` (+${weaponMod.focusBonus}/+${weaponMod.powerBonus})` : ''}${weaponMod.damageType ? ` [→ ${weaponMod.damageType}]` : ''}`
+        : undefined;
+
     if (input.apCost !== undefined) {
         apCost = input.apCost;
     }
 
-    // P6.9 (A3): "All attacks without the Prone keyword cost +1 AP and RP
-    // while Prone" — the surcharge rides the FINAL declared cost (table,
-    // input override, dual-wield all included) and precedes the
-    // affordability check. The ability-side twin is the validator's isProne
-    // surcharge (combat-lyrian-abilities passes the flag through).
     if ((actor.lyrianConditions ?? []).some(c => c.id === 'prone')) {
         apCost += 1;
         rpCost += 1;
     }
 
     spendAp(actor, apCost, actionName);
-    // "Opportunity Attack: 0 RP or 1 RP" — the RP cost is the actor's own.
     spendRp(actor, rpCost, actionName);
     if (input.dualWield) actor.dualWieldUsedThisTurn = true;
 
-    // --- Trick Attack (P6.4): a Hiding attacker doubles the reaction cost --
+    // --- Trick Attack (P6.4) -----------------------------------------------
     let trickAttack = actor.isHiding === true;
     if (trickAttack) {
-        // "An enemy attacking from stealth in the area you are watching does
-        // not gain the Trick Attack bonus against you or your allies."
         const watched = state.participants.some(
             watcher => watcher.id !== actor.id && isInsideOverwatchCone(watcher, actor.position)
         );
         if (watched) trickAttack = false;
     }
-    // Lore audit #14 (RB L698): "This only applies to attacks with an AP cost
-    // of 2 or less."
     if (trickAttack && apCost > 2) trickAttack = false;
 
-    // --- Defender reaction (P6.4 reaction stack) ----------------------------
-    const declared = target.declaredDefense;
-    const reactionChoice: LyrianDefenseReaction | undefined =
-        input.defenderReaction
-        ?? (declared === 'dodge' || declared === 'block' ? declared : undefined);
-    let reactionRpPaid = 0;
-    let reactionSource: 'none' | 'at-attack' | 'declared' = 'none';
-
-    if (reactionChoice !== undefined) {
-        if (input.defenderReaction !== undefined) {
-            // Paid at reaction time through the stack: validated against the
-            // defender's RP budget, doubled for a Trick Attack, Defend's free
-            // window consumed.
-            const baseRp = target.freeDefenseActive === true ? 0 : 1;
-            const stack = createReactionStack({ [target.id]: target.rp ?? 0 });
-            pushAction(stack, {
-                id: `${actionName}:${actor.id}`,
-                actorId: actor.id,
-                actionName,
-                kind: 'action',
-                targetIds: [target.id],
-                costs: { ap: 0, rp: 0, mana: 0 },
-                isTrickAttack: trickAttack,
-                execute: world => world
-            });
-            try {
-                const frame = pushReaction(stack, {
-                    id: `reaction:${target.id}`,
-                    actorId: target.id,
-                    actionName: reactionChoice,
-                    kind: 'reaction',
-                    targetIds: [],
-                    costs: { ap: 0, rp: baseRp, mana: 0 },
-                    execute: world => world
-                });
-                reactionRpPaid = frame.costs.rp;
-            } catch (error) {
-                // Keep the in-memory state honest for the error response (the
-                // unit-of-work snapshot would restore it on rollback anyway).
-                actor.ap = (actor.ap ?? 0) + apCost;
-                throw new Error(
-                    `${target.name} cannot pay for ${reactionChoice} against ${actor.name}: ` +
-                    `${(error as Error).message}`
-                );
-            }
-            target.rp = (target.rp ?? 0) - reactionRpPaid;
-            if (target.freeDefenseActive === true) target.freeDefenseActive = false;
-            reactionSource = 'at-attack';
-        } else {
-            // A Dodge/Block action already paid the RP and consumed Defend.
-            reactionSource = 'declared';
-        }
-        target.declaredDefense = null; // the committed defense is consumed
-    }
-
-    // --- Cover (P6.6) -------------------------------------------------------
+    // --- Cover (P6.6) ------------------------------------------------------
     let effectiveEvasion = target.evasion ?? 0;
     let effectiveGuard = target.guard ?? 0;
     let dodgeEvasion = target.dodgeEvasion ?? 0;
@@ -699,7 +941,6 @@ function executeLyrianAttack(
     let coverDefense: LyrianCoverDefenseResult | null = null;
     if (input.coverTier) {
         let tier = input.coverTier;
-        // "Hunker Down: treating a low cover you're next to as high cover."
         if (target.hunkeredDown === true && normalizeLyrianCoverTier(tier) === 'low') {
             tier = 'high';
         }
@@ -707,32 +948,22 @@ function executeLyrianAttack(
             coverTier: tier,
             baseEvasion: effectiveEvasion,
             baseGuard: effectiveGuard,
-            // Lore audit #16 (RB L688 / L690-694): the attack destroys the
-            // cover behind the defender, or a ranged attacker Peeks from it.
             coverDestroyed: input.coverDestroyed,
             peeking: input.peeking
         });
         effectiveEvasion = cover.effectiveEvasion ?? effectiveEvasion;
         effectiveGuard = cover.effectiveGuard ?? effectiveGuard;
-        // Cover protects against the Dodge reaction too.
         dodgeEvasion += cover.evasionBonus;
         inFullCover = cover.blocksLineOfSight;
         coverCanon = cover.canon;
         coverDefense = cover;
     }
 
-    // RB L706: "Any attack against a downed character automatically hits
-    // (Sure Hit) and guard value is reduced to 0 (Full Pierce)." Captured
-    // BEFORE the damage application — the engine's Downed transitions reset
-    // a grunt target to dead (isDowned false) at 0 HP.
     const targetWasDowned = target.isDowned === true;
     if (targetWasDowned) {
         Object.assign(keywords, DOWNED_ATTACK_PROFILE);
     }
 
-    // Lore audit #17 (RB L676): "Using a ranged attack provokes an attack of
-    // opportunity from enemies in melee weapon range." Resolution stays
-    // caller-side; the report lists the melee-range enemies.
     const meleeOpportunityAttackers: string[] = [];
     if (actionName === 'thrown_attack' && actor.position) {
         const actorPos = actor.position;
@@ -743,28 +974,36 @@ function executeLyrianAttack(
         }
     }
 
-    // --- Resolve (P6.5) ------------------------------------------------------
-    // H2-18: the injury-table modifiers reach the attack seam — the
-    // participant state carries injury ids (RB L941): Eye Injury "reduces
-    // your hit rate by 3" against the attacker; Wound Injury "you take an
-    // additional 1 damage" against the defender.
     const actorInjuries = new Set(actor.injuries ?? []);
-    const targetInjuries = new Set(target.injuries ?? []);
-    const resolution = resolveLyrianAttack({
+    const accuracyBonus = (actorInjuries.has('eye') ? -3 : 0) + weaponMod.focusBonus;
+    const damageBonus = weaponMod.powerBonus;
+    const attackerPower = actor.mainStats?.power ?? 0;
+    const attackerFocus = actor.mainStats?.focus ?? 0;
+
+    // Roll accuracy + raw damage dice ONCE now (frozen whether pausing or resolving immediately)
+    const dice = engine.lyrianDice();
+    const rolledAccuracy = dice.rollD20();
+    const baseProfile = damageProfile
+        ? { diceCount: damageProfile.diceCount, diceSides: damageProfile.diceSides, formula: damageProfile.formula }
+        : getLyrianAttackDamageProfile(attackType, isTwoHandedMelee);
+    const frozenDice: number[] = [];
+    for (let i = 0; i < baseProfile.diceCount; i += 1) {
+        frozenDice.push(dice.rollDie(baseProfile.diceSides));
+    }
+
+    // Preview outcome without mutating HP so defender sees EXACT rolled damage BEFORE deciding RP!
+    const previewNoReaction = resolveLyrianAttack({
         attacker: {
-            power: actor.mainStats?.power ?? 0,
-            focus: actor.mainStats?.focus ?? 0,
+            power: attackerPower,
+            focus: attackerFocus,
             attackType,
             isTwoHandedMelee,
-            accuracyBonus: actorInjuries.has('eye') ? -3 : 0,
-            damageType: input.damageType ?? 'slashing',
+            accuracyBonus,
+            damageType: resolvedDamageType,
             keywords,
-            // Ponytail #1: the P8.4 weapon damage profile (when resolved).
             damageProfile,
-            // P6.9 (A1): the actor's active conditions modify the attack
-            // (Blinded accuracy, Sickened stats, ...) — the resolver side is
-            // pinned (H3-09); this wires the handler seam to it.
-            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? [])
+            damageModifiers: damageBonus !== 0 ? [{ kind: 'flat', value: damageBonus }] : undefined,
+            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? []),
         },
         defender: {
             evasion: effectiveEvasion,
@@ -776,133 +1015,256 @@ function executeLyrianAttack(
             resistances: target.resistances,
             vulnerabilities: target.vulnerabilities,
             immunities: target.immunities,
-            incomingDamageBonus: targetInjuries.has('wound') ? 1 : 0,
             inFullCover,
-            // P6.9 (A1): the target's active conditions modify this defense
-            // (Sunder/Petrify guard, Stagger evasion, Expose crit, Soaked).
-            conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? [])
+            conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
         },
-        reaction: reactionChoice ?? 'none',
-        ...engine.lyrianDice()
+        reaction: 'none',
+        rollD20: () => rolledAccuracy,
+        rollDie: (() => {
+            let idx = 0;
+            return (sides: number) => frozenDice[idx++] ?? dice.rollDie(sides);
+        })(),
+    });
+    const previewDodge = resolveLyrianAttack({
+        attacker: {
+            power: attackerPower,
+            focus: attackerFocus,
+            attackType,
+            isTwoHandedMelee,
+            accuracyBonus,
+            damageType: resolvedDamageType,
+            keywords,
+            damageProfile,
+            damageModifiers: damageBonus !== 0 ? [{ kind: 'flat', value: damageBonus }] : undefined,
+            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? []),
+        },
+        defender: {
+            evasion: effectiveEvasion,
+            dodgeEvasion,
+            guard: effectiveGuard,
+            blockGuard: target.blockGuard ?? 0,
+            hp: target.hp,
+            tempHp: target.tempHp ?? 0,
+            resistances: target.resistances,
+            vulnerabilities: target.vulnerabilities,
+            immunities: target.immunities,
+            inFullCover,
+            conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
+        },
+        reaction: 'dodge',
+        rollD20: () => rolledAccuracy,
+        rollDie: (() => {
+            let idx = 0;
+            return (sides: number) => frozenDice[idx++] ?? dice.rollDie(sides);
+        })(),
+    });
+    const previewBlock = resolveLyrianAttack({
+        attacker: {
+            power: attackerPower,
+            focus: attackerFocus,
+            attackType,
+            isTwoHandedMelee,
+            accuracyBonus,
+            damageType: resolvedDamageType,
+            keywords,
+            damageProfile,
+            damageModifiers: damageBonus !== 0 ? [{ kind: 'flat', value: damageBonus }] : undefined,
+            conditionModifiers: aggregateConditionModifiers(actor.lyrianConditions ?? []),
+        },
+        defender: {
+            evasion: effectiveEvasion,
+            dodgeEvasion,
+            guard: effectiveGuard,
+            blockGuard: target.blockGuard ?? 0,
+            hp: target.hp,
+            tempHp: target.tempHp ?? 0,
+            resistances: target.resistances,
+            vulnerabilities: target.vulnerabilities,
+            immunities: target.immunities,
+            inFullCover,
+            conditionModifiers: aggregateConditionModifiers(target.lyrianConditions ?? []),
+        },
+        reaction: 'block',
+        rollD20: () => rolledAccuracy,
+        rollDie: (() => {
+            let idx = 0;
+            return (sides: number) => frozenDice[idx++] ?? dice.rollDie(sides);
+        })(),
     });
 
-    // --- Apply ---------------------------------------------------------------
-    const hpBefore = target.hp;
-    if (resolution.pools.temp) {
-        target.tempHp = Math.max(0, (target.tempHp ?? 0) - resolution.pools.temp.absorbed);
-    }
-    target.hp = resolution.hpAfter;
-    // P6.8: the engine owns the Downed / Mortal Wound transitions — grunts
-    // die instantly, downedCountThisCombat feeds the injury table, and a
-    // downed character falls Prone. (Replaces the P6.7 inline flags.)
-    if (resolution.downed) {
-        engine.applyLyrianDownedTransitions(target.id);
-        // P7.4 (A2): "When a character gets Downed, they lose Concentration."
-        // The engine transition owns the combat flags; the Concentration
-        // record is DB state, so the break rides this damage seam
-        // (concentration_manage check_auto stays the manual path).
-        try {
-            const concDb = getDb();
-            breakConcentration(
-                { characterId: target.id, reason: 'downed' },
-                new ConcentrationRepository(concDb),
-                new CharacterRepository(concDb)
-            );
-        } catch {
-            // Non-DB participants (mounts, tokens) have no character row.
-        }
-    }
-    // "You lose Hiding if you move, attack or use any other ability that does
-    // not have the Stealth keyword" — and being attacked blocks the next Hide.
-    actor.isHiding = false;
-    target.attackedSinceLastTurn = true;
-    trackLyrianAction(actor, actionName);
+    const reactionRpCost = target.freeDefenseActive === true ? 0 : (trickAttack ? 2 : 1);
+    const declared = target.declaredDefense;
+    const armorModDrs = getEquippedArmorModDrs(target.id);
+    const matchingDr = armorModDrs.find((d) => d.type === resolvedDamageType.toLowerCase());
 
-    // Sync HP to the character database (same as the legacy attack branch).
-    try {
-        const charRepo = new CharacterRepository(getDb());
-        if (charRepo.findById(target.id)) {
-            charRepo.update(target.id, { hp: target.hp });
-        }
-    } catch {
-        // Non-DB participants (mounts, tokens) have no character row.
-    }
-
-    // --- Report --------------------------------------------------------------
-    const outcome = resolution.accuracy.hit
-        ? (resolution.hpLost > 0 ? `hits ${target.name} for ${resolution.hpLost} damage` : `hits ${target.name} (0 damage after pools)`)
-        : `misses ${target.name}`;
-    const report: LyrianActionReport = {
-        lyrianAction: true,
-        action: actionName,
-        success: true,
-        apSpent: apCost,
-        // The actor's own RP cost (Opportunity Attack) plus any RP the
-        // defender paid for a reaction at attack time.
-        rpSpent: rpCost + reactionRpPaid,
-        defenderRpPaid: reactionRpPaid,
+    const pendingId = `atk-${state.round}-${(state.pendingAttacks?.length ?? 0) + 1}`;
+    const pendingFrame: PendingLyrianAttack = {
+        id: pendingId,
+        actionName,
+        attackerId: actor.id,
+        attackerName: actor.name,
+        targetId: target.id,
+        targetName: target.name,
         attackType,
-        hit: resolution.accuracy.hit,
-        critical: resolution.critical,
-        damage: resolution.hpLost,
-        reaction: reactionChoice ?? 'none',
-        reactionSource,
+        isTwoHandedMelee,
+        damageType: resolvedDamageType,
+        keywords: { ...keywords },
+        damageProfile,
+        apSpent: apCost,
+        rpSpent: rpCost,
         trickAttack,
-        crushingMinimum: resolution.crushingMinimum,
-        meleeOpportunityAttackers,
-        downedTarget: targetWasDowned,
-        coverDefense,
+        reactionRpCost,
+        accuracyRoll: rolledAccuracy,
+        accuracyBonus,
+        damageBonus,
+        attackerPower,
+        attackerFocus,
+        damageDice: frozenDice,
+        rawDamageTotal: previewNoReaction.rolledDamage,
+        damageFormula: previewNoReaction.damageFormula,
+        effectiveEvasion,
+        dodgeEvasion,
+        effectiveGuard,
+        blockGuard: target.blockGuard ?? 0,
+        inFullCover,
         coverCanon,
-        message: `${actor.name} ${outcome}`,
-        effect: `${attackType} attack on ${target.name}: ${outcome}` +
-            (trickAttack ? ' (Trick Attack — double RP to react)' : '')
+        defenderDr: matchingDr?.amount ?? 0,
+        defenderDrNote: matchingDr?.name ?? null,
+        targetWasDowned,
+        meleeOpportunityAttackers,
+        hitIfNoReaction: previewNoReaction.accuracy.hit,
+        hitIfDodge: previewDodge.accuracy.hit,
+        criticalIfNoReaction: previewNoReaction.critical,
+        createdAtRound: state.round,
     };
 
-    let output = `⚔️ LYRIAN ${attackType.toUpperCase()} ATTACK — ${actor.name} → ${target.name}\n`;
-    if (actionName === 'opportunity_attack') {
-        output += `Opportunity Attack — ${attackType === 'light' ? '0 RP' : '1 RP'} light/heavy-precise melee reaction\n`;
-    }
-    if (actionName === 'thrown_attack') {
-        output += `Thrown Attack — up to ${LYRIAN_THROWN_MAX_FT}ft; weapon group abilities do not trigger\n`;
-        if (meleeOpportunityAttackers.length > 0) {
-            output += `  A ranged attack provokes opportunity attacks from ` +
-                `${meleeOpportunityAttackers.join(', ')} (enemies in melee range, RB L676)\n`;
-        }
-    }
-    if (target.isDowned === true) {
-        output += `  Downed target — Sure Hit + Full Pierce (RB L706)\n`;
-    }
-    if (trickAttack) {
-        output += `🎭 Trick Attack — the target must spend double RP to react\n`;
-    }
-    output += resolution.breakdown.map(line => `  • ${line}`).join('\n') + '\n';
-    if (coverCanon) output += `  Cover: ${coverCanon}\n`;
-    if (reactionSource === 'declared') {
-        output += `  ${target.name}'s declared ${reactionChoice} resolves (RP paid at declaration)\n`;
-    }
-    output += `Costs: ${apCost} AP spent (${actor.ap ?? 0} remaining)`;
-    if (reactionRpPaid > 0) {
-        output += ` | ${target.name} paid ${reactionRpPaid} RP to ${reactionChoice}`;
-    }
-    output += '\n' + report.effect;
+    // --- Progressive RP / Guard Reaction Gate ------------------------------
+    // Canon: "After seeing the damage, the defender may choose how they wish to react."
+    // Defaults ON for PC defenders with affordable RP and no pre-declared reaction so the LLM
+    // cannot steamroll past a player's Dodge / Block / RP decision!
+    const canAffordReaction = target.freeDefenseActive === true || (target.rp ?? 0) >= reactionRpCost;
+    const shouldPauseForReaction =
+        input.awaitReaction === true
+        || (
+            state.progressiveReactions !== false
+            && input.skipReactionWindow !== true
+            && input.defenderReaction === undefined
+            && declared !== 'dodge'
+            && declared !== 'block'
+            && target.isEnemy === false
+            && !targetWasDowned
+            && canAffordReaction
+            && previewNoReaction.accuracy.hit
+        );
 
-    return {
-        report,
-        result: {
-            type: 'attack',
-            success: resolution.accuracy.hit,
-            actor: { id: actor.id, name: actor.name },
-            target: {
-                id: target.id, name: target.name,
-                hpBefore, hpAfter: target.hp, maxHp: target.maxHp
+    if (shouldPauseForReaction) {
+        actor.isHiding = false;
+        state.pendingAttacks = [...(state.pendingAttacks ?? []), pendingFrame];
+
+        const reactionOptions = [
+            {
+                reaction: 'dodge',
+                rpCost: reactionRpCost,
+                dodgeEvasion,
+                wouldHit: previewDodge.accuracy.hit,
+                projectedHpLoss: previewDodge.hpLost,
+                command: `combat_action { action: "dodge", encounterId, actorId: "${target.id}", pendingAttackId: "${pendingId}" }`,
             },
-            defeated: target.hp <= 0,
-            damage: resolution.hpLost,
-            message: report.message,
-            detailedBreakdown: output
-        },
-        output
-    };
+            {
+                reaction: 'block',
+                rpCost: reactionRpCost,
+                blockGuard: target.blockGuard ?? 0,
+                wouldHit: true,
+                projectedHpLoss: previewBlock.hpLost,
+                command: `combat_action { action: "block", encounterId, actorId: "${target.id}", pendingAttackId: "${pendingId}" }`,
+            },
+            {
+                reaction: 'none',
+                rpCost: 0,
+                wouldHit: previewNoReaction.accuracy.hit,
+                projectedHpLoss: previewNoReaction.hpLost,
+                command: `combat_action { action: "${actionName}", encounterId, actorId: "${actor.id}", pendingAttackId: "${pendingId}", defenderReaction: "none" }`,
+            },
+        ];
+
+        const report: LyrianActionReport = {
+            lyrianAction: true,
+            action: actionName,
+            success: true,
+            pendingReaction: true,
+            pendingAttackId: pendingId,
+            apSpent: apCost,
+            rpSpent: rpCost,
+            attackType,
+            damageType: resolvedDamageType,
+            trickAttack,
+            reactionRpCost,
+            accuracyRoll: rolledAccuracy,
+            accuracyTotal: previewNoReaction.accuracy.total,
+            rawDamageTotal: previewNoReaction.rolledDamage,
+            damageFormula: previewNoReaction.damageFormula,
+            criticalIfUnblocked: previewNoReaction.critical,
+            defenderRpAvailable: target.rp ?? 0,
+            reactionOptions,
+            message: `⏸️ Awaiting ${target.name}'s reaction to ${actor.name}'s ${attackType} attack (${previewNoReaction.rolledDamage} raw ${resolvedDamageType} damage; accuracy ${previewNoReaction.accuracy.total ?? 'Sure Hit'})`,
+            effect: `STOP — ask ${target.name} before applying damage! Dodge (${reactionRpCost} RP → ${previewDodge.accuracy.hit ? `${previewDodge.hpLost} dmg` : 'MISS'}), Block (${reactionRpCost} RP → ${previewBlock.hpLost} dmg, prevents crit), or Do Nothing (0 RP → ${previewNoReaction.hpLost} dmg).`,
+        };
+
+        const output =
+            `> ⏸️ **STOP — WAIT FOR ${target.name.toUpperCase()}'S REACTION (DO NOT APPLY DAMAGE YET)**\n`
+            + `> ${actor.name} used **${attackType} attack** (${resolvedDamageType}${trickAttack ? ', Trick Attack — DOUBLE RP' : ''}) against **${target.name}**.\n`
+            + `> Accuracy: **${previewNoReaction.accuracy.total ?? 'Sure Hit'}** vs Evasion ${effectiveEvasion}${previewNoReaction.critical ? ' (**CRITICAL HIT** unless Blocked!)' : ''}\n`
+            + `> Incoming Raw Damage: **${previewNoReaction.rolledDamage}** (${previewNoReaction.damageFormula})\n`
+            + `> ${target.name} has **${target.rp ?? 0} RP** available${target.freeDefenseActive ? ' (Defend active — 0 RP!)' : ''}.\n\n`
+            + `Options for ${target.name}:\n`
+            + `  • **Dodge (${reactionRpCost} RP):** Evasion → ${dodgeEvasion} → ${previewDodge.accuracy.hit ? `HIT (${previewDodge.hpLost} HP loss)` : 'MISS (0 damage)'}\n`
+            + `  • **Block (${reactionRpCost} RP):** Auto-hit, no crit, Guard → ${target.blockGuard ?? 0} → ${previewBlock.hpLost} HP loss\n`
+            + `  • **Do Nothing (0 RP):** Takes ${previewNoReaction.hpLost} HP loss\n`
+            + `\nPending Attack ID: \`${pendingId}\` — end your turn and wait for ${target.name}'s choice!`;
+
+        return {
+            report,
+            result: {
+                type: 'attack',
+                success: true,
+                actor: { id: actor.id, name: actor.name },
+                target: { id: target.id, name: target.name, hpBefore: target.hp, hpAfter: target.hp, maxHp: target.maxHp },
+                defeated: false,
+                damage: 0,
+                message: report.message,
+                detailedBreakdown: output,
+            },
+            output,
+        };
+    }
+
+    // --- Immediate resolution (existing behavior) --------------------------
+    const reactionChoice: LyrianDefenseReaction | undefined =
+        input.defenderReaction
+        ?? (declared === 'dodge' || declared === 'block' ? declared : undefined);
+    let reactionRpPaid = 0;
+    let reactionSource: 'none' | 'at-attack' | 'declared' = 'none';
+
+    if (reactionChoice !== undefined) {
+        if (input.defenderReaction !== undefined) {
+            reactionRpPaid = resolveReactionPayment(actor, target, actionName, trickAttack, reactionChoice, apCost);
+            reactionSource = reactionChoice === 'none' ? 'none' : 'at-attack';
+        } else {
+            reactionSource = 'declared';
+        }
+        target.declaredDefense = null;
+    }
+
+    return finalizePendingLyrianAttack(
+        engine,
+        state,
+        pendingFrame,
+        reactionChoice ?? 'none',
+        reactionSource,
+        reactionRpPaid,
+        weaponModNote,
+        coverDefense,
+    );
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -962,15 +1324,23 @@ export function executeLyrianCombatAction(
         case 'dodge':
         case 'block': {
             requireLyrianRuleset(state, action);
-            // "Dodge: 1 RP ... Evasion increased to 20 + Agility" /
-            // "Block: 1 RP ... Guard increased to (2 x Toughness) + Armor Block".
-            // Defend: "Your next basic Dodge or Block ... costs 0 RP."
+            // If an open pending attack targets this actor (matching pendingAttackId or oldest open),
+            // spend reaction RP and immediately resolve that pending attack with the frozen rolls!
+            const pendingList = state.pendingAttacks ?? [];
+            const pending = input.pendingAttackId
+                ? pendingList.find((p) => p.id === input.pendingAttackId && p.targetId === actor.id)
+                : pendingList.find((p) => p.targetId === actor.id);
+            if (pending) {
+                const attacker = findParticipant(state, pending.attackerId);
+                const reactionRpPaid = resolveReactionPayment(attacker, actor, pending.actionName, pending.trickAttack, action, 0);
+                return finalizePendingLyrianAttack(engine, state, pending, action, 'pending_reaction', reactionRpPaid);
+            }
+            // Otherwise pre-declare Dodge / Block for the next incoming attack
             const cost = actor.freeDefenseActive === true ? 0 : 1;
             spendRp(actor, cost, action);
             actor.declaredDefense = action;
             const consumedFree = actor.freeDefenseActive === true;
             if (consumedFree) actor.freeDefenseActive = false;
-            // Defensive family — does NOT forfeit Escape Map's first action.
             const report: LyrianActionReport = {
                 lyrianAction: true,
                 action,

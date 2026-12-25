@@ -109,6 +109,9 @@ import { isLyrianDamageType } from '../../schema/damage.js';
 import type { LyrianModifier } from '../lyrian/rules-math.js';
 import type { LyrianAttackType } from '../lyrian/weapons.js';
 import type { LyrianConditionModifiers } from '../combat/lyrian-conditions.js';
+import { LYRIAN_CONDITION_IDS } from '../combat/lyrian-conditions.js';
+import { describeAbilityKeywords, type LyrianResolvedKeyword } from '../lyrian/keywords.js';
+import { DIVINE_CHOICES } from '../../services/lyrian-creation-rules.js';
 
 // ---------------------------------------------------------------------------
 // Potency & 2d10 saves (P7.3 item 2)
@@ -237,7 +240,7 @@ export interface LyrianAbilityResolverInput extends AbilityUseInput {
      * `conditionModifiers` — P6.9 (H3-09): aggregateConditionModifiers output
      * for the caster, forwarded into the attack resolution.
      */
-    caster: { power: number; focus: number; potencyBonus?: number; conditionModifiers?: LyrianConditionModifiers };
+    caster: { power: number; focus: number; potencyBonus?: number; conditionModifiers?: LyrianConditionModifiers; divineChosen?: string };
     /** Overcharge: declared additional AP spend. */
     overchargeAp?: number;
     /** Overcharge: declared additional Mana spend. */
@@ -338,6 +341,15 @@ export interface LyrianPersistentEffectState {
     exclusivity: LyrianAbilityExclusivitySlot[];
 }
 
+export interface LyrianAbilityEffectHints {
+    detectedDamageType: string | null;
+    divineOverrideApplied: boolean;
+    healingFormula: string | null;
+    tempHpFormula: string | null;
+    mentionedConditions: string[];
+    breaksHiding: boolean;
+}
+
 export interface LyrianAbilityResolution {
     valid: boolean;
     errors: AbilityValidationError[];
@@ -355,6 +367,10 @@ export interface LyrianAbilityResolution {
     /** Present when channeling enchantments were declared. */
     channeling?: { applied: LyrianChannelingEnchantment | null; ignored: LyrianChannelingEnchantment[] };
     persistentEffects?: LyrianPersistentEffectState;
+    /** Canonical definitions for every keyword tag on the ability (catalog + supplement). */
+    keywordRules?: LyrianResolvedKeyword[];
+    /** Structured effect hints parsed from ability text/keywords so LLMs don't miss follow-ups. */
+    effectHints?: LyrianAbilityEffectHints;
     /** Step-by-step human-readable resolution. */
     breakdown: string[];
 }
@@ -376,8 +392,109 @@ const ATTACK_PHRASE_RE =
 const MULTI_ATTACK_RE = /\b(\d+)\s+(?:light|heavy|precise)\b[^.]{0,20}?\battacks?\b/i;
 /** A bare attack-size word (keyword-gated detection fallback). */
 const ATTACK_SIZE_RE = /\b(precise|heavy|light)\b/i;
+const DAMAGE_PHRASE_RE =
+    /\b(physical|slashing|piercing|bludgeoning|poison|arcane|fire|water|earth|acid|wind|lightning|frost|ice|holy|dark|necrotic|astra|true)\s+(?:damage|dmg)\b/gi;
 const DAMAGE_TYPE_RE =
-    /\b(physical|slashing|piercing|bludgeoning|poison|arcane|fire|water|earth|acid|wind|lightning|frost|holy|dark|necrotic|astra|true)\b/gi;
+    /\b(physical|slashing|piercing|bludgeoning|poison|arcane|fire|water|earth|acid|wind|lightning|frost|ice|holy|dark|necrotic|astra|true)\b/gi;
+const HEALING_HINT_RE = /\b(?:heals?|restores?|recovers?|regains?)\s+(?:for\s+)?((?:\d+d\d+(?:\s*\+\s*(?:\d+|your\s+power|power|focus))?)|\d+)\s*(?:hp|hit\s*points?)?/i;
+const TEMP_HP_HINT_RE = /\b(?:gains?|grants?|receives?)\s+((?:\d+d\d+(?:\s*\+\s*\d+)?)|\d+)\s*(?:temp(?:orary)?\s*(?:hp|hit\s*points?))/i;
+const STEALTH_KEEP_KEYWORDS = new Set(['stealth', 'hiding', 'presence-concealment']);
+
+function normalizeDetectedDamageType(raw: string): string {
+    const clean = raw.trim().toLowerCase();
+    return clean === 'ice' ? 'frost' : clean;
+}
+
+/** Resolve a Divine's Chosen deity name to its canonical Lyrian damage type. */
+export function resolveDivineDamageType(divineName: string | undefined): string | undefined {
+    if (!divineName?.trim()) return undefined;
+    const match = DIVINE_CHOICES.find((d) => d.name.toLowerCase() === divineName.trim().toLowerCase());
+    return match ? match.damageType.toLowerCase() : undefined;
+}
+
+/**
+ * Extract the canonical damage type from an ability description (preferring
+ * explicit `"X damage"` phrases before falling back to the first bare damage
+ * keyword word). Optionally applies `Divine's Chosen` override when the
+ * ability carries the `divine` keyword.
+ */
+export function extractAbilityDamageType(
+    abilityOrDescription: LyrianTrueAbility | string,
+    opts?: { divineChosen?: string },
+): { damageType: string | undefined; divineOverrideApplied: boolean } {
+    const isObj = typeof abilityOrDescription !== 'string';
+    const description = isObj ? (abilityOrDescription.description ?? '') : abilityOrDescription;
+    if (isObj && opts?.divineChosen && hasKeyword(abilityOrDescription, 'divine')) {
+        const divineType = resolveDivineDamageType(opts.divineChosen);
+        if (divineType && isLyrianDamageType(divineType)) {
+            return { damageType: divineType, divineOverrideApplied: true };
+        }
+    }
+    return { damageType: detectDamageType(description), divineOverrideApplied: false };
+}
+
+/** Extract lightweight structured healing / temp-HP / condition hints from a True Ability. */
+export function extractAbilityEffectHints(
+    ability: LyrianTrueAbility | undefined,
+    opts?: { divineChosen?: string },
+): LyrianAbilityEffectHints {
+    if (!ability) {
+        return {
+            detectedDamageType: null,
+            divineOverrideApplied: false,
+            healingFormula: null,
+            tempHpFormula: null,
+            mentionedConditions: [],
+            breaksHiding: true,
+        };
+    }
+    const desc = ability.description ?? '';
+    const { damageType, divineOverrideApplied } = extractAbilityDamageType(ability, opts);
+    const healMatch = HEALING_HINT_RE.exec(desc);
+    const tempMatch = TEMP_HP_HINT_RE.exec(desc);
+    const kwSet = new Set((ability.keywords ?? []).map((k) => normalizedLookup(k)));
+    const mentionedConditions: string[] = [];
+    for (const condId of LYRIAN_CONDITION_IDS) {
+        const normCond = normalizedLookup(condId);
+        const re = new RegExp(`\\b${condId.replace(/-/g, '[\\s-]')}\\b`, 'i');
+        if (kwSet.has(normCond) || re.test(desc)) {
+            mentionedConditions.push(condId);
+        }
+    }
+    const breaksHiding = !(ability.keywords ?? []).some((k) => STEALTH_KEEP_KEYWORDS.has(normalizedLookup(k)));
+    return {
+        detectedDamageType: damageType ?? null,
+        divineOverrideApplied,
+        healingFormula: healMatch ? healMatch[1]!.trim() : null,
+        tempHpFormula: tempMatch ? tempMatch[1]!.trim() : null,
+        mentionedConditions,
+        breaksHiding,
+    };
+}
+
+/** Explicit "X damage" phrase first; fallback to earliest bare damage-type word. */
+function detectDamageType(description: string): string | undefined {
+    let bestPhrase: { index: number; type: string } | undefined;
+    for (const match of description.matchAll(DAMAGE_PHRASE_RE)) {
+        const index = match.index ?? 0;
+        if (bestPhrase === undefined || index < bestPhrase.index) {
+            bestPhrase = { index, type: normalizeDetectedDamageType(match[1]!) };
+        }
+    }
+    if (bestPhrase !== undefined && isLyrianDamageType(bestPhrase.type)) {
+        return bestPhrase.type;
+    }
+
+    let best: { index: number; type: string } | undefined;
+    for (const match of description.matchAll(DAMAGE_TYPE_RE)) {
+        const index = match.index ?? 0;
+        if (best === undefined || index < best.index) {
+            best = { index, type: normalizeDetectedDamageType(match[1]!) };
+        }
+    }
+    return best !== undefined && isLyrianDamageType(best.type) ? best.type : undefined;
+}
+
 const SAVE_MENTION_RE = /\bsaves?\b/i;
 const UPKEEP_COST_RE = /upkeep:?\s*([^.|\n]{0,100})/i;
 
@@ -396,18 +513,6 @@ function detectAttackCount(description: string): number | undefined {
 function detectStandaloneAttackType(description: string): LyrianAttackType | undefined {
     const match = ATTACK_SIZE_RE.exec(description);
     return match ? (match[0].toLowerCase() as LyrianAttackType) : undefined;
-}
-
-/** Earliest damage-type word in the text (ties: the enum order above). */
-function detectDamageType(description: string): string | undefined {
-    let best: { index: number; type: string } | undefined;
-    for (const match of description.matchAll(DAMAGE_TYPE_RE)) {
-        const index = match.index ?? 0;
-        if (best === undefined || index < best.index) {
-            best = { index, type: match[1]!.toLowerCase() };
-        }
-    }
-    return best !== undefined && isLyrianDamageType(best.type) ? best.type : undefined;
 }
 
 const ATTACK_KEYWORD_FLAGS: ReadonlyArray<readonly [string, keyof LyrianAttackKeywords]> = [
@@ -564,7 +669,9 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
         }
     }
     let damageType: string;
-    const detectedDamageType = detectDamageType(description);
+    const { damageType: detectedDamageType, divineOverrideApplied } = trueAbility
+        ? extractAbilityDamageType(trueAbility, { divineChosen: input.caster.divineChosen })
+        : { damageType: detectDamageType(description), divineOverrideApplied: false };
     if (spec.damageType !== undefined) {
         damageType = spec.damageType;
         if (!isLyrianDamageType(damageType)) {
@@ -575,7 +682,9 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
         }
     } else {
         damageType = detectedDamageType ?? 'physical';
-        if (attackBased && detectedDamageType === undefined) {
+        if (divineOverrideApplied) {
+            breakdown.push(`Divine's Chosen (${input.caster.divineChosen}): Divine keyword damage type set to ${damageType}.`);
+        } else if (attackBased && detectedDamageType === undefined) {
             warnings.push(`${abilityName}: no damage type detected in the ability text — defaulting to physical. Declare attack.damageType if wrong.`);
         }
     }
@@ -847,6 +956,9 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
         }
     }
 
+    const keywordRules = trueAbility ? describeAbilityKeywords(trueAbility.keywords) : [];
+    const effectHints = extractAbilityEffectHints(trueAbility, { divineChosen: input.caster.divineChosen });
+
     const result: LyrianAbilityResolution = {
         valid: true,
         errors,
@@ -858,6 +970,8 @@ export function resolveLyrianAbility(input: LyrianAbilityResolverInput): LyrianA
         potency,
         targeting,
         persistentEffects,
+        keywordRules,
+        effectHints,
         breakdown,
     };
     if (saveBased) result.saves = saves;
