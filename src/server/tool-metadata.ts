@@ -15,6 +15,8 @@ export type TokenCost = 'low' | 'medium' | 'high' | 'variable';
 export interface ToolMetadata {
   name: string;
   description: string;
+  /** Concise summary exposed in MCP tools/list; full guide lives in `description` via load_tool_schema. */
+  shortDescription?: string;
   category: ToolCategory;
   keywords: string[];
   capabilities: string[];

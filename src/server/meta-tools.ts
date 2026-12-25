@@ -406,6 +406,22 @@ export async function handleLoadToolSchemaMcp(args: LoadToolSchemaArgs): Promise
   };
 }
 
+// === CALL_TOOL (lazy bootstrap dispatcher) ===
+
+export const CallToolSchema = z.object({
+  name: z.string().describe('Name of the RPG tool to invoke (discover via search_tools)'),
+  args: z.record(z.string(), z.unknown()).optional().default({}).describe('Arguments object matching the tool schema from load_tool_schema')
+});
+
+export type CallToolArgs = z.infer<typeof CallToolSchema>;
+
+/** Opt-in lazy-mode dispatcher tool definition (kept separate from MetaTools so the default 42-tool contract stays unchanged). */
+export const CallToolMeta = {
+  name: 'call_tool',
+  description: 'Invoke any RPG tool by name with its args object (use search_tools and load_tool_schema first).',
+  inputSchema: CallToolSchema
+};
+
 // === META TOOL DEFINITIONS ===
 
 export const MetaTools = {
@@ -416,7 +432,7 @@ export const MetaTools = {
   },
   LOAD_TOOL_SCHEMA: {
     name: 'load_tool_schema', 
-    description: 'Load the full input schema for a specific tool (required before first use). Returns parameter definitions, types, and usage info.',
+    description: 'Load the full input schema and usage guide for a specific tool (enables it in lazy mode).',
     inputSchema: LoadToolSchemaSchema
   }
 };

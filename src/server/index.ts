@@ -1,18 +1,20 @@
 /**
- * RPG-MCP Server - Dynamic Loader Pattern Implementation
- * 
- * Token reduction: ~50K → ~6-8K (85%+ reduction)
- * 
- * Meta-tools (search_tools, load_tool_schema) enable:
- * - Tool discovery by keyword/category
- * - On-demand schema loading
+ * RPG-MCP Server
+ *
+ * Exposes concise `shortDescription` summaries in `tools/list` while keeping
+ * full manuals and action schemas on demand via `load_tool_schema`.
+ *
+ * Opt-in lazy bootstrap mode (`--lazy-tools` or `RPG_MCP_LAZY_TOOLS=true`):
+ * starts with only `search_tools`, `load_tool_schema`, and `call_tool` enabled;
+ * calling `load_tool_schema` enables the requested tool and emits
+ * `notifications/tools/list_changed`, and `call_tool` dispatches directly.
  */
 
 import { config as loadDotenv } from 'dotenv';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 
@@ -52,7 +54,7 @@ if (existsSync(envFromFile)) {
 }
 
 // Meta-tools and registry
-import { MetaTools, handleSearchTools, handleLoadToolSchemaMcp } from './meta-tools.js';
+import { MetaTools, CallToolMeta, handleSearchTools, handleLoadToolSchemaMcp } from './meta-tools.js';
 import { buildConsolidatedRegistry } from './consolidated-registry.js';
 import { atomicHandler, serializedHandler } from './types.js';
 // MINIMAL_SCHEMA removed - must pass actual schema for MCP SDK to pass arguments
@@ -134,14 +136,25 @@ let registrationLogged = false;
 export function buildServer(
   pubsub: PubSub,
   auditLogger: AuditLogger,
-  options: { liveNotifications?: boolean } = {}
+  options: { liveNotifications?: boolean; lazyTools?: boolean } = {}
 ): McpServer {
+  const lazyTools = options.lazyTools ?? false;
   const server = new McpServer({
     name: 'rpg-mcp',
     version: '1.0.3'
   });
 
-  registerEventTools(server, pubsub, { liveNotifications: options.liveNotifications });
+  const eventTools = registerEventTools(server, pubsub, { liveNotifications: options.liveNotifications });
+  const deferredTools = new Map<string, RegisteredTool>();
+  const dispatchers = new Map<string, (args: unknown) => Promise<any>>();
+
+  for (const [eventName, entry] of Object.entries(eventTools)) {
+    dispatchers.set(eventName, entry.handler);
+    if (lazyTools && entry.registered?.disable) {
+      entry.registered.disable();
+      deferredTools.set(eventName, entry.registered);
+    }
+  }
 
   server.tool(
     MetaTools.SEARCH_TOOLS.name,
@@ -158,8 +171,65 @@ export function buildServer(
     MetaTools.LOAD_TOOL_SCHEMA.description,
     MetaTools.LOAD_TOOL_SCHEMA.inputSchema.extend({ sessionId: z.string().optional() }).shape,
     // A3: same as search_tools above.
-    serializedHandler(auditLogger.wrapHandler(MetaTools.LOAD_TOOL_SCHEMA.name, withSession(MetaTools.LOAD_TOOL_SCHEMA.inputSchema, handleLoadToolSchemaMcp)))
+    serializedHandler(auditLogger.wrapHandler(MetaTools.LOAD_TOOL_SCHEMA.name, withSession(MetaTools.LOAD_TOOL_SCHEMA.inputSchema, async (args) => {
+      // Event tools live outside the consolidated registry; handle them cleanly in lazy mode.
+      const eventEntry = eventTools[args.toolName];
+      if (eventEntry) {
+        const handle = deferredTools.get(args.toolName);
+        if (handle) {
+          handle.enable();
+          deferredTools.delete(args.toolName);
+        }
+        return {
+          content: [{
+            type: 'text' as const,
+            text: JSON.stringify({
+              toolName: args.toolName,
+              description: eventEntry.description,
+              inputSchema: z.toJSONSchema(eventEntry.schema),
+              note: handle
+                ? 'Tool enabled for direct calls (notifications/tools/list_changed sent). Also callable via call_tool.'
+                : 'Schema loaded successfully.',
+            }, null, 2)
+          }]
+        };
+      }
+
+      const result = await handleLoadToolSchemaMcp(args);
+      if (!result.isError) {
+        const handle = deferredTools.get(args.toolName);
+        if (handle) {
+          handle.enable();
+          deferredTools.delete(args.toolName);
+        }
+      }
+      return result;
+    })))
   );
+
+  if (lazyTools) {
+    server.tool(
+      CallToolMeta.name,
+      CallToolMeta.description,
+      CallToolMeta.inputSchema.extend({ sessionId: z.string().optional() }).shape,
+      withSession(CallToolMeta.inputSchema, async (args) => {
+        const handler = dispatchers.get(args.name);
+        if (!handler) {
+          return {
+            isError: true,
+            content: [{
+              type: 'text' as const,
+              text: JSON.stringify({
+                error: `Unknown tool: ${args.name}`,
+                suggestion: 'Use search_tools to find the correct tool name (event tools: subscribe_to_events, unsubscribe_from_events, poll_events).',
+              })
+            }]
+          };
+        }
+        return handler(args.args ?? {});
+      })
+    );
+  }
 
   const registry = buildConsolidatedRegistry();
   const toolCount = Object.keys(registry).length;
@@ -180,28 +250,40 @@ export function buildServer(
       extendedSchema = z.intersection(entry.schema, sessionIdSchema);
     }
 
-    server.tool(
-      toolName,
-      entry.metadata.description,
-      schemaShape(extendedSchema),
-      // All or nothing: the call runs in one transaction (atomic) and rolls
-      // back entirely if it throws or returns isError. The lock (serialized)
-      // wraps the audit write too, so the audit row for this call can never
-      // land inside some other call's open transaction.
-      serializedHandler(
-        auditLogger.wrapHandler(
-          toolName,
-          atomicHandler(withSession(entry.schema, entry.handler as any))
-        )
+    // All or nothing: the call runs in one transaction (atomic) and rolls
+    // back entirely if it throws or returns isError. The lock (serialized)
+    // wraps the audit write too, so the audit row for this call can never
+    // land inside some other call's open transaction.
+    const wrappedHandler = serializedHandler(
+      auditLogger.wrapHandler(
+        toolName,
+        atomicHandler(withSession(entry.schema, entry.handler as any))
       )
     );
+
+    const registered = server.tool(
+      toolName,
+      entry.metadata.shortDescription ?? entry.metadata.description,
+      schemaShape(extendedSchema),
+      wrappedHandler
+    );
+
+    dispatchers.set(toolName, wrappedHandler);
+    if (lazyTools && registered?.disable) {
+      registered.disable();
+      deferredTools.set(toolName, registered);
+    }
   }
 
   // The HTTP transport builds a server per request; say this once, not per call.
   if (!registrationLogged) {
     registrationLogged = true;
-    console.error(`[Server] Registered ${toolCount} tools with minimal schemas`);
-    console.error(`[Server] Meta-tools: search_tools, load_tool_schema`);
+    if (lazyTools) {
+      console.error(`[Server] Lazy mode: 3 bootstrap tools active (${toolCount + Object.keys(eventTools).length} deferred behind search_tools/load_tool_schema/call_tool)`);
+    } else {
+      console.error(`[Server] Registered ${toolCount} tools with concise descriptions`);
+      console.error(`[Server] Meta-tools: search_tools, load_tool_schema`);
+    }
   }
 
   return server;
@@ -285,6 +367,7 @@ async function main() {
   const networkHost = getArgValue('--host') || '127.0.0.1';
   const transportToken = getArgValue('--transport-token') || process.env.RPG_MCP_TRANSPORT_TOKEN;
   const maxMessageBytes = parsePositiveInt(getArgValue('--max-message-bytes'), 1048576);
+  const lazyTools = args.includes('--lazy-tools') || ['true', '1'].includes((process.env.RPG_MCP_LAZY_TOOLS ?? '').toLowerCase());
 
   if ((transportType === 'tcp' || transportType === 'websocket') &&
     networkHost !== '127.0.0.1' &&
@@ -297,7 +380,7 @@ async function main() {
     const { TCPServerTransport } = await import('./transport/tcp.js');
     const port = parsePositiveInt(getArgValue('--port'), 3000);
 
-    const server = buildServer(pubsub, auditLogger);
+    const server = buildServer(pubsub, auditLogger, { lazyTools });
     const transport = new TCPServerTransport(port, {
       host: networkHost,
       authToken: transportToken,
@@ -321,7 +404,7 @@ async function main() {
       socketPath = process.platform === 'win32' ? '\\\\.\\pipe\\rpg-mcp' : '/tmp/rpg-mcp.sock';
     }
 
-    const server = buildServer(pubsub, auditLogger);
+    const server = buildServer(pubsub, auditLogger, { lazyTools });
     const transport = new UnixServerTransport(socketPath, { maxMessageBytes });
     await server.connect(transport);
     console.error(`RPG MCP Server running on Unix socket ${socketPath}`);
@@ -329,7 +412,7 @@ async function main() {
     const { WebSocketServerTransport } = await import('./transport/websocket.js');
     const port = parsePositiveInt(getArgValue('--port'), 3001);
 
-    const server = buildServer(pubsub, auditLogger);
+    const server = buildServer(pubsub, auditLogger, { lazyTools });
     const transport = new WebSocketServerTransport(port, {
       host: networkHost,
       authToken: transportToken,
@@ -347,14 +430,14 @@ async function main() {
     // Each request gets its own server and transport, closed when the response
     // ends. Nothing can be pushed to the caller afterwards, so live event
     // subscriptions are off here; poll_events is the durable equivalent.
-    await startHttpServerTransport(() => buildServer(pubsub, auditLogger, { liveNotifications: false }), port, {
+    await startHttpServerTransport(() => buildServer(pubsub, auditLogger, { liveNotifications: false, lazyTools }), port, {
       host: httpHost,
       authToken: transportToken,
       maxBodyBytes: maxMessageBytes,
     });
     console.error(`RPG MCP Server running on HTTP ${httpHost}:${port} (POST /mcp, GET /health)`);
   } else {
-    const server = buildServer(pubsub, auditLogger);
+    const server = buildServer(pubsub, auditLogger, { lazyTools });
     const transport = new StdioServerTransport();
     await server.connect(transport);
     console.error('RPG MCP Server running on stdio');

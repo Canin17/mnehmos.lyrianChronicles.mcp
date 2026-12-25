@@ -631,12 +631,6 @@ export const RestManageTool = {
   level (Burden Limit -5, travel speed -25%, -1 all main & sub stats/level)
 - Toughness at 0 -> lethal warning; another hungry day -> Mortally Wounded
 
-⏳ LEGACY 5E (transitional — kept at P12.4):
-- long (8 hours): Full HP restoration, all spell slots restored
-- short (1 hour): Spend hit dice to heal (roll d8 + CON per die)
-- Lyrian characters: short rest errors (use rest/eat); long rest routes to
-  the Lyrian 8h rest
-
 ⚔️ COMBAT RESTRICTION:
 Lyrian rest is blocked while in an active combat encounter!
 

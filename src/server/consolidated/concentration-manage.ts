@@ -302,19 +302,13 @@ const router = createActionRouter({
 
 export const ConcentrationManageTool = {
     name: 'concentration_manage',
-    description: `Manage concentration (Lyrian Chronicles v0.13.3 + legacy 5e fallback).
+    description: `Manage concentration (Lyrian Chronicles v0.13.3).
 
-🔮 LYRIAN (P7.4 — characters with mainStats):
+🔮 LYRIAN:
 - Max 1 Concentration effect per character; freely droppable or swappable (0 AP)
 - NO automatic CON save on taking damage — damage never breaks Concentration
 - "When a character gets Downed, they lose Concentration" (check_auto)
 - break reports apCost: 0 (the Lyrian drop is free)
-
-⚔️ LEGACY 5e (non-Lyrian characters):
-- After damage: check_save (CON save DC = max(10, damage/2))
-- After incapacitation/death: check_auto (auto-break)
-- Before new concentration spell: break (new_spell reason)
-- Each round: check_duration (for time-limited spells)
 
 Actions: check_save, break, get, check_duration, check_auto
 Aliases: save/damage→check_save, end/stop→break, state→get`,

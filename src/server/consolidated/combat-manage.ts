@@ -1192,8 +1192,8 @@ Aliases: start/begin→create, state/status→get, finish/stop→end, restore/re
 1. create - Start encounter with custom participants and terrain
 2. get - View current state
 3. advance - Move to next turn
-4. death_save - Roll death save for downed character (5e; Lyrian uses the Downed lifecycle)
-5. lair_action - Execute boss lair action (5e; Lyrian encounters have no LAIR slot)
+4. death_save - Roll death save (Lyrian uses the Downed lifecycle)
+5. lair_action - Execute boss lair action (not used in Lyrian encounters)
 6. end - Finish combat
 
 🏆 LYRIAN ENCOUNTER CONCLUSION (P6.8 — Lyrian encounters):

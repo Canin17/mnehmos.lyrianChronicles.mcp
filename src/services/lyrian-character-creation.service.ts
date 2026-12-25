@@ -99,6 +99,27 @@ import {
 import { materializeLyrianItem, searchLyrianItems, toEngineLyrianItem } from './lyrian-item.service.js';
 import { prettifyLyrianToken } from '../server/utils/formatter.js';
 import {
+    analyzeActionEconomy,
+    analyzeProficiencies,
+    compareClassBuilds,
+    compareRacesForBuild,
+    discoverForGoal,
+    generateBuildsForGoal,
+    recommendBreakthroughBundle,
+    recommendChoiceSlots,
+    recommendEquipmentLoadout,
+    recommendRacesForGoal,
+    recommendSkillsAndExpertises,
+    recommendStatsAndDerived,
+    solveClassRoadmap,
+    type PlannerClassEvalCallbacks,
+    type PlannerConstraints,
+    type PlannerDetail,
+    type PlannerDraftSnapshot,
+    type PlannerRaceSpec,
+    type PlannerStyle,
+} from './lyrian-build-planner.js';
+import {
     BREAKTHROUGH_CHOICE_SPECS,
     CLASS_KA_FIXED_ELEMENT,
     CLASS_KA_PASSIVES,
@@ -433,6 +454,13 @@ export interface CreationStartInput {
     ownerDiscordName?: string | null;
 }
 
+export interface CreationClassPlanEntry {
+    /** Class slug or name (e.g. "fighter", "rogue", "ranger"). */
+    class: string;
+    /** Target internal level 0-7 (0 = Key Abilities only, 2 = +5 skills, 4 = +1 Heart Sub Stat, 6 = +1 Soul Main Stat, 7 = Mastered). */
+    level: number;
+}
+
 export interface CreationStatusInput {
     draftId?: string;
     query?: string;
@@ -440,12 +468,35 @@ export interface CreationStatusInput {
     limit?: number;
     /** Read-only build planner: analyze how to reach a Tier 1/2/3 class at creation. */
     targetClass?: string;
-    /** Read-only build planner: recommend T1/T2 paths, breakthroughs, and stats for a concept/role. */
+    /** Read-only build planner: simulate a multi-class / Tier-1 splash split (e.g. Fighter 2 + Rogue 2 + Ranger 3). */
+    planClasses?: CreationClassPlanEntry[];
+    /** Read-only build planner: recommend T1/T2/T3 paths, abilities, T1 splits, breakthroughs, races, and stats for a concept/theme. */
     buildGoal?: string;
+    /** Read-only planner v2: generate diverse legal candidate builds (6 templates + Free-Grant Boosted). */
+    generateBuilds?: boolean;
+    /** Read-only planner v2: compare 2-4 custom builds side-by-side. */
+    compareBuilds?: Array<{ label?: string; classes: CreationClassPlanEntry[] }>;
+    /** Read-only planner v2: compare 2-4 races/subraces on the same planClasses build. */
+    compareRaces?: PlannerRaceSpec[];
+    /** Read-only planner v2: score and rank races/ancestries/Demon houses/hybrids for the goal or split. */
+    recommendRaces?: boolean;
+    /** Read-only planner v2: ranking bias (default "balanced"). */
+    style?: PlannerStyle;
+    /** Read-only planner v2: output verbosity (default "summary"). */
+    detail?: PlannerDetail;
+    /** Read-only planner v2: constraints & sub-plan toggles. */
+    constraints?: PlannerConstraints;
     /** Read-only inspector: full resolved Key Abilities + 7-step ladder for a class. */
     inspectClass?: string;
     /** Read-only inspector: full catalog details for a breakthrough. */
     inspectBreakthrough?: string;
+    /** Read-only race/subrace overrides for "what-if" build planning (never mutates the draft). */
+    primaryRace?: string;
+    ancestry?: string;
+    subrace?: string;
+    hybridType?: 'faerie-chimera' | 'human-chimera';
+    demonHouse?: string;
+    demonHouse2?: string;
 }
 
 export interface CreationStepInput {
@@ -2723,6 +2774,486 @@ function resolveBreakthroughDetails(bt: LyrianBreakthrough, state: LyrianCreatio
     };
 }
 
+function applyPlannerRaceOverrides(
+    baseState: LyrianCreationDraftState,
+    input: CreationStatusInput,
+): { state: LyrianCreationDraftState; raceContext: Record<string, unknown> | null; warnings: string[] } {
+    const warnings: string[] = [];
+    const hasOverride = Boolean(
+        input.primaryRace || input.ancestry || input.subrace || input.hybridType || input.demonHouse || input.demonHouse2,
+    );
+
+    // Clone shallowly so the draft object is never mutated.
+    const simState: LyrianCreationDraftState = {
+        ...baseState,
+        breakthroughs: [...baseState.breakthroughs],
+        classes: [...baseState.classes],
+        interludeActions: [...baseState.interludeActions],
+    };
+
+    if (hasOverride) {
+        const rawAnc = (input.ancestry ?? input.subrace)?.trim();
+        let nextRace = input.primaryRace?.trim().toLowerCase();
+        let nextAnc = rawAnc;
+
+        if (input.hybridType) {
+            const hybridDef = HYBRID_RACES.find((h) => h.id === input.hybridType);
+            if (hybridDef) {
+                simState.hybridType = hybridDef.id;
+                if (!nextRace) nextRace = hybridDef.primaryOptions[0].primaryRace;
+                // Ensure simulated hybrid breakthrough locks against Step 3 pool (and Human spillover!)
+                if (!simState.breakthroughs.some((b) => b.slug === hybridDef.breakthroughSlug)) {
+                    simState.breakthroughs.push({
+                        slug: hybridDef.breakthroughSlug,
+                        name: hybridDef.name,
+                        cost: hybridDef.btCost,
+                        pool: 'creation',
+                    });
+                }
+            }
+        } else if (input.primaryRace !== undefined) {
+            simState.hybridType = undefined;
+        }
+
+        if (rawAnc) {
+            const ancRec = findLyrianAncestry(rawAnc);
+            if (ancRec) {
+                nextAnc = ancRec.slug;
+                if (!nextRace && !simState.hybridType) {
+                    nextRace = ancRec.primaryRace.toLowerCase();
+                }
+            } else if (nextRace === 'demon' || (!nextRace && simState.primaryRace === 'demon')) {
+                const demonRace = findLyrianPrimaryRace('demon');
+                const clanRec = demonRace ? findLyrianClan(demonRace, rawAnc) : undefined;
+                if (clanRec) nextAnc = clanRec.slug;
+                else warnings.push(`Subrace/clan '${rawAnc}' not found in catalog.`);
+            } else {
+                warnings.push(`Ancestry '${rawAnc}' not found in catalog.`);
+            }
+        }
+
+        if (nextRace) {
+            const raceRec = findLyrianPrimaryRace(nextRace);
+            if (raceRec) {
+                simState.primaryRace = raceRec.slug;
+                if (input.primaryRace !== undefined && !rawAnc && raceRec.slug !== baseState.primaryRace) {
+                    simState.ancestry = undefined;
+                }
+            } else {
+                warnings.push(`Primary race '${nextRace}' not found in catalog.`);
+            }
+        }
+
+        if (nextAnc !== undefined) simState.ancestry = nextAnc;
+        if (input.demonHouse !== undefined) {
+            const h = input.demonHouse.trim().toLowerCase();
+            simState.demonHouse = h === 'none' || !h ? undefined : h;
+        }
+        if (input.demonHouse2 !== undefined) {
+            const h2 = input.demonHouse2.trim().toLowerCase();
+            simState.demonHouse2 = h2 === 'none' || !h2 ? undefined : h2;
+            if (simState.demonHouse2 && simState.demonHouse && simState.demonHouse2 !== simState.demonHouse) {
+                if (!simState.breakthroughs.some((b) => b.slug === MIXED_HOUSE_BT_SLUG)) {
+                    simState.breakthroughs.push({
+                        slug: MIXED_HOUSE_BT_SLUG,
+                        name: 'Mixed House (Demon)',
+                        cost: MIXED_HOUSE_BT_COST,
+                        pool: 'creation',
+                    });
+                }
+            }
+        }
+    }
+
+    if (!simState.primaryRace && !simState.ancestry && !simState.hybridType && !simState.demonHouse) {
+        return { state: simState, raceContext: null, warnings };
+    }
+
+    const raceRec = simState.primaryRace ? findLyrianPrimaryRace(simState.primaryRace) : undefined;
+    const ancRec = simState.ancestry ? findLyrianAncestry(simState.ancestry) : undefined;
+    const freeGrants = resolveMatchingFreeClassGrants(simState).map((g) => {
+        const klass = findLyrianClass(g.classSlug);
+        return {
+            source: g.sourceLabel,
+            classSlug: g.classSlug,
+            className: klass?.name ?? g.classSlug,
+            freeTargetLevel: g.targetLevel,
+            expSaved: (klass?.tier ?? 1) * EXP_PER_CLASS_TIER + g.targetLevel * LYRIAN_CLASS_STEP_EXP_COST,
+            ipSaved: 1,
+        };
+    });
+    const ancSlug = (simState.ancestry ?? '').toLowerCase();
+    const classDiscounts = CLASS_UNLOCK_DISCOUNTS
+        .filter((d) => d.ancestry === ancSlug)
+        .map((d) => {
+            const klass = findLyrianClass(d.classSlug);
+            return {
+                source: d.sourceLabel,
+                classSlug: d.classSlug,
+                className: klass?.name ?? d.classSlug,
+                expDiscount: d.expDiscount,
+                waivesRequirements: d.waivesRequirements,
+            };
+        });
+    const budgets = computeDraftBudgets({ ...simState, classes: [] });
+    const traitNames = ancRec
+        ? ancRec.traits.map((id) => findLyrianAbility(id)?.name ?? id)
+        : [];
+    const hybridDef = simState.hybridType
+        ? HYBRID_RACES.find((h) => h.id === simState.hybridType)
+        : undefined;
+    const isMixedHouse = Boolean(simState.demonHouse && simState.demonHouse2 && simState.demonHouse !== simState.demonHouse2);
+
+    const raceNotes: string[] = [];
+    if (isHumanDraft(simState)) {
+        raceNotes.push('Human +100 Bonus EXP (shared between Step 3 breakthrough spillover and Step 4 classes — 1,100 EXP class budget if Step 3 stays <= 300).');
+    }
+    if (hybridDef) {
+        raceNotes.push(`${hybridDef.name}: auto-locks ${hybridDef.btCost}-EXP breakthrough in Step 3${hybridDef.id === 'human-chimera' ? ' and forfeits Human +100 Bonus EXP' : ''}.`);
+    }
+    if (isMixedHouse) {
+        raceNotes.push(`Demon Mixed House (${simState.demonHouse} + ${simState.demonHouse2}): auto-locks ${MIXED_HOUSE_BT_COST}-EXP Mixed House breakthrough in Step 3 and grants both house perks.`);
+    }
+    for (const fg of freeGrants) {
+        raceNotes.push(`${fg.source}: FREE ${fg.className} (up to internal level ${fg.freeTargetLevel}; saves ${fg.expSaved} EXP, 1 IP, 0 Spirit Core).`);
+    }
+    for (const disc of classDiscounts) {
+        raceNotes.push(`${disc.source}: -${disc.expDiscount} EXP unlock discount on ${disc.className}${disc.waivesRequirements ? ' and waives prerequisites' : ''}.`);
+    }
+
+    return {
+        state: simState,
+        warnings,
+        raceContext: {
+            source: hasOverride ? 'simulated_override' : 'draft',
+            primaryRace: raceRec?.name ?? simState.primaryRace ?? null,
+            primaryRaceSlug: simState.primaryRace ?? null,
+            ancestry: ancRec?.name ?? simState.ancestry ?? null,
+            ancestrySlug: simState.ancestry ?? null,
+            ...(hybridDef ? { hybridType: hybridDef.id } : {}),
+            ...(simState.demonHouse ? { demonHouse: simState.demonHouse } : {}),
+            ...(simState.demonHouse2 ? { demonHouse2: simState.demonHouse2 } : {}),
+            statBonuses: {
+                primaryRace: raceRec?.statBonuses ?? null,
+                ...(ancRec ? { ancestry: ancRec.statBonuses } : {}),
+            },
+            ...(traitNames.length > 0 ? { ancestryTraits: traitNames } : {}),
+            classExpBudget: budgets.classExpBudget,
+            breakthroughPoolRemaining: budgets.breakthroughPoolRemaining,
+            freeClassGrants: freeGrants,
+            classUnlockDiscounts: classDiscounts,
+            notes: raceNotes,
+        },
+    };
+}
+
+function buildTier1SplitIdeas(
+    matchedT1: Array<{ slug: string; name: string; role: string }>,
+    classExpBudget: number,
+    ipTotal: number,
+    freeGrants: Array<{ source: string; classSlug: string; className: string; freeTargetLevel: number }> = [],
+) {
+    if (matchedT1.length < 2 || classExpBudget < 400 || ipTotal < 2) return [];
+    const [a, b, c] = matchedT1;
+    const bonusExpNote = classExpBudget > 1000
+        ? ` Leaves ${classExpBudget - 1000} bonus EXP (e.g. Human +100) for an extra ladder step or Step 4 Breakthrough!`
+        : '';
+    const ideas: Array<{
+        label: string;
+        classes: CreationClassPlanEntry[];
+        totalExp: number;
+        totalIp: number;
+        expRemaining: number;
+        ipRemaining: number;
+        highlights: string;
+    }> = [];
+
+    // 0. If race/subrace grants a free class, highlight the 0-IP free splash synergy!
+    if (freeGrants.length > 0 && classExpBudget >= 1000 && ipTotal >= 2) {
+        const fg = freeGrants[0];
+        const paidA = matchedT1.find((m) => m.slug !== fg.classSlug) ?? a;
+        const paidB = matchedT1.find((m) => m.slug !== fg.classSlug && m.slug !== paidA.slug) ?? b;
+        ideas.push({
+            label: `Free-Grant Splash (${fg.source}): FREE ${fg.className} L${fg.freeTargetLevel} + ${paidA.name} L4 + ${paidB.name} L4`,
+            classes: [
+                { class: fg.classSlug, level: fg.freeTargetLevel },
+                { class: paidA.slug, level: 4 },
+                { class: paidB.slug, level: 4 },
+            ],
+            totalExp: 1000,
+            totalIp: 2,
+            expRemaining: classExpBudget - 1000,
+            ipRemaining: ipTotal - 2,
+            highlights: `${fg.className} is FREE (0 EXP, 0 IP, 0 Spirit Core) from ${fg.source}, so you get 3 classes for only 2 IP (+10 skill pts, 2 Heart picks, and 1 spare IP)!${bonusExpNote}`,
+        });
+    }
+
+    // 1. Balanced 2-class Tier 1 split (L4 + L4 = 1,000 EXP, 2 IP)
+    if (classExpBudget >= 1000 && ipTotal >= 2) {
+        ideas.push({
+            label: `Balanced Dual-Class: ${a.name} L4 + ${b.name} L4`,
+            classes: [
+                { class: a.slug, level: 4 },
+                { class: b.slug, level: 4 },
+            ],
+            totalExp: 1000,
+            totalIp: 2,
+            expRemaining: classExpBudget - 1000,
+            ipRemaining: ipTotal - 2,
+            highlights: `Both Key Ability kits, +10 bonus skill pts (two Step 2s), two Heart (+1 Sub Stat) picks, and 1 spare IP for Job (+300 Clim) or Train (+25 EXP).${bonusExpNote}`,
+        });
+
+        // 2. Primary + Dip (L5 + L3 = 1,000 EXP, 2 IP)
+        ideas.push({
+            label: `Primary + Dip: ${a.name} L5 + ${b.name} L3`,
+            classes: [
+                { class: a.slug, level: 5 },
+                { class: b.slug, level: 3 },
+            ],
+            totalExp: 1000,
+            totalIp: 2,
+            expRemaining: classExpBudget - 1000,
+            ipRemaining: ipTotal - 2,
+            highlights: `Deeper into ${a.name} (Step 5 ability + Heart pick) while grabbing ${b.name}'s Key Abilities, Step 1 & Step 3 abilities, and +5 skills.${bonusExpNote}`,
+        });
+    }
+
+    // 3. Broad 3-class Tier 1 split (L3 + L2 + L2 = 1,000 EXP, 3 IP)
+    if (c && classExpBudget >= 1000 && ipTotal >= 3) {
+        ideas.push({
+            label: `Tri-Class Splash: ${a.name} L3 + ${b.name} L2 + ${c.name} L2`,
+            classes: [
+                { class: a.slug, level: 3 },
+                { class: b.slug, level: 2 },
+                { class: c.slug, level: 2 },
+            ],
+            totalExp: 1000,
+            totalIp: 3,
+            expRemaining: classExpBudget - 1000,
+            ipRemaining: ipTotal - 3,
+            highlights: `Three Key Ability kits, +15 bonus skill pts (all three Step 2s), and four unlocked ladder abilities — ideal for skipping Tier 2 in favor of broad utility.${bonusExpNote}`,
+        });
+    }
+
+    // If budget is smaller (e.g. Slow Starter), offer a compact L2 + L2 splash
+    if (ideas.length === 0 && classExpBudget >= 600 && ipTotal >= 2) {
+        ideas.push({
+            label: `Compact Dual-Class: ${a.name} L2 + ${b.name} L2`,
+            classes: [
+                { class: a.slug, level: 2 },
+                { class: b.slug, level: 2 },
+            ],
+            totalExp: 600,
+            totalIp: 2,
+            expRemaining: classExpBudget - 600,
+            ipRemaining: ipTotal - 2,
+            highlights: 'Two Key Ability kits and +10 bonus skill pts while leaving remaining EXP for more steps or extra Breakthroughs.',
+        });
+    }
+
+    return ideas;
+}
+
+/**
+ * Simulate a custom multi-class split (e.g. 2 levels in Fighter + 2 in Rogue
+ * + 3 in Ranger) using the exact same cost, duplicate-refund, free-grant,
+ * Spirit Core, and prerequisite math as Step 4 (`creation_step`).
+ */
+function planClassSplit(entries: CreationClassPlanEntry[], state: LyrianCreationDraftState) {
+    const warnings: string[] = [];
+    const errors: string[] = [];
+
+    // Preserve active racial/house free class grants from the draft (0 IP, free up to freeLevel).
+    const activeGrants = new Map(resolveMatchingFreeClassGrants(state).map((g) => [g.classSlug, g]));
+    const simClasses: DraftClassEntry[] = [];
+    const seenSlugs = new Set<string>();
+    const classReports: Array<Record<string, unknown>> = [];
+    let allFound = true;
+    let allRequirementsMet = true;
+    let bonusSkillPointsFromClasses = 0;
+    let heartBonusesCount = 0;
+    let soulBonusesCount = 0;
+
+    // Seed any active free grants first; explicit plan entries targeting the
+    // same class will merge into/raise that free grant entry.
+    for (const grant of activeGrants.values()) {
+        const klass = findLyrianClass(grant.classSlug);
+        if (!klass) continue;
+        simClasses.push({
+            slug: klass.slug,
+            name: klass.name,
+            tier: klass.tier,
+            targetLevel: grant.targetLevel,
+            isFreeGrant: true,
+            freeLevel: grant.targetLevel,
+            grantSource: grant.sourceLabel,
+            overrideRequirements: true,
+        });
+    }
+
+    const resolveAbName = (id: string | null) => {
+        if (!id) return null;
+        const ab = findLyrianAbility(id);
+        return ab ? { slug: ab.slug, name: ab.name, cost: formatAbilityCostShort(ab) } : null;
+    };
+
+    for (const entry of entries) {
+        const klass = findLyrianClass(entry.class);
+        if (!klass) {
+            allFound = false;
+            const suggestions = searchLyrianCatalog(entry.class, { types: ['classes'], limit: 5 })
+                .map((s) => `${s.name} (T${s.tier})`);
+            errors.push(
+                `Class '${entry.class}' not found.${suggestions.length ? ` Closest matches: ${suggestions.join(', ')}.` : ''}`,
+            );
+            continue;
+        }
+        if (seenSlugs.has(klass.slug)) {
+            warnings.push(`Duplicate entry for '${klass.name}' ignored (specify the desired final level once).`);
+            continue;
+        }
+        seenSlugs.add(klass.slug);
+
+        const maxLevel = lyrianClassLadderLength(klass);
+        const requestedLevel = Math.trunc(entry.level);
+        if (requestedLevel < 0 || requestedLevel > maxLevel) {
+            warnings.push(`${klass.name}: level ${requestedLevel} clamped to 0..${maxLevel}.`);
+        }
+        const targetLevel = Math.max(0, Math.min(maxLevel, requestedLevel));
+
+        const existingGrant = simClasses.find((c) => c.slug === klass.slug && c.isFreeGrant);
+        const isFreeGrant = Boolean(existingGrant);
+        const freeLevel = existingGrant ? (existingGrant.freeLevel ?? 0) : -1;
+        const discount = isFreeGrant ? null : getClassUnlockDiscount(state, klass.slug);
+        const expDiscount = discount?.expDiscount ?? 0;
+
+        // Evaluate requirements against classes planned SO FAR (so e.g. Fighter L7 -> Guardian L0 works).
+        const reqCtx = buildRequirementContextFromDraft({ ...state, classes: simClasses });
+        const reqCheck = isFreeGrant || discount?.waivesRequirements
+            ? { met: true, missing: [] as string[], unverifiable: [] as string[] }
+            : (() => {
+                const check = evaluateClassRequirements(klass.requirements, reqCtx);
+                return {
+                    met: check.met,
+                    missing: check.clauses.filter((c) => c.satisfied === false).map((c) => c.text),
+                    unverifiable: check.unverifiable,
+                };
+            })();
+        if (!reqCheck.met) allRequirementsMet = false;
+
+        const effectiveLevel = existingGrant ? Math.max(existingGrant.targetLevel, targetLevel) : targetLevel;
+        if (existingGrant) {
+            existingGrant.targetLevel = effectiveLevel;
+        } else {
+            simClasses.push({
+                slug: klass.slug,
+                name: klass.name,
+                tier: klass.tier,
+                targetLevel: effectiveLevel,
+                ...(expDiscount > 0 ? { expDiscount } : {}),
+            });
+        }
+
+        const unlockCostExp = isFreeGrant ? 0 : Math.max(0, klass.tier * EXP_PER_CLASS_TIER - expDiscount);
+        const paidSteps = isFreeGrant ? Math.max(0, effectiveLevel - freeLevel) : effectiveLevel;
+        const stepsCostExp = paidSteps * LYRIAN_CLASS_STEP_EXP_COST;
+        const ipCost = isFreeGrant ? 0 : 1;
+
+        const keyAbilities = klass.keyAbilityIds.map((kaId) => findLyrianKeyAbility(kaId)?.name ?? kaId);
+        const abilitiesUnlocked: Array<{ step: number; slug: string; name: string; cost: string }> = [];
+        const step2Pts = effectiveLevel >= 2 ? parseStep2SkillPoints(klass) : 0;
+        if (effectiveLevel >= 2) bonusSkillPointsFromClasses += step2Pts;
+        if (effectiveLevel >= 4) heartBonusesCount += 1;
+        if (effectiveLevel >= 6) soulBonusesCount += 1;
+
+        for (const step of [1, 3, 5, 7] as const) {
+            if (effectiveLevel < step) continue;
+            const id = step === 1 ? klass.progression.step1AbilityId
+                : step === 3 ? klass.progression.step3AbilityId
+                    : step === 5 ? klass.progression.step5AbilityId
+                        : klass.progression.step7UltimateAbilityId;
+            const ab = resolveAbName(id);
+            if (ab) abilitiesUnlocked.push({ step, ...ab });
+        }
+
+        const { heartOptions, soulOptions } = lyrianClassStepStatOptions(klass);
+        classReports.push({
+            slug: klass.slug,
+            name: klass.name,
+            tier: klass.tier,
+            targetLevel: effectiveLevel,
+            webLevel: effectiveLevel + 1,
+            isMastered: effectiveLevel >= maxLevel,
+            isFreeGrant,
+            unlockCostExp,
+            stepsCostExp,
+            totalCostExp: unlockCostExp + stepsCostExp,
+            ipCost,
+            requirementsMet: reqCheck.met,
+            missingRequirements: reqCheck.missing,
+            ...(reqCheck.unverifiable.length > 0 ? { gmChecks: reqCheck.unverifiable } : {}),
+            keyAbilities,
+            abilitiesUnlocked,
+            step2SkillPoints: step2Pts,
+            ...(effectiveLevel >= 4 ? { heartBonus: { options: heartOptions, text: klass.progression.step4HeartText } } : {}),
+            ...(effectiveLevel >= 6 ? { soulBonus: { options: soulOptions, text: klass.progression.step6SoulText } } : {}),
+        });
+    }
+
+    const simState: LyrianCreationDraftState = { ...state, classes: simClasses };
+    const baseBudgets = computeDraftBudgets({ ...state, classes: [] });
+    const simBudgets = computeDraftBudgets(simState);
+    const totalRealExpSpent = simBudgets.classExpSpent + simBudgets.step4BreakthroughExpSpent;
+    const rawExpRemaining = baseBudgets.classExpBudget - totalRealExpSpent;
+    const ipUsed = simClasses.filter((c) => !c.isFreeGrant).length + state.interludeActions.length;
+    const rawIpRemaining = CREATION_IP_MAX - ipUsed;
+    const overExpBudget = rawExpRemaining < 0;
+    const overIpBudget = rawIpRemaining < 0;
+
+    if (overExpBudget) {
+        errors.push(`Over EXP budget by ${Math.abs(rawExpRemaining)} EXP (${totalRealExpSpent} needed vs ${baseBudgets.classExpBudget} available).`);
+    }
+    if (overIpBudget) {
+        errors.push(`Over IP budget by ${Math.abs(rawIpRemaining)} IP (${ipUsed} needed vs ${CREATION_IP_MAX} available).`);
+    }
+
+    const howToApply = classReports.map((c) => ({
+        action: 'creation_step',
+        step: 'classes',
+        unlockClass: c.slug,
+        targetLevel: c.targetLevel,
+    }));
+
+    return {
+        feasible: allFound && allRequirementsMet && !overExpBudget && !overIpBudget,
+        readOnlyAdviceNote: 'Simulated split — present these exact costs and unlocks to the player before calling creation_step.',
+        summary: {
+            totalExpGross: simBudgets.classExpGross,
+            duplicateAbilityRefunds: simBudgets.duplicateAbilityRefunds,
+            totalExpNet: simBudgets.classExpSpent,
+            step4BreakthroughExpSpent: simBudgets.step4BreakthroughExpSpent,
+            expBudget: baseBudgets.classExpBudget,
+            expRemaining: Math.max(0, rawExpRemaining),
+            overExpBy: overExpBudget ? Math.abs(rawExpRemaining) : 0,
+            ipUsed,
+            ipTotal: CREATION_IP_MAX,
+            ipRemaining: Math.max(0, rawIpRemaining),
+            overIpBy: overIpBudget ? Math.abs(rawIpRemaining) : 0,
+            projectedSpiritCore: simBudgets.projectedSpiritCore,
+            astraResistance: simBudgets.spiritCoreBreakdown.astraResistance,
+            bonusSkillPointsFromClasses,
+            heartBonusesCount,
+            soulBonusesCount,
+            ...(rawIpRemaining >= 1 ? { spareIpOptions: `${rawIpRemaining} spare IP for Job (+${rawIpRemaining * 300} Clim) or Train (+${rawIpRemaining * 25} EXP)` } : {}),
+            ...(rawExpRemaining >= 100 ? { remainingExpNote: `${rawExpRemaining} EXP left for extra ladder step(s) or Step 4 Breakthrough(s) (+1 SC/EXP).` } : {}),
+        },
+        classes: classReports,
+        howToApply,
+        ...(warnings.length > 0 ? { warnings } : {}),
+        ...(errors.length > 0 ? { errors } : {}),
+    };
+}
+
 function planBuildForTargetClass(targetQuery: string, state: LyrianCreationDraftState) {
     const klass = findLyrianClass(targetQuery);
     if (!klass) {
@@ -2775,25 +3306,29 @@ function planBuildForTargetClass(targetQuery: string, state: LyrianCreationDraft
     const t1Prereqs = catalog.classes
         .filter((c) => c.tier === 1 && new RegExp(`\\b${escapeRegex(c.name)}\\b`, 'i').test(klass.requirements));
 
-    // Check if the class can be unlocked directly (no mastered T1 needed, e.g. via elemental mastery / race / breakthrough)
+    // Check if the class can be unlocked directly (no mastered T1 needed, e.g. via elemental mastery / race / breakthrough / ancestry waiver)
     const baseCtx = buildRequirementContextFromDraft(state);
-    const directlyMet = evaluateClassRequirements(klass.requirements, baseCtx).met;
+    const discount = getClassUnlockDiscount(state, klass.slug);
+    const effectiveUnlockCost = Math.max(0, details.unlockCostExp - (discount?.expDiscount ?? 0));
+    const directlyMet = Boolean(discount?.waivesRequirements) || evaluateClassRequirements(klass.requirements, baseCtx).met;
 
     const creationPaths: Array<Record<string, unknown>> = [];
 
-    if (directlyMet && totalAvailableExp >= details.unlockCostExp) {
-        const extraStepsPossible = Math.min(7, Math.floor((totalAvailableExp - details.unlockCostExp) / LYRIAN_CLASS_STEP_EXP_COST));
+    if (directlyMet && totalAvailableExp >= effectiveUnlockCost) {
+        const extraStepsPossible = Math.min(7, Math.floor((totalAvailableExp - effectiveUnlockCost) / LYRIAN_CLASS_STEP_EXP_COST));
         creationPaths.push({
-            label: `Direct unlock ${klass.name} (Tier ${klass.tier}) — requirements already met!`,
+            label: discount
+                ? `Direct unlock ${klass.name} (Tier ${klass.tier}) — ${discount.sourceLabel} discount (-${discount.expDiscount} EXP${discount.waivesRequirements ? ', reqs waived' : ''})!`
+                : `Direct unlock ${klass.name} (Tier ${klass.tier}) — requirements already met!`,
             steps: [
-                `Unlock ${klass.name} (${details.unlockCostExp} EXP, 1 IP)`,
-                `Up to ${extraStepsPossible} internal ladder step(s) affordable with remaining ${totalAvailableExp - details.unlockCostExp} EXP`,
+                `Unlock ${klass.name} (${effectiveUnlockCost} EXP, 1 IP)`,
+                `Up to ${extraStepsPossible} internal ladder step(s) affordable with remaining ${totalAvailableExp - effectiveUnlockCost} EXP`,
             ],
-            totalExp: details.unlockCostExp,
+            totalExp: effectiveUnlockCost,
             totalIp: 1,
-            expRemaining: totalAvailableExp - details.unlockCostExp,
+            expRemaining: totalAvailableExp - effectiveUnlockCost,
             ipRemaining: budgets.ipTotal - 1,
-            spiritCore: details.unlockCostExp,
+            spiritCore: effectiveUnlockCost,
         });
     }
 
@@ -2831,12 +3366,15 @@ function planBuildForTargetClass(targetQuery: string, state: LyrianCreationDraft
         }
     }
 
+    const roadmap = solveClassRoadmap(targetQuery, toPlannerDraftSnapshot(state));
+
     return {
         found: true,
         targetClass: details,
         reachableAtCreation: creationPaths.length > 0,
         creationBudget: { classExpBudget: totalAvailableExp, ipTotal: budgets.ipTotal },
         creationPaths: creationPaths.slice(0, 8),
+        roadmap,
         ...(creationPaths.length === 0 ? {
             whyNotReachableAtCreation: klass.tier === 3
                 ? 'Tier 3 classes typically require mastering a Tier 2 class first (800 T1 + 900 T2 + 300 T3 = 2,000+ EXP), so aim for its Tier 1 -> Tier 2 stepping stone at character creation!'
@@ -2845,97 +3383,162 @@ function planBuildForTargetClass(targetQuery: string, state: LyrianCreationDraft
     };
 }
 
-function planBuildForGoal(goalQuery: string, state: LyrianCreationDraftState) {
-    const q = goalQuery.trim().toLowerCase();
-    const catalog = getLyrianCatalog();
-    const budgets = computeDraftBudgets(state);
-
-    // Map common player archetype keywords to catalog search terms + stat priorities
-    const roleHints: Array<{ match: RegExp; roleTags: string[]; statFocus: string; subStatFocus: string }> = [
-        { match: /\b(tank|defender|guard|shield|protect|frontline)\b/, roleTags: ['defender', 'guard', 'shield', 'armor'], statFocus: 'Toughness (5) for HP/Guard/Saves, then Power or Agility (4)', subStatFocus: 'Fitness (5), Awareness (4)' },
-        { match: /\b(heal|healer|support|cleric|medic|buff|priest)\b/, roleTags: ['healer', 'support', 'medic', 'acolyte'], statFocus: 'Focus (5) for Potency/accuracy & Power (4) for Mana, Toughness (4) for survivability', subStatFocus: 'Reason (5) for Medicine/Magic, Presence (4) or Awareness (4)' },
-        { match: /\b(mage|wizard|caster|magic|spell|sorcer|element|fire|water|wind|lightning|ice|frost|earth|chrono)\b/, roleTags: ['mage', 'sorcerer', 'spell', 'magic', 'element'], statFocus: 'Power (5) for Max Mana & damage, Focus (4) for Potency/accuracy, Agility (4) for Evasion/RP', subStatFocus: 'Reason (5) for Magic/Linguistics, Awareness (4)' },
-        { match: /\b(rogue|stealth|assassin|thief|ninja|shadow|scout)\b/, roleTags: ['rogue', 'stealth', 'assassin', 'shadow', 'ranger'], statFocus: 'Agility (5) for Evasion/RP/Initiative, Focus (4) for accuracy, Power (4) for burst damage', subStatFocus: 'Cunning (5) for Stealth/Roguecraft, Awareness (4) for Perception' },
-        { match: /\b(fighter|warrior|sword|striker|dps|melee|berserk|knight|samurai|lancer|martial)\b/, roleTags: ['striker', 'fighter', 'sword', 'martial', 'knight'], statFocus: 'Power (5) for attack damage, Agility (4) or Toughness (4) for defense, Focus (4) for hit rate', subStatFocus: 'Fitness (5) for Athletics, Awareness (4)' },
-        { match: /\b(archer|bow|ranger|sniper|gun|ranged)\b/, roleTags: ['ranger', 'bow', 'ranged', 'striker'], statFocus: 'Focus (5) for accuracy/Potency, Agility (4) for Evasion/Initiative, Power (4) for damage', subStatFocus: 'Awareness (5) for Perception/Survival, Cunning (4) for Stealth' },
-        { match: /\b(craft|artisan|smith|alchem|cook|gather|merchant)\b/, roleTags: ['artisan', 'gatherer', 'craft', 'alchemist', 'blacksmith', 'artificer'], statFocus: 'Balanced combat stats (Focus/Toughness/Agility) so you survive adventures', subStatFocus: 'Reason (5) for Artifice/Appraise/Magic, Fitness (4) or Presence (4)' },
-    ];
-
-    const matchedHint = roleHints.find((h) => h.match.test(q));
-    const terms = Array.from(new Set([
-        ...q.split(/\s+/).filter((t) => t.length >= 2),
-        ...(matchedHint?.roleTags ?? []),
-    ]));
-
-    const scoreText = (text: string) => {
-        const lower = text.toLowerCase();
-        let score = 0;
-        if (lower.includes(q)) score += 6;
-        for (const t of terms) {
-            if (lower.includes(t)) score += 2;
-        }
-        return score;
+function toPlannerDraftSnapshot(state: LyrianCreationDraftState): PlannerDraftSnapshot {
+    const budgets = computeDraftBudgets({ ...state, classes: [] });
+    return {
+        primaryRace: state.primaryRace,
+        ancestry: state.ancestry,
+        hybridType: state.hybridType,
+        demonHouse: state.demonHouse,
+        demonHouse2: state.demonHouse2,
+        classExpBudget: budgets.classExpBudget,
+        breakthroughPoolRemaining: budgets.breakthroughPoolRemaining,
+        ipTotal: budgets.ipTotal,
+        climTotal: budgets.climTotal,
+        freeGrants: resolveMatchingFreeClassGrants(state).map((g) => ({
+            sourceLabel: g.sourceLabel,
+            classSlug: g.classSlug,
+            targetLevel: g.targetLevel,
+        })),
+        ownedBreakthroughSlugs: state.breakthroughs.map((b) => b.slug),
+        isHumanBonusActive: isHumanDraft(state),
+        hasSlowStarter: hasBreakthrough(state, 'slow-starter'),
+        hasRichParents: hasBreakthrough(state, 'rich-parents'),
+        hasDemonClanSkills: state.demonClanPerk === 'skills',
+        requirementContext: buildRequirementContextFromDraft(state),
     };
+}
 
-    const matchedT1 = catalog.classes
-        .filter((c) => c.tier === 1)
-        .map((c) => ({ klass: c, score: scoreText(`${c.name} ${c.role1} ${c.role2 ?? ''} ${c.description}`) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score || a.klass.name.localeCompare(b.klass.name))
-        .slice(0, 6)
-        .map(({ klass }) => ({
-            slug: klass.slug,
-            name: klass.name,
-            role: klass.role2 ? `${klass.role1} / ${klass.role2}` : klass.role1,
-            costToMaster: 800,
-            masteringUnlocksTier2: getTier2UpgradesForTier1(klass).slice(0, 5),
-            summary: summarizeText(klass.description, 130),
-        }));
-
-    // Find creation-reachable Tier 2 classes matching the goal (where a T1 prereq exists and 800+200 <= budget)
-    const matchedT2Paths = catalog.classes
-        .filter((c) => c.tier === 2)
-        .map((c) => ({ klass: c, score: scoreText(`${c.name} ${c.role1} ${c.role2 ?? ''} ${c.description} ${c.requirements}`) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score || a.klass.name.localeCompare(b.klass.name))
-        .slice(0, 8)
-        .map(({ klass }) => {
-            const t1Prereqs = catalog.classes
-                .filter((c1) => c1.tier === 1 && new RegExp(`\\b${escapeRegex(c1.name)}\\b`, 'i').test(klass.requirements))
-                .map((c1) => c1.name);
+function makePlannerEvalCallbacks(baseState: LyrianCreationDraftState): PlannerClassEvalCallbacks {
+    return {
+        evaluateSplit: (entries, raceSpec) => {
+            const evalState = raceSpec
+                ? applyPlannerRaceOverrides(baseState, {
+                    primaryRace: raceSpec.primaryRace,
+                    ancestry: raceSpec.ancestry,
+                    subrace: raceSpec.subrace,
+                    hybridType: raceSpec.hybridType,
+                    demonHouse: raceSpec.demonHouse,
+                    demonHouse2: raceSpec.demonHouse2,
+                }).state
+                : baseState;
+            const split = planClassSplit(entries, evalState);
             return {
-                tier2Class: { slug: klass.slug, name: klass.name, role: klass.role2 ? `${klass.role1} / ${klass.role2}` : klass.role1 },
-                requirements: klass.requirements,
-                creationRecipe: t1Prereqs.length > 0 && budgets.classExpBudget >= 1000
-                    ? `Master ${t1Prereqs.slice(0, 3).join(' or ')} (800 EXP, 1 IP) + Unlock ${klass.name} (200 EXP, 1 IP) = 1,000 EXP, 2 IP (1 IP spare!)`
-                    : `Unlock ${klass.name} (200 EXP, 1 IP) once requirements are met`,
-                summary: summarizeText(klass.description, 120),
+                feasible: split.feasible,
+                summary: split.summary,
+                classes: split.classes as ReturnType<PlannerClassEvalCallbacks['evaluateSplit']>['classes'],
+                howToApply: split.howToApply,
             };
-        });
+        },
+    };
+}
 
-    const matchedBreakthroughs = catalog.breakthroughs
-        .filter((bt) => checkBreakthroughEligibility(bt, state).eligible)
-        .map((bt) => ({ bt, score: scoreText(`${bt.name} ${bt.description}`) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score || a.bt.cost - b.bt.cost)
-        .slice(0, 6)
-        .map(({ bt }) => ({
-            slug: bt.slug,
-            name: bt.name,
-            cost: nextBreakthroughCost(state, bt),
-            affordableInStep3Pool: nextBreakthroughCost(state, bt) <= CREATION_BT_BUDGET,
-            summary: summarizeText(bt.description, 120),
-        }));
+function planBuildForGoal(
+    goalQuery: string,
+    state: LyrianCreationDraftState,
+    options: { constraints?: PlannerConstraints; style?: PlannerStyle } = {},
+) {
+    const budgets = computeDraftBudgets(state);
+    const snapshot = toPlannerDraftSnapshot(state);
+    const discovery = discoverForGoal(goalQuery, snapshot, {
+        extraKeywords: options.constraints?.mustIncludeKeywords,
+        excludeClasses: options.constraints?.excludeClasses,
+        style: options.style,
+    });
+
+    const matchedT1 = discovery.tier1Classes.slice(0, 6).map((c) => ({
+        slug: c.slug,
+        name: c.name,
+        role: c.role,
+        score: c.score,
+        costToMaster: c.costToMaster,
+        masteringUnlocksTier2: c.masteringUnlocksTier2.slice(0, 5),
+        whyMatched: c.whyMatched,
+        summary: c.summary,
+    }));
+
+    const matchedT2Paths = discovery.tier2Classes.slice(0, 8).map((c) => {
+        const klass = findLyrianClass(c.slug);
+        const t1Prereqs = klass
+            ? getLyrianCatalog().classes
+                .filter((c1) => c1.tier === 1 && new RegExp(`\\b${escapeRegex(c1.name)}\\b`, 'i').test(klass.requirements))
+                .map((c1) => c1.name)
+            : [];
+        return {
+            tier2Class: { slug: c.slug, name: c.name, role: c.role },
+            score: c.score,
+            requirements: c.requirements,
+            creationRecipe: t1Prereqs.length > 0 && budgets.classExpBudget >= 1000
+                ? `Master ${t1Prereqs.slice(0, 3).join(' or ')} (800 EXP, 1 IP) + Unlock ${c.name} (200 EXP, 1 IP) = 1,000 EXP, 2 IP (1 IP spare!)`
+                : `Unlock ${c.name} (200 EXP, 1 IP) once requirements are met`,
+            whyMatched: c.whyMatched,
+            summary: c.summary,
+        };
+    });
+
+    const matchedBreakthroughs = discovery.breakthroughs
+        .map((bt) => {
+            const rec = findLyrianBreakthrough(bt.slug);
+            if (!rec || !checkBreakthroughEligibility(rec, state).eligible) return null;
+            const cost = nextBreakthroughCost(state, rec);
+            return {
+                slug: bt.slug,
+                name: bt.name,
+                cost,
+                affordableInStep3Pool: cost <= CREATION_BT_BUDGET,
+                whyMatched: bt.whyMatched,
+                summary: bt.summary,
+            };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null)
+        .slice(0, 6);
+
+    const freeGrantSummaries = resolveMatchingFreeClassGrants(state).map((g) => ({
+        source: g.sourceLabel,
+        classSlug: g.classSlug,
+        className: findLyrianClass(g.classSlug)?.name ?? g.classSlug,
+        freeTargetLevel: g.targetLevel,
+    }));
+    const tier1SplitIdeas = buildTier1SplitIdeas(matchedT1, budgets.classExpBudget, budgets.ipTotal, freeGrantSummaries);
+
+    const topStats = recommendStatsAndDerived(
+        goalQuery,
+        matchedT1[0] ? [{ class: matchedT1[0].slug, level: 4 }] : [],
+        snapshot,
+        budgets.projectedSpiritCore,
+    );
+    const mainOrder = (Object.entries(topStats.baseMainStats) as Array<[string, number]>)
+        .sort((a, b) => b[1] - a[1])
+        .map(([stat, val]) => `${stat[0].toUpperCase()}${stat.slice(1)} (${val})`)
+        .join(', ');
+    const subOrder = (Object.entries(topStats.baseSubStats) as Array<[string, number]>)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 3)
+        .map(([stat, val]) => `${stat[0].toUpperCase()}${stat.slice(1)} (${val})`)
+        .join(', ');
+
+    const raceRecommendations = recommendRacesForGoal(goalQuery, {
+        discovery,
+        excludeRaces: options.constraints?.excludeRaces,
+        limit: 5,
+    });
 
     return {
         goal: goalQuery,
         readOnlyAdviceNote: 'Present these build ideas to the player for discussion — NEVER auto-fill steps without their choice!',
-        suggestedStatPriority: matchedHint
-            ? { mainStats: matchedHint.statFocus, subStats: matchedHint.subStatFocus }
-            : { mainStats: 'Assign [5,4,4,3] based on offense (Power/Focus) vs defense (Agility/Toughness)', subStats: 'Assign [5,4,3,2,1] based on desired out-of-combat skills' },
+        detectedIntent: discovery.intent,
+        suggestedStatPriority: {
+            mainStats: mainOrder,
+            subStats: subOrder,
+            reasons: topStats.reasons,
+        },
         tier1Candidates: matchedT1,
+        tier1SplitIdeas,
         tier2CreationPaths: matchedT2Paths,
+        tier3Candidates: discovery.tier3Classes.slice(0, 4),
+        topMatchingAbilities: discovery.topAbilities.slice(0, 6),
         synergisticBreakthroughs: matchedBreakthroughs,
+        raceRecommendations,
         buildPatterns: buildStartingBuildPatterns(budgets.classExpBudget, budgets.ipTotal),
     };
 }
@@ -2986,7 +3589,23 @@ export class LyrianCharacterCreationService {
 
     /** Inspect one draft (with optional current-step option browsing, build planning, or catalog inspection) or list active drafts. */
     status(input: CreationStatusInput = {}) {
-        const hasPlannerQuery = Boolean(input.targetClass || input.buildGoal || input.inspectClass || input.inspectBreakthrough);
+        const hasPlannerQuery = Boolean(
+            input.targetClass
+            || (input.planClasses && input.planClasses.length > 0)
+            || input.buildGoal
+            || input.generateBuilds
+            || (input.compareBuilds && input.compareBuilds.length > 0)
+            || (input.compareRaces && input.compareRaces.length > 0)
+            || input.recommendRaces
+            || input.inspectClass
+            || input.inspectBreakthrough
+            || input.primaryRace
+            || input.ancestry
+            || input.subrace
+            || input.hybridType
+            || input.demonHouse
+            || input.demonHouse2,
+        );
 
         if (!input.draftId) {
             const active = this.draftRepo.list({ status: 'active' }).map((r) => {
@@ -3034,13 +3653,95 @@ export class LyrianCharacterCreationService {
         return buildPlanner ? { ...base, buildPlanner } : base;
     }
 
-    private runBuildPlanner(input: CreationStatusInput, state: LyrianCreationDraftState): Record<string, unknown> {
+    private runBuildPlanner(input: CreationStatusInput, rawState: LyrianCreationDraftState): Record<string, unknown> {
+        const { state, raceContext, warnings } = applyPlannerRaceOverrides(rawState, input);
+        const snapshot = toPlannerDraftSnapshot(state);
+        const evalCallbacks = makePlannerEvalCallbacks(state);
         const result: Record<string, unknown> = {};
+        if (raceContext) {
+            result.raceContext = raceContext;
+        }
+        if (warnings.length > 0) {
+            result.warnings = warnings;
+        }
         if (input.targetClass) {
             result.targetClassPlan = planBuildForTargetClass(input.targetClass, state);
         }
+        if (input.planClasses && input.planClasses.length > 0) {
+            const split = planClassSplit(input.planClasses, state);
+            const goalHint = input.buildGoal ?? '';
+            const actionEconomy = analyzeActionEconomy(input.planClasses, snapshot.ownedBreakthroughSlugs);
+            const proficiencies = analyzeProficiencies(input.planClasses, snapshot);
+            const wantsDeep = input.detail === 'full' || Boolean(
+                input.constraints?.includeDerivedStatsPreview
+                || input.constraints?.includeEquipmentPreview
+                || input.constraints?.includeSkillsPlan
+                || input.constraints?.includeBreakthroughPlan
+                || input.constraints?.includeChoicesPlan,
+            );
+            let deepPlans: Record<string, unknown> = {};
+            if (wantsDeep) {
+                const btPlan = recommendBreakthroughBundle(goalHint, snapshot, proficiencies);
+                const btSlugs = btPlan.recommended.map((b) => b.slug);
+                const statsPlan = recommendStatsAndDerived(goalHint, input.planClasses, snapshot, split.summary.projectedSpiritCore, btSlugs);
+                const choicesPlan = recommendChoiceSlots(goalHint, input.planClasses, snapshot, proficiencies);
+                const skillsPlan = recommendSkillsAndExpertises(
+                    goalHint,
+                    input.planClasses,
+                    snapshot,
+                    {
+                        fitness: statsPlan.projectedFinalStats.fitness,
+                        cunning: statsPlan.projectedFinalStats.cunning,
+                        reason: statsPlan.projectedFinalStats.reason,
+                        awareness: statsPlan.projectedFinalStats.awareness,
+                        presence: statsPlan.projectedFinalStats.presence,
+                    },
+                    split.summary.projectedSpiritCore,
+                    btSlugs,
+                );
+                const equipmentPlan = recommendEquipmentLoadout(goalHint, snapshot, proficiencies, statsPlan.derivedPreview, btSlugs);
+                deepPlans = { breakthroughPlan: btPlan, statsPlan, choicesPlan, skillsPlan, equipmentPlan };
+            }
+            result.classSplitPlan = { ...split, actionEconomy, proficiencies, ...deepPlans };
+        }
         if (input.buildGoal) {
-            result.goalRecommendations = planBuildForGoal(input.buildGoal, state);
+            result.goalRecommendations = planBuildForGoal(input.buildGoal, state, {
+                constraints: input.constraints,
+                style: input.style,
+            });
+            if (input.generateBuilds) {
+                const discovery = discoverForGoal(input.buildGoal, snapshot, {
+                    extraKeywords: input.constraints?.mustIncludeKeywords,
+                    excludeClasses: input.constraints?.excludeClasses,
+                    style: input.style,
+                });
+                result.generatedBuilds = generateBuildsForGoal(input.buildGoal, snapshot, evalCallbacks, {
+                    discovery,
+                    constraints: input.constraints,
+                    style: input.style,
+                    detail: input.detail,
+                });
+            }
+        }
+        if (input.recommendRaces) {
+            const discovery = input.buildGoal
+                ? discoverForGoal(input.buildGoal, snapshot, {
+                    extraKeywords: input.constraints?.mustIncludeKeywords,
+                    excludeClasses: input.constraints?.excludeClasses,
+                })
+                : undefined;
+            result.raceRecommendations = recommendRacesForGoal(input.buildGoal ?? '', {
+                discovery,
+                planClasses: input.planClasses,
+                excludeRaces: input.constraints?.excludeRaces,
+                limit: 8,
+            });
+        }
+        if (input.compareBuilds && input.compareBuilds.length > 0) {
+            result.buildComparison = compareClassBuilds(input.compareBuilds, snapshot, evalCallbacks);
+        }
+        if (input.compareRaces && input.compareRaces.length > 0 && input.planClasses && input.planClasses.length > 0) {
+            result.raceComparison = compareRacesForBuild(input.compareRaces, input.planClasses, evalCallbacks);
         }
         if (input.inspectClass) {
             const klass = findLyrianClass(input.inspectClass);

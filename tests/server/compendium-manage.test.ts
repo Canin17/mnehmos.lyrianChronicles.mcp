@@ -122,6 +122,35 @@ describe('action: search', () => {
         expect(none.success).toBe(true);
         expect(none.count).toBe(0);
     });
+
+    it('supports source, keyword, flags, snippets, and supplement keyword discovery', async () => {
+        const healingKw = await call({ action: 'search', query: 'healing', types: ['keywords'] });
+        expect(healingKw.results[0]).toMatchObject({
+            collection: 'keywords',
+            slug: 'healing',
+            isSupplement: true,
+        });
+        expect(healingKw.results[0].snippet).toContain('Hit Points');
+
+        const reactionSpells = await call({
+            action: 'search',
+            query: '',
+            types: ['trueAbilities'],
+            flags: ['isReaction'],
+            limit: 5,
+        });
+        expect(reactionSpells.count).toBe(5);
+        expect(reactionSpells.filters.flags).toEqual(['isReaction']);
+
+        const rulebookOnly = await call({
+            action: 'search',
+            query: 'line of sight',
+            types: ['lore'],
+            source: 'rulebook',
+        });
+        expect(rulebookOnly.results.length).toBeGreaterThanOrEqual(2);
+        expect(rulebookOnly.results.every((r: any) => r.source === 'rulebook')).toBe(true);
+    });
 });
 
 describe('action: get_class', () => {
@@ -227,6 +256,23 @@ describe('action: get_ability', () => {
             score: 80,
         });
     });
+
+    it('resolves keywords and disambiguates shared true/key ability names via kind', async () => {
+        const withKeywords = await call({ action: 'get_ability', query: '1st Sorrow: Distance Dies First' });
+        expect(withKeywords.resolvedKeywords).toEqual(
+            expect.arrayContaining([expect.objectContaining({ slug: 'teleport' })]),
+        );
+
+        const defaultMatch = await call({ action: 'get_ability', query: 'Advanced Artificing' });
+        expect(defaultMatch.abilityKind).toBe('true');
+        expect(defaultMatch.alternates).toEqual([
+            expect.objectContaining({ kind: 'key', slug: 'advanced-artificing' }),
+        ]);
+
+        const keyOnly = await call({ action: 'get_ability', query: 'Advanced Artificing', kind: 'key' });
+        expect(keyOnly.abilityKind).toBe('key');
+        expect(keyOnly.ability.slug).toBe('advanced-artificing');
+    });
 });
 
 describe('action: get_breakthrough', () => {
@@ -281,6 +327,19 @@ describe('action: get_keyword', () => {
             slug: 'burning',
             score: 80,
         });
+    });
+
+    it('resolves supplement ability keywords and parameterized forms', async () => {
+        const healing = await call({ action: 'get_keyword', query: 'Healing' });
+        expect(healing.success).toBe(true);
+        expect(healing.isSupplement).toBe(true);
+        expect(healing.keyword).toMatchObject({ slug: 'healing', isSupplement: true });
+
+        const param = await call({ action: 'get_keyword', query: 'Burning 2' });
+        expect(param.success).toBe(true);
+        expect(param.isSupplement).toBe(false);
+        expect(param.keyword.slug).toBe('burning');
+        expect(param.parameter).toBe('2');
     });
 });
 
@@ -366,8 +425,13 @@ describe('action: get_lore', () => {
 
         const axias = await call({ action: 'get_lore', query: 'Axias' });
         // 'Axias' titles exist in cultures, regions, AND settings-guide; the
-        // shared lookup index is last-wins, so settings-guide wins.
+        // shared lookup index is last-wins, so settings-guide wins — while
+        // alternates expose the other two entries so nothing is hidden.
         expect(axias.lore).toMatchObject({ slug: 'settings-guide-axias', source: 'settings-guide' });
+        expect(axias.alternates.map((a: any) => a.slug).sort()).toEqual([
+            'cultures-axias',
+            'regions-axias',
+        ]);
     });
 
     it('excludes rulebook sections and points at get_rule', async () => {
@@ -398,13 +462,30 @@ describe('action: get_rule', () => {
         expect(raceRule.lore.section).toContain('Character Creation');
     });
 
-    it('resolves duplicate rulebook titles (last indexed wins)', async () => {
+    it('resolves duplicate rulebook titles (last indexed wins) and exposes alternates', async () => {
         const payload = await call({ action: 'get_rule', query: 'Initiative' });
         expect(payload.lore.title).toBe('Initiative');
         expect(payload.lore.source).toBe('rulebook');
         // rulebook-initiative (pos 142) and rulebook-initiative-2 (pos 143)
-        // collide after slugification; the shared index is last-wins.
+        // collide after slugification; the shared index is last-wins, and
+        // alternates surfaces the other matching section.
         expect(payload.lore.slug).toBe('rulebook-initiative-2');
+        expect(payload.alternates.map((a: any) => a.slug)).toEqual(['rulebook-initiative']);
+    });
+
+    it('expands empty heading stubs with childSections and surfaces relatedSections on query fallbacks', async () => {
+        const skillsStub = await call({ action: 'get_rule', query: 'Skills' });
+        expect(skillsStub.lore.body).toBe('');
+        expect(skillsStub.childSections.length).toBeGreaterThan(0);
+
+        const skillCheck = await call({ action: 'get_rule', query: 'skill check' });
+        expect(skillCheck.success).toBe(true);
+        expect(skillCheck.lore.source).toBe('rulebook');
+        expect(skillCheck.relatedSections.length).toBeGreaterThan(0);
+
+        const grappling = await call({ action: 'get_rule', query: 'how does grappling work' });
+        expect(grappling.success).toBe(true);
+        expect(grappling.lore.slug).toBe('rulebook-actions-in-combat');
     });
 
     it('excludes setting lore and points at get_lore', async () => {

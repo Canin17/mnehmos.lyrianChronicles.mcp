@@ -4,6 +4,7 @@
  * the committed config/lyrian-v0.13.3-runtime.json catalog.
  */
 import {
+    findAllLyrianLore,
     findLyrianAbility,
     findLyrianAncestry,
     findLyrianBreakthrough,
@@ -158,6 +159,75 @@ describe('searchLyrianCatalog', () => {
         expect(artifice.length).toBeGreaterThan(0);
         expect(artifice.every((r) => r.collection !== 'items' || r.type === 'Artifice')).toBe(true);
         expect(searchLyrianCatalog('refractor', { itemType: 'Alchemy' })).toHaveLength(0);
+    });
+
+    it('finds multi-word rulebook phrases in body text (regression for space-stripped search)', () => {
+        expect(searchLyrianCatalog('skill check', { types: ['lore'], source: 'rulebook' }).length).toBeGreaterThanOrEqual(5);
+        expect(searchLyrianCatalog('line of sight', { types: ['lore'], source: 'rulebook' }).map((r) => r.slug))
+            .toEqual(expect.arrayContaining(['rulebook-abilities', 'rulebook-cover']));
+        expect(searchLyrianCatalog('action points', { types: ['lore'], source: 'rulebook' })[0].slug)
+            .toBe('rulebook-ap-and-rp');
+        expect(searchLyrianCatalog('damage reduction', { types: ['lore'], source: 'rulebook' }).map((r) => r.slug))
+            .toEqual(expect.arrayContaining(['rulebook-resolving-the-attack', 'rulebook-true-damage']));
+        const hpSlugs = searchLyrianCatalog('hit points', { types: ['lore'], source: 'rulebook' }).map((r) => r.slug);
+        expect(hpSlugs).toEqual(expect.arrayContaining([
+            'rulebook-downed',
+            'rulebook-resolving-the-attack',
+            'rulebook-temporary-hp',
+        ]));
+    });
+
+    it('handles natural-language stop words and inflection stems', () => {
+        const stealth = searchLyrianCatalog('how does stealth work', { types: ['lore'], source: 'rulebook' });
+        expect(stealth[0].slug).toBe('rulebook-stealth');
+        const grapple = searchLyrianCatalog('how does grappling work', { types: ['lore'], source: 'rulebook' });
+        expect(grapple[0].slug).toBe('rulebook-actions-in-combat');
+    });
+
+    it('avoids cross-word false positives on single words and searches keyAbility benefits + ability keywords', () => {
+        const dash = searchLyrianCatalog('dash', { types: ['trueAbilities'], limit: 5 });
+        expect(dash[0].slug).toBe('start-dash');
+        expect(dash.some((r) => r.slug === 'kibaku-fuda-shuriken')).toBe(false);
+
+        const lightArmor = searchLyrianCatalog('proficiency in light armor', { types: ['keyAbilities'] });
+        expect(lightArmor.length).toBeGreaterThan(0);
+        expect(lightArmor[0].snippet).toMatch(/light armor/i);
+
+        const fireSpell = searchLyrianCatalog('fire spell', { types: ['trueAbilities'], limit: 5 });
+        expect(fireSpell.length).toBeGreaterThan(0);
+        expect(fireSpell[0].keywords).toBeDefined();
+    });
+
+    it('filters by source, keyword (parameter-aware), flags, and includeSnippets', () => {
+        const burning = searchLyrianCatalog('', {
+            types: ['trueAbilities'],
+            keyword: 'burning',
+            limit: 100,
+        });
+        expect(burning.length).toBeGreaterThan(0);
+        expect(burning.every((r) => r.keywords?.some((k) => k.startsWith('burning')))).toBe(true);
+
+        const reactions = searchLyrianCatalog('', {
+            types: ['trueAbilities'],
+            flags: ['isReaction'],
+            includeSnippets: false,
+            limit: 10,
+        });
+        expect(reactions.length).toBeGreaterThan(0);
+        expect(reactions.every((r) => r.snippet === undefined)).toBe(true);
+
+        const deitiesOnly = searchLyrianCatalog('', { types: ['lore'], source: 'deities', limit: 20 });
+        expect(deitiesOnly).toHaveLength(9);
+        expect(deitiesOnly.every((r) => r.source === 'deities')).toBe(true);
+    });
+
+    it('returns all duplicate lore entries via findAllLyrianLore', () => {
+        expect(findAllLyrianLore('Initiative').map((l) => l.slug).sort())
+            .toEqual(['rulebook-initiative', 'rulebook-initiative-2']);
+        expect(findAllLyrianLore('Axias').map((l) => l.source).sort())
+            .toEqual(['cultures', 'regions', 'settings-guide']);
+        expect(findAllLyrianLore('rulebook-initiative').map((l) => l.slug))
+            .toEqual(['rulebook-initiative']);
     });
 });
 

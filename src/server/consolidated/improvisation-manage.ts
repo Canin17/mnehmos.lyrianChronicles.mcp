@@ -192,7 +192,7 @@ const StuntSchema = z.object({
         .describe('Rounds the applied Lyrian condition lasts (omit for until-removed)'),
     savingThrowAbility: z.enum(['str', 'dex', 'con', 'int', 'wis', 'cha']).optional(),
     savingThrowDc: z.number().optional()
-        .describe('Legacy: 5e save DC. Lyrian path: the GM-declared Potency (default 11 + caster Focus)'),
+        .describe('GM-declared Potency (default 11 + caster Focus) for 2d10 + Toughness saves'),
     halfDamageOnSave: z.boolean().optional(),
     // P7.6 — Lyrian stunt knobs.
     situationalModifiers: z.number().optional()
@@ -1193,7 +1193,7 @@ STUNT (Rule of Cool):
 
 LYRIAN STUNTS (P7.6 — auto-routed when the actor carries a Lyrian sheet or the skill is a Lyrian skill):
 - Skill check: resolveSkillCheck — d20 + affiliated SubStat + Skill points + highest Expertise vs DC ("meets or exceeds"); Astra stage 3+ auto-fails Perception, stage 4+ Reason-affiliated skills; starvation -1/SubStat
-- Lyrian-only skills (riding, roguecraft, artifice, magic, ...) route here even for legacy actors; 5e-only skills (acrobatics, ...) error on the Lyrian path
+- Lyrian-only skills (riding, roguecraft, artifice, magic, ...) route through resolveSkillCheck
 - Saves: 2d10 + Toughness vs Potency (P7.3) — savingThrowDc is the GM-declared Potency, default 11 + caster Focus; halfDamageOnSave halves on a succeeded save
 - Damage types: Lyrian hierarchical types (physical/slashing/.../true) with immunity > resistance > vulnerability matching; true damage only stops at 'true'
 - Conditions: Lyrian catalog ids (bleeding, burning, toxic, ...) via applyCondition; applyConditionValue = X for parameterized conditions; applyConditionRounds = duration; mirrored onto the target sheet

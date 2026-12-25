@@ -1853,7 +1853,7 @@ export const SpawnManageTool = {
 🐉 LYRIAN CHRONICLES v0.13.3 (party-balance budgets, RB "Making Enemies"):
 - spawn_lyrian_enemy: Single Lyrian enemy scaled to party Spirit Core (full Lyrian sheet + derived stats)
 - spawn_lyrian_encounter: Lyrian encounter from LYRIAN_ENCOUNTER_PRESETS (Fort Caen: goblin_ambush, hobgoblin_patrol, hooge_farkers_lair) with budget validation
-- list_presets: List Lyrian encounter + enemy presets (plus legacy 5e counts)
+- list_presets: List Lyrian encounter + enemy presets
 - budget_check: Party-balance budget check — 1 PC = 1 Heroic = 4 Grunts; 1 Boss = 4 PCs
 - spawn_encounter routes Lyrian-only preset IDs automatically (or pass ruleset: 'lyrian')
 

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PubSub } from '../engine/pubsub.js';
-import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { McpServer, RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { getDomainServices } from './domain-services.js';
 import { getTenant, runInTenant, type TenantContext } from '../storage/tenant-context.js';
 import type { EventPollOptions, EventType, SourceType } from '../storage/repos/event-inbox.repo.js';
@@ -152,14 +152,22 @@ function sameTenant(a: TenantContext | undefined, b: TenantContext | undefined):
     return a.accountId === b.accountId && a.campaignId === b.campaignId;
 }
 
-export function registerEventTools(server: McpServer, pubsub: PubSub, options: EventToolOptions = {}) {
+export interface RegisteredEventTool {
+    name: string;
+    description: string;
+    schema: z.ZodTypeAny;
+    handler: (args: unknown) => Promise<any>;
+    registered: RegisteredTool;
+}
+
+export function registerEventTools(
+    server: McpServer,
+    pubsub: PubSub,
+    options: EventToolOptions = {}
+): Record<string, RegisteredEventTool> {
     const liveNotifications = options.liveNotifications ?? true;
 
-    server.tool(
-        EventTools.SUBSCRIBE.name,
-        EventTools.SUBSCRIBE.description,
-        EventTools.SUBSCRIBE.inputSchema.extend({ sessionId: z.string().optional() }).shape,
-        withSession(EventTools.SUBSCRIBE.inputSchema, async (args, ctx) => {
+    const subscribeHandler = withSession(EventTools.SUBSCRIBE.inputSchema, async (args, ctx) => {
             const { sessionId } = ctx;
 
             if (!liveNotifications) {
@@ -218,30 +226,63 @@ export function registerEventTools(server: McpServer, pubsub: PubSub, options: E
                     text: `Subscribed to topics: ${args.topics.join(', ')}`
                 }]
             };
-        })
+        });
+
+    const subscribeRegistered = server.tool(
+        EventTools.SUBSCRIBE.name,
+        EventTools.SUBSCRIBE.description,
+        EventTools.SUBSCRIBE.inputSchema.extend({ sessionId: z.string().optional() }).shape,
+        subscribeHandler
     );
 
     // Add unsubscribe tool
     const unsubscribeSchema = z.object({});
-    server.tool(
-        'unsubscribe_from_events',
-        'Unsubscribe from all event topics',
-        unsubscribeSchema.extend({ sessionId: z.string().optional() }).shape,
-        withSession(unsubscribeSchema, async (_args, ctx) => {
+    const unsubscribeHandler = withSession(unsubscribeSchema, async (_args, ctx) => {
             const { sessionId } = ctx;
             const subs = activeSubscriptions.get(sessionId) || [];
             subs.forEach(unsub => unsub());
             activeSubscriptions.delete(sessionId);
             return { content: [{ type: 'text', text: 'Unsubscribed from all topics' }] };
-        })
+        });
+
+    const unsubscribeRegistered = server.tool(
+        'unsubscribe_from_events',
+        'Unsubscribe from all event topics',
+        unsubscribeSchema.extend({ sessionId: z.string().optional() }).shape,
+        unsubscribeHandler
     );
 
-    server.tool(
+    // poll_events writes (consume=true), so it takes the same per-connection
+    // lock as every other tool rather than writing into someone's open unit.
+    const pollHandler = serializedHandler(atomicHandler(withSession(EventTools.POLL.inputSchema, handlePollEvents)));
+    const pollRegistered = server.tool(
         EventTools.POLL.name,
         EventTools.POLL.description,
         EventTools.POLL.inputSchema.extend({ sessionId: z.string().optional() }).shape,
-        // poll_events writes (consume=true), so it takes the same per-connection
-        // lock as every other tool rather than writing into someone's open unit.
-        serializedHandler(atomicHandler(withSession(EventTools.POLL.inputSchema, handlePollEvents)))
+        pollHandler
     );
+
+    return {
+        [EventTools.SUBSCRIBE.name]: {
+            name: EventTools.SUBSCRIBE.name,
+            description: EventTools.SUBSCRIBE.description,
+            schema: EventTools.SUBSCRIBE.inputSchema,
+            handler: subscribeHandler,
+            registered: subscribeRegistered,
+        },
+        unsubscribe_from_events: {
+            name: 'unsubscribe_from_events',
+            description: 'Unsubscribe from all event topics',
+            schema: unsubscribeSchema,
+            handler: unsubscribeHandler,
+            registered: unsubscribeRegistered,
+        },
+        [EventTools.POLL.name]: {
+            name: EventTools.POLL.name,
+            description: EventTools.POLL.description,
+            schema: EventTools.POLL.inputSchema,
+            handler: pollHandler,
+            registered: pollRegistered,
+        },
+    };
 }

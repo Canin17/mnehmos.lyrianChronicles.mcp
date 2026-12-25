@@ -457,7 +457,7 @@ const router = createActionRouter({
 
 export const AuraManageTool = {
     name: 'aura_manage',
-    description: `Manage area-effect auras (Lyrian Chronicles v0.13.3 — Domain areas & Songs via kind, P7.4; legacy 5e spell auras such as Spirit Guardians).
+    description: `Manage area-effect auras (Lyrian Chronicles v0.13.3 — Domain areas & Songs via kind).
 Actions: create, list, get_affecting, process, remove, remove_by_owner, expire
 Aliases: new→create, active→list, affecting→get_affecting, trigger→process, end→remove
 
@@ -483,7 +483,7 @@ WORKFLOW:
   (location key, default: the owner id). The replaced auras are reported.
 - kind: "song" — "A character can only have 1 Song active at the same time."
   A new Song REPLACES the owner's previous Song aura.
-- Default kind "aura" — no exclusivity (legacy behaviour).`,
+- Default kind "aura" — no exclusivity.`,
     actionSchemas: router.actionSchemas,
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),

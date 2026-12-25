@@ -2600,6 +2600,42 @@ const CreationStartSchema = z.object({
         .describe('Optional Discord display name of the player creating this character'),
 });
 
+const CreationClassPlanEntrySchema = z.object({
+    class: z.string().min(1).describe('Class slug or name (e.g. "fighter", "rogue", "ranger")'),
+    level: z.number().int().min(0).max(7).describe('Target internal level 0-7 (0 = Key Abilities only, 2 = +5 skills, 4 = +1 Heart Sub Stat, 6 = +1 Soul Main Stat, 7 = Mastered)'),
+});
+
+const PlannerRaceSpecSchema = z.object({
+    primaryRace: z.string().optional(),
+    ancestry: z.string().optional(),
+    subrace: z.string().optional(),
+    hybridType: z.enum(['faerie-chimera', 'human-chimera']).optional(),
+    demonHouse: z.string().optional(),
+    demonHouse2: z.string().optional(),
+    label: z.string().optional(),
+});
+
+const PlannerConstraintsSchema = z.object({
+    preferDepth: z.enum(['specialist', 'balanced', 'splash', 'any']).optional(),
+    mustIncludeClasses: z.array(z.string()).optional(),
+    excludeClasses: z.array(z.string()).optional(),
+    mustIncludeKeywords: z.array(z.string()).optional(),
+    excludeRaces: z.array(z.string()).optional(),
+    requireReaction: z.boolean().optional(),
+    spareIpFor: z.enum(['job', 'train', 'any']).optional(),
+    includeBreakthroughPlan: z.boolean().optional(),
+    includeDerivedStatsPreview: z.boolean().optional(),
+    includeEquipmentPreview: z.boolean().optional(),
+    includeSkillsPlan: z.boolean().optional(),
+    includeChoicesPlan: z.boolean().optional(),
+    maxCandidates: z.number().int().min(1).max(6).optional(),
+});
+
+const PlannerBuildComparisonEntrySchema = z.object({
+    label: z.string().optional(),
+    classes: z.array(CreationClassPlanEntrySchema).min(1).max(6),
+});
+
 const CreationStatusSchema = z.object({
     action: z.literal('creation_status'),
     draftId: z.string().optional()
@@ -2611,13 +2647,41 @@ const CreationStatusSchema = z.object({
     limit: z.number().int().min(1).max(60).optional()
         .describe('Max options to return when browsing the current step (default 25, max 60)'),
     targetClass: z.string().optional()
-        .describe('READ-ONLY build planner: analyze ANY Tier 1/2/3 class (e.g. "chronomancer", "guardian") — shows whether it is reachable at creation (e.g. Master Tier 1 [800 EXP, 1 IP] + Unlock Tier 2 [200 EXP, 1 IP] = 1,000 EXP, 2 IP), exact prerequisites, Spirit Core, and resolved abilities'),
+        .describe('READ-ONLY build planner: analyze ANY Tier 1/2/3 class (e.g. "chronomancer", "guardian") — shows reachability, exact prerequisites, Spirit Core, resolved abilities, and a BFS multi-stage campaign roadmap'),
+    planClasses: z.array(CreationClassPlanEntrySchema).max(6).optional()
+        .describe('READ-ONLY build planner: simulate a custom multi-class / Tier-1 splash split (e.g. [{class:"fighter",level:2},{class:"rogue",level:2},{class:"ranger",level:3}]) — computes exact net EXP after duplicate refunds & free grants, IP used/left, Spirit Core, bonus skill points, Heart/Soul picks, unlocked abilities, action economy, proficiency overlaps, and Step 4 apply calls (pass detail:"full" for full stats/BT/choices/skills/gear preview)'),
     buildGoal: z.string().optional()
-        .describe('READ-ONLY build planner: get matching Tier 1 classes, creation-reachable Tier 2 paths (800 + 200 = 1,000 EXP), synergistic breakthroughs, and stat priorities for a player concept/role (e.g. "tank", "healer", "lightning", "stealth", "archer")'),
+        .describe('READ-ONLY build planner: ability-first theme/concept discovery (reverse-bubbles abilities, keywords, flags, classes, breakthroughs, races, T1 split ideas, T2/T3 paths, and whyMatched evidence) for ANY concept (e.g. "intimidating grappling cook", "reaction lightning duelist", "tank")'),
+    generateBuilds: z.boolean().optional()
+        .describe('READ-ONLY planner v2: when used with buildGoal, generates diverse legal candidate builds across 6 templates (+ Free-Grant Boosted) with action economy, proficiencies, stats/derived preview, BT bundle, choices, skills/expertises, and Burden-aware gear loadout'),
+    compareBuilds: z.array(PlannerBuildComparisonEntrySchema).max(4).optional()
+        .describe('READ-ONLY planner v2: compare 2-4 custom builds side-by-side (EXP, IP, Spirit Core, skills, abilities, action economy, warnings, overlaps)'),
+    compareRaces: z.array(PlannerRaceSpecSchema).max(4).optional()
+        .describe('READ-ONLY planner v2: compare 2-4 races/subraces/hybrids/Demon houses side-by-side on the same planClasses build'),
+    recommendRaces: z.boolean().optional()
+        .describe('READ-ONLY planner v2: score and rank races, ancestries, Demon houses, and hybrids for the buildGoal and/or planClasses'),
+    style: z.enum(['thematic', 'balanced', 'optimized']).optional()
+        .describe('READ-ONLY planner v2: candidate ranking bias (default "balanced")'),
+    detail: z.enum(['summary', 'full']).optional()
+        .describe('READ-ONLY planner v2: "summary" (default compact) or "full" (attaches stats/BT/choices/skills/gear plans to every candidate and planClasses)'),
+    constraints: PlannerConstraintsSchema.optional()
+        .describe('READ-ONLY planner v2: optional build constraints and sub-plan toggles'),
     inspectClass: z.string().optional()
         .describe('READ-ONLY inspector: full resolved Key Abilities, 7-step ladder (ability names, costs, descriptions, Heart/Soul picks), cost to master, and Tier 2 unlocks for a class'),
     inspectBreakthrough: z.string().optional()
         .describe('READ-ONLY inspector: full description, cost, eligibility, and linked ability for a breakthrough'),
+    primaryRace: z.string().optional()
+        .describe('READ-ONLY planner override: simulate a primary race (human | demon | chimera | fae | youkai) without mutating the draft (auto-inferred if ancestry/subrace is provided)'),
+    ancestry: z.string().optional()
+        .describe('READ-ONLY planner override: simulate a subrace/ancestry (e.g. "selkie", "pigfolk", "sheepfolk", "raijin") or Demon Clan without mutating the draft — applies free class grants & unlock discounts'),
+    subrace: z.string().optional()
+        .describe('Alias of ancestry for read-only planner simulation'),
+    hybridType: z.enum(['faerie-chimera', 'human-chimera']).optional()
+        .describe('READ-ONLY planner override: simulate a hybrid race (auto-locks 200-EXP BT; human-chimera forfeits +100 Human bonus EXP)'),
+    demonHouse: z.string().optional()
+        .describe('READ-ONLY planner override: simulate a Demon House (wi | lir | d | ar | lu | ni | un | vi) — applies free house class grants'),
+    demonHouse2: z.string().optional()
+        .describe('READ-ONLY planner override: simulate a 2nd Demon House (auto-locks 100-EXP Mixed House BT)'),
 });
 
 const CreationStepSchema = z.object({
@@ -2796,9 +2860,23 @@ async function handleCreationStatus(args: z.infer<typeof CreationStatusSchema>):
         category: args.filterCategory,
         limit: args.limit,
         targetClass: args.targetClass,
+        planClasses: args.planClasses,
         buildGoal: args.buildGoal,
+        generateBuilds: args.generateBuilds,
+        compareBuilds: args.compareBuilds,
+        compareRaces: args.compareRaces,
+        recommendRaces: args.recommendRaces,
+        style: args.style,
+        detail: args.detail,
+        constraints: args.constraints,
         inspectClass: args.inspectClass,
         inspectBreakthrough: args.inspectBreakthrough,
+        primaryRace: args.primaryRace,
+        ancestry: args.ancestry,
+        subrace: args.subrace,
+        hybridType: args.hybridType,
+        demonHouse: args.demonHouse,
+        demonHouse2: args.demonHouse2,
     });
 }
 
@@ -3070,7 +3148,7 @@ const definitions: Record<CharacterAction, ActionDefinition> = {
         schema: CreationStatusSchema,
         handler: handleCreationStatus,
         aliases: ['get_creation_draft', 'creation_draft', 'list_creation_drafts'],
-        description: 'Inspect an active character creation draft (with step guide, live budgets & Spirit Core breakdown, current-step browsing via query/filterCategory/limit, AND read-only build planner/inspector via targetClass, buildGoal, inspectClass, inspectBreakthrough), or list all active drafts when draftId is omitted. READ-ONLY.'
+        description: 'Inspect an active character creation draft (with step guide, live budgets & Spirit Core breakdown, current-step browsing via query/filterCategory/limit, AND read-only build planner/inspector via targetClass, planClasses, buildGoal, inspectClass, inspectBreakthrough), or list all active drafts when draftId is omitted. READ-ONLY.'
     },
     creation_step: {
         schema: CreationStepSchema,
@@ -3141,7 +3219,7 @@ Use the **Progressive Lyrian Chronicles v0.13.3 Character Builder** (ground trut
 1. create - Define character with class/race/stats (legacy path; pass mainStats for Lyrian creation)
 2. options - Read Lyrian v0.13.3 creation options: primary races, ancestries, tier-1 classes, breakthroughs, keywords, weapon groups, armor types
 3. get/update - View or modify properties
-4. add_xp/level_up - Advance character progression (Lyrian characters: EXP gain with the 9999 Spirit Core cap — no character level, class tier/internal levels are per-class; legacy 5e characters: XP-table leveling)
+4. add_xp/level_up - Advance character progression (Lyrian: EXP + Spirit Core cap at 9999; no character level — class tiers and internal levels are per-class)
 
 ⚔️ FOR COMBAT:
 - Characters need HP, AP/RP, Evasion/Guard, and stats for combat participation
@@ -3152,20 +3230,13 @@ Use the **Progressive Lyrian Chronicles v0.13.3 Character Builder** (ground trut
 - clear_token - Clear the token visual fields (all three by default, or specific fields via \`fields\`) on the character AND the matching active encounter tokens. Aliases: delete_token, remove_token.
 
 📦 EQUIPMENT NOTE:
-- Starting-equipment auto-provisioning was removed with the SRD class data (P12.4)
 - For items, create with item_manage first, then use inventory_manage
 
-✨ SPELLCASTING (legacy 5e):
-- cantripsKnown, knownSpells, and preparedSpells are durable character fields.
-- Bard, Ranger, Sorcerer, and Warlock cast leveled spells from knownSpells; daily preparation is not used.
-- Cleric, Druid, and Paladin cast leveled spells from preparedSpells.
-- Wizards keep leveled spells in knownSpells as their spellbook and cast only preparedSpells.
-- Spell casting validates the saved choices and consumes the authoritative persisted slots (auto slot progression was removed with the SRD class data, P12.4).
-- Use character_manage.update to change a character's durable spell choices. Do not invent spell names, slots, or class progression.
-- Lyrian casters: no spell slots or class lists — Mana powers True Abilities (combat_action use_ability / cast_spell); Talismans replace spell scrolls (P7.5).
+✨ ABILITIES / MANA:
+- Lyrian casters have no spell slots or class lists — Mana powers True Abilities (combat_action use_ability / cast_spell); Talismans replace spell scrolls.
 
 🧬 LYRIAN CREATION (v0.13.3 — 6 steps):
-- Pass mainStats/subStats to run the Lyrian creation flow instead of the legacy 5e path
+- Pass mainStats/subStats to run the Lyrian creation flow
   (phases tagged with the rulebook "Character Creation" step each implements):
   1. [RB step 1] primaryRace (human|demon|chimera|fae|youkai) + optional ancestry/subrace — catalog-validated;
      Demon clans (Aerial Mages / Magical Artillery / Saboteurs) are sub-races — the canonical slug persists
@@ -3267,8 +3338,7 @@ Use the **Progressive Lyrian Chronicles v0.13.3 Character Builder** (ground trut
   cannot be spent past 9999 exp." Helpers above 10000 Spirit Core are prohibited
   (helperSpiritCores). Completion releases all stored EXP into EXP, unlocks spending past
   9999, and removes the main-skill cap (Skybound tier).
-- level_up/get_progression remain the legacy 5e XP-table actions (average d8 HP rule since P12.4);
-  Lyrian characters have NO character level — they progress through EXP + Spirit Core spending,
+- Lyrian characters have NO character level — they progress through EXP + Spirit Core spending,
   and class progression is per-class (tier 1–3 unlock gate + internal class levels 0–7).
 
 🧬 LYRIAN SKILLS & ELEMENTAL MASTERY (v0.13.3):
@@ -3313,13 +3383,13 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         hp: z.number().int().optional(),
         maxHp: z.number().int().optional(),
         ac: z.number().int().optional(),
-        level: z.number().int().min(1).max(20).optional().describe('Character level 1–20 (legacy 5e only — Lyrian characters have no character level; class tier/internal levels are per-class)'),
+        level: z.number().int().min(1).max(20).optional().describe('Optional numeric level 1–20 (Lyrian uses EXP/Spirit Core and per-class tier 1–3 / internal level 0–7)'),
         characterType: CharacterTypeSchema.optional(),
         factionId: z.string().optional(),
         behavior: z.string().optional(),
-        cantripsKnown: z.array(z.string()).optional().describe('Persisted cantrips the character knows (legacy 5e field)'),
-        knownSpells: z.array(z.string()).optional().describe('Persisted known spells (legacy 5e field); for Wizards this is the spellbook'),
-        preparedSpells: z.array(z.string()).optional().describe('Persisted leveled spells currently prepared (legacy 5e field)'),
+        cantripsKnown: z.array(z.string()).optional().describe('Persisted cantrips list'),
+        knownSpells: z.array(z.string()).optional().describe('Persisted known spells list'),
+        preparedSpells: z.array(z.string()).optional().describe('Persisted prepared spells list'),
         skillProficiencies: z.array(SkillProficiencySchema).optional(),
         saveProficiencies: z.array(SaveProficiencySchema).optional(),
         expertise: z.array(z.string()).optional(),
@@ -3412,7 +3482,9 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
             .describe('Preset character name for the Discord creation wizard (discord_wizard action)'),
         // Portable export/import action fields — declared here too for the
         // same withSession stripping reason as the fields above.
-        snapshot: PortableCharacterSnapshotSchema.optional()
+        // Keep the top-level MCP wire schema shallow; handleImportCharacter
+        // validates the full PortableCharacterSnapshotSchema via the router.
+        snapshot: z.record(z.string(), z.unknown()).optional()
             .describe('Portable character snapshot (import_character action; export_character output, version 1)'),
         conflictPolicy: z.enum(['new_id', 'error']).optional()
             .describe("ID collision policy for import_character (default 'new_id': mint a fresh UUID on collision)"),
@@ -3487,7 +3559,15 @@ Aliases: new/add/spawn->create, fetch/find->get, modify/edit->update, unlock->un
         filterCategory: z.string().optional(),
         limit: z.number().int().min(1).max(60).optional(),
         targetClass: z.string().optional(),
+        planClasses: z.array(CreationClassPlanEntrySchema).max(6).optional(),
         buildGoal: z.string().optional(),
+        generateBuilds: z.boolean().optional(),
+        compareBuilds: z.array(PlannerBuildComparisonEntrySchema).max(4).optional(),
+        compareRaces: z.array(PlannerRaceSpecSchema).max(4).optional(),
+        recommendRaces: z.boolean().optional(),
+        style: z.enum(['thematic', 'balanced', 'optimized']).optional(),
+        detail: z.enum(['summary', 'full']).optional(),
+        constraints: PlannerConstraintsSchema.optional(),
         inspectClass: z.string().optional(),
         inspectBreakthrough: z.string().optional(),
         category: OptionCategorySchema.optional(),

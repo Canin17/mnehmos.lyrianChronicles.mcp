@@ -844,6 +844,281 @@ describe('Progressive Lyrian Character Creation (character_manage)', () => {
             expect(btInspect.cost).toBe(300);
             expect(btInspect.buyingNote).toContain('Step 4');
         });
+
+        it('creation_status planClasses simulates multi-class Tier 1 splits without mutating the draft', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+
+            // 1. Feasible 3-class Tier-1 splash: Fighter L2 (300) + Rogue L2 (300) + Ranger L3 (400) = 1,000 EXP, 3 IP
+            const tri = await call({
+                action: 'creation_status',
+                draftId,
+                planClasses: [
+                    { class: 'fighter', level: 2 },
+                    { class: 'rogue', level: 2 },
+                    { class: 'ranger', level: 3 },
+                ],
+                buildGoal: 'stealth',
+            });
+            expect(tri.isError).toBeFalsy();
+            expect(tri.data.step).toBe('race'); // Strictly read-only
+
+            const split = tri.data.buildPlanner.classSplitPlan;
+            expect(split.feasible).toBe(true);
+            expect(split.summary.totalExpNet).toBe(1000);
+            expect(split.summary.ipUsed).toBe(3);
+            expect(split.summary.ipRemaining).toBe(0);
+            expect(split.summary.bonusSkillPointsFromClasses).toBe(15);
+            expect(split.summary.heartBonusesCount).toBe(0);
+            expect(split.summary.soulBonusesCount).toBe(0);
+            expect(split.classes).toHaveLength(3);
+            expect(split.howToApply).toEqual([
+                { action: 'creation_step', step: 'classes', unlockClass: 'fighter', targetLevel: 2 },
+                { action: 'creation_step', step: 'classes', unlockClass: 'rogue', targetLevel: 2 },
+                { action: 'creation_step', step: 'classes', unlockClass: 'ranger', targetLevel: 3 },
+            ]);
+
+            // buildGoal now includes concrete Tier-1 split ideas
+            const goalIdeas = tri.data.buildPlanner.goalRecommendations.tier1SplitIdeas;
+            expect(goalIdeas.length).toBeGreaterThanOrEqual(3);
+            expect(goalIdeas.some((g: any) => g.classes.length === 3)).toBe(true);
+
+            // 2. Balanced 2-class Tier-1 split: Fighter L4 (500) + Rogue L4 (500) = 1,000 EXP, 2 IP (1 spare IP)
+            const dual = await call({
+                action: 'creation_status',
+                draftId,
+                planClasses: [
+                    { class: 'fighter', level: 4 },
+                    { class: 'rogue', level: 4 },
+                ],
+            });
+            const dualPlan = dual.data.buildPlanner.classSplitPlan;
+            expect(dualPlan.feasible).toBe(true);
+            expect(dualPlan.summary.ipRemaining).toBe(1);
+            expect(dualPlan.summary.bonusSkillPointsFromClasses).toBe(10);
+            expect(dualPlan.summary.heartBonusesCount).toBe(2);
+            expect(dualPlan.summary.spareIpOptions).toContain('300 Clim');
+
+            // 3. Over-EXP and over-IP detection
+            const overBudget = await call({
+                action: 'creation_status',
+                draftId,
+                planClasses: [
+                    { class: 'fighter', level: 5 },
+                    { class: 'rogue', level: 5 },
+                    { class: 'ranger', level: 2 },
+                ],
+            });
+            expect(overBudget.data.buildPlanner.classSplitPlan.feasible).toBe(false);
+            expect(overBudget.data.buildPlanner.classSplitPlan.summary.overExpBy).toBe(500);
+
+            const overIp = await call({
+                action: 'creation_status',
+                draftId,
+                planClasses: [
+                    { class: 'fighter', level: 0 },
+                    { class: 'rogue', level: 0 },
+                    { class: 'ranger', level: 0 },
+                    { class: 'acolyte', level: 0 },
+                ],
+            });
+            expect(overIp.data.buildPlanner.classSplitPlan.feasible).toBe(false);
+            expect(overIp.data.buildPlanner.classSplitPlan.summary.overIpBy).toBe(1);
+        });
+
+        it('creation_status planner accounts for simulated race, ancestry/subrace, hybrids, and Demon houses', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+
+            // 1. Human gets +100 Bonus EXP -> 1,100 EXP budget fits Fighter L5 + Rogue L4 (1,100 EXP, 2 IP)
+            const human = await call({
+                action: 'creation_status',
+                draftId,
+                primaryRace: 'human',
+                planClasses: [
+                    { class: 'fighter', level: 5 },
+                    { class: 'rogue', level: 4 },
+                ],
+            });
+            expect(human.data.step).toBe('race'); // Still read-only
+            expect(human.data.buildPlanner.raceContext.classExpBudget).toBe(1100);
+            expect(human.data.buildPlanner.classSplitPlan.feasible).toBe(true);
+            expect(human.data.buildPlanner.classSplitPlan.summary.totalExpNet).toBe(1100);
+            expect(human.data.buildPlanner.classSplitPlan.summary.expRemaining).toBe(0);
+
+            // 2. Selkie (auto-inferred primaryRace = fae) gets FREE Hydromancer L1 (0 EXP, 0 IP, 0 SC)
+            const selkie = await call({
+                action: 'creation_status',
+                ancestry: 'selkie',
+                planClasses: [
+                    { class: 'hydromancer', level: 3 }, // Only L2 + L3 cost EXP (200 EXP, 0 IP)
+                    { class: 'mage', level: 3 },        // 400 EXP, 1 IP
+                    { class: 'rogue', level: 3 },       // 400 EXP, 1 IP
+                ],
+                buildGoal: 'water mage',
+            });
+            expect(selkie.data.buildPlanner.raceContext.primaryRaceSlug).toBe('fae');
+            expect(selkie.data.buildPlanner.raceContext.freeClassGrants[0]).toMatchObject({
+                classSlug: 'hydromancer',
+                freeTargetLevel: 1,
+                expSaved: 300,
+                ipSaved: 1,
+            });
+            const selkiePlan = selkie.data.buildPlanner.classSplitPlan;
+            expect(selkiePlan.feasible).toBe(true);
+            expect(selkiePlan.summary.totalExpNet).toBe(1000);
+            expect(selkiePlan.summary.ipUsed).toBe(2);
+            expect(selkiePlan.summary.ipRemaining).toBe(1);
+            expect(selkie.data.buildPlanner.goalRecommendations.tier1SplitIdeas[0].label).toContain('Free-Grant Splash');
+
+            // 3. Sheepfolk gets -100 EXP unlock discount & waived prereqs for Aetherie
+            const sheep = await call({
+                action: 'creation_status',
+                subrace: 'sheepfolk',
+                planClasses: [{ class: 'aetherie', level: 0 }],
+            });
+            expect(sheep.data.buildPlanner.raceContext.classUnlockDiscounts[0]).toMatchObject({
+                classSlug: 'aetherie',
+                expDiscount: 100,
+                waivesRequirements: true,
+            });
+            expect(sheep.data.buildPlanner.classSplitPlan.classes[0].unlockCostExp).toBe(100);
+
+            // 4. Demon Mixed House (wi + vi) stacks FREE Saboteur L0 + FREE Medic L0 and locks 100-EXP Mixed House BT
+            const demon = await call({
+                action: 'creation_status',
+                primaryRace: 'demon',
+                demonHouse: 'wi',
+                demonHouse2: 'vi',
+                planClasses: [{ class: 'fighter', level: 7 }],
+            });
+            expect(demon.data.buildPlanner.raceContext.freeClassGrants.map((g: any) => g.classSlug).sort()).toEqual([
+                'medic',
+                'saboteur',
+            ]);
+            expect(demon.data.buildPlanner.raceContext.breakthroughPoolRemaining).toBe(200);
+            expect(demon.data.buildPlanner.classSplitPlan.summary.ipUsed).toBe(1);
+            expect(demon.data.buildPlanner.classSplitPlan.summary.ipRemaining).toBe(2);
+
+            // 5. Human-Chimera forfeits +100 Bonus EXP and locks 200-EXP hybrid BT
+            const hybrid = await call({
+                action: 'creation_status',
+                hybridType: 'human-chimera',
+                ancestry: 'catfolk',
+                planClasses: [
+                    { class: 'fighter', level: 5 },
+                    { class: 'rogue', level: 4 },
+                ],
+            });
+            expect(hybrid.data.buildPlanner.raceContext.classExpBudget).toBe(1000);
+            expect(hybrid.data.buildPlanner.raceContext.breakthroughPoolRemaining).toBe(100);
+            expect(hybrid.data.buildPlanner.classSplitPlan.feasible).toBe(false);
+            expect(hybrid.data.buildPlanner.classSplitPlan.summary.overExpBy).toBe(100);
+        });
+
+        it('Planner v2: niche theme discovery, generateBuilds (with full sub-plans), compareBuilds, compareRaces, recommendRaces & Tier 3 BFS roadmap', async () => {
+            const { data: { draftId } } = await call({ action: 'creation_start' });
+
+            // 1. Niche theme discovery + generateBuilds (detail: 'full') + Selkie Free-Grant Boosted template
+            const fullPlan = await call({
+                action: 'creation_status',
+                draftId,
+                ancestry: 'selkie',
+                buildGoal: 'reaction lightning water mage',
+                generateBuilds: true,
+                recommendRaces: true,
+                style: 'balanced',
+                detail: 'full',
+                constraints: { maxCandidates: 5 },
+            });
+            expect(fullPlan.isError).toBeFalsy();
+            expect(fullPlan.data.step).toBe('race'); // Strictly read-only
+
+            const goal = fullPlan.data.buildPlanner.goalRecommendations;
+            expect(goal.detectedIntent.matchedFlags).toContain('reaction');
+            expect(goal.detectedIntent.matchedKeywords).toEqual(expect.arrayContaining(['water', 'lightning']));
+            expect(goal.tier1Candidates[0].whyMatched.length).toBeGreaterThan(0);
+            expect(goal.topMatchingAbilities.length).toBeGreaterThan(0);
+            expect(goal.raceRecommendations.length).toBeGreaterThan(0);
+
+            const generated = fullPlan.data.buildPlanner.generatedBuilds;
+            expect(generated.length).toBeGreaterThanOrEqual(3);
+            expect(generated.some((b: any) => b.archetype === 'Free-Grant Boosted')).toBe(true);
+            const top = generated[0];
+            expect(top.actionEconomy.counts.totalAbilities).toBeGreaterThan(0);
+            expect(top.proficiencies).toBeDefined();
+            expect(top.statsPlan.derivedPreview.maxHp).toBeGreaterThan(0);
+            expect(top.statsPlan.derivedPreview.maxMana).toBeGreaterThan(0);
+            expect(top.breakthroughPlan.poolRemainingAfterRecommended).toBeGreaterThanOrEqual(0);
+            expect(top.choicesPlan).toBeDefined();
+            expect(top.skillsPlan.totalSkillPoints).toBeGreaterThanOrEqual(10);
+            expect(top.skillsPlan.suggestedSkills.length).toBeGreaterThan(0);
+            expect(top.equipmentPlan.items.length).toBeGreaterThan(0);
+            expect(top.equipmentPlan.climRemaining).toBeGreaterThanOrEqual(0);
+
+            // 2. compareBuilds + compareRaces side-by-side
+            const compare = await call({
+                action: 'creation_status',
+                planClasses: [
+                    { class: 'fighter', level: 4 },
+                    { class: 'rogue', level: 4 },
+                ],
+                compareBuilds: [
+                    { label: 'Specialist', classes: [{ class: 'fighter', level: 7 }, { class: 'guardian', level: 0 }] },
+                    { label: 'Dual', classes: [{ class: 'fighter', level: 4 }, { class: 'rogue', level: 4 }] },
+                    { label: 'Splash', classes: [{ class: 'fighter', level: 3 }, { class: 'rogue', level: 2 }, { class: 'ranger', level: 2 }] },
+                ],
+                compareRaces: [
+                    { primaryRace: 'human', label: 'Human' },
+                    { ancestry: 'selkie', label: 'Selkie' },
+                    { primaryRace: 'demon', demonHouse: 'wi', label: 'Demon Wi' },
+                ],
+            });
+            const bc = compare.data.buildPlanner.buildComparison;
+            expect(bc).toHaveLength(3);
+            expect(bc[0].label).toBe('Specialist');
+            expect(bc[2].summary.bonusSkillPointsFromClasses).toBe(15);
+
+            const rc = compare.data.buildPlanner.raceComparison;
+            expect(rc).toHaveLength(3);
+            expect(rc.find((r: any) => r.label === 'Human').expBudget).toBe(1100);
+            expect(rc.find((r: any) => r.label === 'Selkie').freeGrants[0]).toContain('Hydromancer');
+            expect(rc.find((r: any) => r.label === 'Demon Wi').freeGrants[0]).toContain('Saboteur');
+
+            // 3. Niche concept ("intimidating grappling cook") finds relevant classes/abilities via reverse graph
+            const niche = await call({
+                action: 'creation_status',
+                buildGoal: 'intimidating grappling cook',
+            });
+            const nicheGoal = niche.data.buildPlanner.goalRecommendations;
+            expect(nicheGoal.tier1Candidates.some((c: any) => c.slug === 'culinarian')).toBe(true);
+            expect(nicheGoal.detectedIntent.matchedKeywords).toContain('grapple');
+
+            // 4. BFS multi-stage roadmap for a Tier 3 class
+            const t3Class = (await import('../../../src/content/lyrian-catalog.js')).getLyrianCatalog()
+                .classes.find((c) => c.tier === 3)!;
+            const roadmapRes = await call({
+                action: 'creation_status',
+                targetClass: t3Class.slug,
+            });
+            const roadmap = roadmapRes.data.buildPlanner.targetClassPlan.roadmap;
+            expect(roadmap.found).toBe(true);
+            expect(roadmap.targetClass.slug).toBe(t3Class.slug);
+            expect(Array.isArray(roadmap.milestones)).toBe(true);
+
+            // 5. Proficiency overlap & action economy check on planClasses
+            const overlap = await call({
+                action: 'creation_status',
+                planClasses: [
+                    { class: 'fighter', level: 4 },
+                    { class: 'acolyte', level: 4 },
+                ],
+                detail: 'full',
+            });
+            expect(overlap.data.buildPlanner.classSplitPlan.proficiencies.overlaps.some(
+                (o: any) => o.proficiency === 'Light Armor' || o.proficiency === 'Shields',
+            )).toBe(true);
+            expect(overlap.data.buildPlanner.classSplitPlan.statsPlan.derivedPreview).toBeDefined();
+            expect(overlap.data.buildPlanner.classSplitPlan.equipmentPlan.items.length).toBeGreaterThan(0);
+        });
     });
 
     // ═══════════════════════════════════════════════════════════════════════

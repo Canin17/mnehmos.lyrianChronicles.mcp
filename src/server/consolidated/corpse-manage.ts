@@ -47,7 +47,7 @@ const CreateSchema = z.object({
     characterName: z.string().describe('Name of the dead character'),
     characterType: z.enum(['pc', 'npc', 'enemy', 'neutral']).describe('Type of character'),
     creatureType: z.string().optional().describe('Creature type for loot table lookup'),
-    cr: z.number().optional().describe('Challenge rating for loot scaling (legacy 5e)'),
+    cr: z.number().optional().describe('Optional challenge rating for loot scaling'),
     worldId: z.string().optional(),
     regionId: z.string().optional(),
     encounterId: z.string().optional(),
@@ -95,7 +95,7 @@ const HarvestSchema = z.object({
     action: z.literal('harvest'),
     characterId: z.string().describe('Character doing the harvesting'),
     corpseId: z.string().describe('Corpse to harvest from'),
-    resourceType: z.string().optional().describe('Type of resource to harvest (legacy 5e path; Lyrian Gather Parts gathers ALL materials)'),
+    resourceType: z.string().optional().describe('Optional resource type filter (Lyrian Gather Parts gathers all materials)'),
     skillRoll: z.number().int().optional().describe('Result of skill check if required'),
     skillDC: z.number().int().optional().describe('DC of the skill check'),
     // P11.3 Lyrian Gather Parts — ignored by the legacy 5e path below.
@@ -152,7 +152,7 @@ const LootTableCreateSchema = z.object({
     crRange: z.object({
         min: z.number().min(0).default(0),
         max: z.number().min(0).default(30)
-    }).optional().describe('CR range for this table (legacy 5e Challenge Rating)'),
+    }).optional().describe('Optional CR range for this table'),
     guaranteedDrops: z.array(LootTableEntrySchema).default([]).describe('Items that always drop'),
     randomDrops: z.array(LootTableEntrySchema).default([]).describe('Items with chance to drop'),
     currencyRange: z.object({
@@ -169,7 +169,7 @@ const LootTableGetSchema = z.object({
     action: z.literal('loot_table_get'),
     id: z.string().optional().describe('Loot table ID'),
     creatureType: z.string().optional().describe('Creature type to search for'),
-    cr: z.number().optional().describe('CR for matching (legacy 5e Challenge Rating)')
+    cr: z.number().optional().describe('Optional CR for matching')
 });
 
 const LootTableListSchema = z.object({
@@ -685,7 +685,7 @@ export const CorpseManageTool = {
 - scavenge - Automatically find hidden loot + Clim on a corpse (no roll)
 - loot_currency - Take the corpse's Clim
 
-📋 LOOT TABLES (5e CR matching):
+📋 LOOT TABLES:
 - loot_table_create: Define drop tables for creature types
 - loot_table_roll: Generate random loot from table
 
@@ -703,7 +703,7 @@ Aliases: spawn→create, take→loot, skin/gather/gather_parts→harvest, search
         characterName: z.string().optional().describe('Character name (for create)'),
         characterType: z.enum(['pc', 'npc', 'enemy', 'neutral']).optional(),
         creatureType: z.string().optional().describe('Creature type'),
-        cr: z.number().optional().describe('Challenge rating (legacy 5e)'),
+        cr: z.number().optional().describe('Optional challenge rating'),
         worldId: z.string().optional(),
         regionId: z.string().optional(),
         encounterId: z.string().optional(),

@@ -36,11 +36,19 @@ import {
     findLyrianItem,
     findLyrianKeyword,
     findLyrianKeyAbility,
+    findAllLyrianLore,
     findLyrianLore,
     findLyrianPrimaryRace,
+    normalizedLookup,
     searchLyrianCatalog,
+    type LyrianSearchResult,
 } from '../../content/lyrian-catalog.js';
 import type { LyrianClass, LyrianLoreEntry } from '../../content/lyrian-catalog.schema.js';
+import {
+    SUPPLEMENT_KEYWORDS,
+    describeAbilityKeywords,
+    resolveLyrianKeyword,
+} from '../../engine/lyrian/keywords.js';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -56,6 +64,16 @@ const COLLECTION_NAMES = [
     'primaryRaces', 'ancestries', 'classes', 'keyAbilities', 'trueAbilities',
     'breakthroughs', 'keywords', 'items', 'weaponGroups', 'armorTypes', 'lore',
 ] as const;
+
+const ABILITY_FLAG_NAMES = [
+    'isRapid', 'isHalfRapid', 'isSecretArt', 'isEsotericArt', 'isMiracle',
+    'isSpell', 'isReaction', 'hasUpkeep', 'isStance', 'isSong', 'isTransformation',
+] as const;
+
+const LORE_SOURCES = ['settings-guide', 'rulebook', 'deities', 'cultures', 'regions'] as const;
+
+// Parameterized keyword query (e.g. "Burning 2", "Strafe X").
+const PARAMETERIZED_KEYWORD_RE = /^(.*?)\s+([0-9]+|[Xx])$/u;
 
 // get_lore covers setting lore; get_rule covers the rulebook. The lore
 // collection mixes both sources, so each action filters by `source`.
@@ -150,20 +168,118 @@ function resolveKeyAbilities(klass: LyrianClass) {
     });
 }
 
-function findScopedLore(
-    query: string,
-    sources: string[],
-): { entry?: LyrianLoreEntry; misplaced?: LyrianLoreEntry } {
-    const exact = findLyrianLore(query);
-    if (exact) {
-        return sources.includes(exact.source) ? { entry: exact } : { misplaced: exact };
+function loreSnippet(entry: LyrianLoreEntry, maxLen = 140): string | undefined {
+    const flat = entry.body.replace(/\s+/gu, ' ').trim();
+    if (!flat) return undefined;
+    if (flat.length <= maxLen) return flat;
+    const cut = flat.lastIndexOf(' ', maxLen);
+    return `${flat.slice(0, cut > 50 ? cut : maxLen).trim()}…`;
+}
+
+function summarizeLoreEntry(entry: LyrianLoreEntry) {
+    const summary: {
+        id: string;
+        slug: string;
+        title: string;
+        source: string;
+        section: string;
+        snippet?: string;
+        empty?: boolean;
+    } = {
+        id: entry.id,
+        slug: entry.slug,
+        title: entry.title,
+        source: entry.source,
+        section: entry.section,
+    };
+    const snippet = loreSnippet(entry);
+    if (snippet) summary.snippet = snippet;
+    else summary.empty = true;
+    return summary;
+}
+
+function childLoreSections(entry: LyrianLoreEntry) {
+    if (!entry.section) return [];
+    const prefix = `${entry.section} > `;
+    return getLyrianCatalog().lore
+        .filter((candidate) => candidate.source === entry.source
+            && candidate.slug !== entry.slug
+            && candidate.section.startsWith(prefix))
+        .slice(0, 25)
+        .map(summarizeLoreEntry);
+}
+
+interface ScopedLoreLookup {
+    entry?: LyrianLoreEntry;
+    alternates: LyrianLoreEntry[];
+    related: LyrianSearchResult[];
+    misplaced?: LyrianLoreEntry;
+}
+
+function findScopedLore(query: string, sources: string[]): ScopedLoreLookup {
+    const exactMatches = findAllLyrianLore(query);
+    if (exactMatches.length > 0) {
+        const inScope = exactMatches.filter((m) => sources.includes(m.source));
+        if (inScope.length > 0) {
+            // Preserve last-wins deterministic primary match (matches index.byName),
+            // while surfacing every other exact-title match as alternates.
+            const primary = inScope[inScope.length - 1];
+            const alternates = inScope.filter((m) => m.slug !== primary.slug);
+            return { entry: primary, alternates, related: [] };
+        }
+        return {
+            misplaced: exactMatches[exactMatches.length - 1],
+            alternates: [],
+            related: [],
+        };
     }
-    // Query-style fallback: scored search over lore, first in-scope hit wins.
-    for (const hit of searchLyrianCatalog(query, { types: ['lore'], limit: 25 })) {
-        const entry = findLyrianLore(hit.slug);
-        if (entry && sources.includes(entry.source)) return { entry };
+
+    // Query-style fallback: search inside the scoped sources so out-of-scope
+    // hits cannot crowd out relevant entries.
+    const hits = sources.length === 1
+        ? searchLyrianCatalog(query, { types: ['lore'], source: sources[0], limit: 10 })
+        : searchLyrianCatalog(query, { types: ['lore'], limit: 30 })
+            .filter((hit) => hit.source !== undefined && sources.includes(hit.source))
+            .slice(0, 10);
+
+    if (hits.length > 0) {
+        const primary = findLyrianLore(hits[0].slug);
+        if (primary && sources.includes(primary.source)) {
+            return { entry: primary, alternates: [], related: hits.slice(1, 6) };
+        }
     }
-    return {};
+    return { alternates: [], related: [] };
+}
+
+function searchSupplementKeywords(query: string): LyrianSearchResult[] {
+    const qNorm = normalizedLookup(query);
+    if (!qNorm) return [];
+    const qLower = query.trim().toLowerCase();
+    const tokens = qLower.replace(/[^a-z0-9]+/gu, ' ').trim().split(/\s+/u).filter(Boolean);
+    const out: LyrianSearchResult[] = [];
+    for (const [slug, def] of Object.entries(SUPPLEMENT_KEYWORDS)) {
+        const nameNorm = normalizedLookup(def.name);
+        const slugNorm = normalizedLookup(slug);
+        const hay = `${def.name} ${def.category} ${def.description}`.toLowerCase();
+        let score: number | undefined;
+        if (nameNorm === qNorm) score = 98;
+        else if (slugNorm === qNorm) score = 94;
+        else if (nameNorm.startsWith(qNorm)) score = 78;
+        else if (def.name.toLowerCase().includes(qLower)) score = 68;
+        else if (tokens.length > 0 && tokens.every((t) => hay.includes(t))) score = 42;
+        if (score === undefined) continue;
+        out.push({
+            collection: 'keywords',
+            id: slug,
+            slug,
+            name: def.name,
+            score,
+            category: def.category,
+            snippet: def.description,
+            isSupplement: true,
+        });
+    }
+    return out;
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -172,15 +288,30 @@ function findScopedLore(
 
 const SearchSchema = z.object({
     action: z.literal('search'),
-    query: z.string().min(1).describe('Search text (name, slug, UUID, or description fragment)'),
+    query: z.string().describe('Search text (name, slug, UUID, phrase, or natural-language question; empty string allowed when browsing with filters)'),
     types: z.array(z.enum(COLLECTION_NAMES)).optional()
-        .describe('Restrict to these collections (e.g. ["classes", "items"])'),
+        .describe('Restrict to these collections (e.g. ["classes", "items", "lore"])'),
     limit: z.number().int().min(1).max(100).optional()
         .describe('Maximum results (default 20, clamped to 1-100)'),
     tier: z.number().int().min(1).max(3).optional()
         .describe('Keep only classes of this tier when searching classes'),
     itemType: z.string().optional()
         .describe('Keep only items whose type matches (case-insensitive)'),
+    source: z.enum(LORE_SOURCES).optional()
+        .describe('Keep only lore entries from this source (e.g. "rulebook", "deities")'),
+    keyword: z.string().optional()
+        .describe('Keep only true abilities tagged with this keyword (parameter-aware, e.g. "burning" matches "burning-2")'),
+    flags: z.array(z.enum(ABILITY_FLAG_NAMES)).optional()
+        .describe('Keep only true abilities where every flag is true (e.g. ["isReaction"], ["isSpell", "isRapid"])'),
+    includeSnippets: z.boolean().optional()
+        .describe('Include short excerpt snippets in results (default true)'),
+});
+
+const GetAbilitySchema = z.object({
+    action: z.literal('get_ability'),
+    query: z.string().min(1).describe('Ability name, slug, id, or indexId UUID'),
+    kind: z.enum(['true', 'key']).optional()
+        .describe('Disambiguate when a true ability and key ability share a name'),
 });
 
 function queryAction<A extends CompendiumAction>(action: A, description: string) {
@@ -195,12 +326,43 @@ function queryAction<A extends CompendiumAction>(action: A, description: string)
 // ═══════════════════════════════════════════════════════════════════════════
 
 async function handleSearch(args: z.infer<typeof SearchSchema>): Promise<object> {
-    const results = searchLyrianCatalog(args.query, {
+    const limit = args.limit ?? 20;
+    const baseResults = searchLyrianCatalog(args.query, {
         types: args.types,
-        limit: args.limit,
+        limit,
         tier: args.tier,
         itemType: args.itemType,
+        source: args.source,
+        keyword: args.keyword,
+        flags: args.flags,
+        includeSnippets: args.includeSnippets,
     });
+
+    // Surface supplement keyword tags (the 40 ability keywords not yet in
+    // catalog.keywords) when searching keywords without narrowing filters.
+    const includeSupplements = args.query.trim().length > 0
+        && (!args.types || args.types.includes('keywords'))
+        && args.source === undefined
+        && args.keyword === undefined
+        && (!args.flags || args.flags.length === 0)
+        && args.tier === undefined
+        && args.itemType === undefined;
+
+    let results = baseResults;
+    if (includeSupplements) {
+        const seen = new Set(baseResults.filter((r) => r.collection === 'keywords').map((r) => r.slug));
+        const extra = searchSupplementKeywords(args.query)
+            .filter((r) => !seen.has(r.slug))
+            .map((r) => (args.includeSnippets === false ? { ...r, snippet: undefined } : r));
+        if (extra.length > 0) {
+            results = [...baseResults, ...extra]
+                .sort((left, right) => right.score - left.score
+                    || left.name.localeCompare(right.name)
+                    || left.id.localeCompare(right.id))
+                .slice(0, limit);
+        }
+    }
+
     return {
         success: true,
         actionType: 'search',
@@ -208,9 +370,13 @@ async function handleSearch(args: z.infer<typeof SearchSchema>): Promise<object>
         query: args.query,
         filters: {
             types: args.types ?? null,
-            limit: args.limit ?? 20,
+            limit,
             tier: args.tier ?? null,
             itemType: args.itemType ?? null,
+            source: args.source ?? null,
+            keyword: args.keyword ?? null,
+            flags: args.flags ?? null,
+            includeSnippets: args.includeSnippets ?? true,
         },
         results,
         count: results.length,
@@ -232,18 +398,30 @@ async function handleGetClass(args: { query: string }): Promise<object> {
     };
 }
 
-async function handleGetAbility(args: { query: string }): Promise<object> {
-    const trueAbility = findLyrianAbility(args.query);
+async function handleGetAbility(args: z.infer<typeof GetAbilitySchema>): Promise<object> {
+    const trueAbility = args.kind === 'key' ? undefined : findLyrianAbility(args.query);
+    const keyAbility = args.kind === 'true' ? undefined : findLyrianKeyAbility(args.query);
+
     if (trueAbility) {
-        return {
+        const response: Record<string, unknown> = {
             success: true,
             actionType: 'get_ability',
             provenance: compendiumProvenance(),
             abilityKind: 'true',
             ability: trueAbility,
+            resolvedKeywords: describeAbilityKeywords(trueAbility.keywords),
         };
+        if (keyAbility) {
+            response.alternates = [{
+                kind: 'key',
+                id: keyAbility.id,
+                slug: keyAbility.slug,
+                name: keyAbility.name,
+            }];
+            response.note = `A key ability also matches "${args.query}" — pass kind: "key" or id "${keyAbility.id}" to inspect it.`;
+        }
+        return response;
     }
-    const keyAbility = findLyrianKeyAbility(args.query);
     if (keyAbility) {
         return {
             success: true,
@@ -254,7 +432,12 @@ async function handleGetAbility(args: { query: string }): Promise<object> {
             associatedAbility: resolveAbilityRef(keyAbility.associatedAbilityId),
         };
     }
-    return notFound('get_ability', 'Ability', args.query, ['trueAbilities', 'keyAbilities']);
+    const targetTypes = args.kind === 'true'
+        ? ['trueAbilities']
+        : args.kind === 'key'
+            ? ['keyAbilities']
+            : ['trueAbilities', 'keyAbilities'];
+    return notFound('get_ability', 'Ability', args.query, targetTypes);
 }
 
 async function handleGetBreakthrough(args: { query: string }): Promise<object> {
@@ -272,15 +455,57 @@ async function handleGetBreakthrough(args: { query: string }): Promise<object> {
 }
 
 async function handleGetKeyword(args: { query: string }): Promise<object> {
-    const keyword = findLyrianKeyword(args.query);
-    if (!keyword) {
-        return notFound('get_keyword', 'Keyword', args.query, ['keywords']);
+    const raw = args.query.trim();
+    const paramMatch = PARAMETERIZED_KEYWORD_RE.exec(raw);
+    const baseQuery = paramMatch ? paramMatch[1].trim() : undefined;
+    const parameter = paramMatch ? paramMatch[2] : undefined;
+
+    const official = findLyrianKeyword(raw) ?? (baseQuery ? findLyrianKeyword(baseQuery) : undefined);
+    if (official) {
+        return {
+            success: true,
+            actionType: 'get_keyword',
+            provenance: compendiumProvenance(),
+            keyword: official,
+            isSupplement: false,
+            ...(parameter && official.hasParameter ? { parameter } : {}),
+        };
     }
+
+    const supplement = resolveLyrianKeyword(raw) ?? (baseQuery ? resolveLyrianKeyword(baseQuery) : undefined);
+    if (supplement) {
+        return {
+            success: true,
+            actionType: 'get_keyword',
+            provenance: compendiumProvenance(),
+            keyword: {
+                id: supplement.slug,
+                slug: supplement.slug,
+                name: supplement.name,
+                category: supplement.category,
+                description: supplement.description,
+                hasParameter: supplement.hasParameter,
+                isSupplement: true,
+            },
+            isSupplement: true,
+            note: 'Defined by the engine keyword supplement registry (no dedicated record in catalog.keywords).',
+        };
+    }
+
+    const suggestions = closeMatches(raw, ['keywords']);
+    const supHits = searchSupplementKeywords(raw)
+        .filter((h) => !suggestions.some((s) => s.slug === h.slug));
+    const mergedSuggestions = [...suggestions, ...supHits]
+        .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name))
+        .slice(0, 5);
     return {
-        success: true,
+        success: false,
         actionType: 'get_keyword',
+        error: 'not_found',
+        code: 'NOT_FOUND',
+        message: `Keyword not found: "${args.query}"`,
+        suggestions: mergedSuggestions,
         provenance: compendiumProvenance(),
-        keyword,
     };
 }
 
@@ -336,14 +561,35 @@ function loreResponse(
     otherAction: string,
     otherLabel: string,
 ): object {
-    const { entry, misplaced } = findScopedLore(args.query, sources);
+    const { entry, alternates, related, misplaced } = findScopedLore(args.query, sources);
     if (entry) {
-        return {
+        const response: Record<string, unknown> = {
             success: true,
             actionType,
             provenance: compendiumProvenance(),
             lore: entry,
         };
+        if (alternates.length > 0) {
+            response.alternates = alternates.map(summarizeLoreEntry);
+        }
+        if (related.length > 0) {
+            response.relatedSections = related.map((hit) => ({
+                slug: hit.slug,
+                title: hit.name,
+                source: hit.source,
+                section: hit.section,
+                score: hit.score,
+                ...(hit.snippet ? { snippet: hit.snippet } : {}),
+            }));
+        }
+        if (!entry.body.trim()) {
+            const children = childLoreSections(entry);
+            if (children.length > 0) {
+                response.childSections = children;
+                response.note = 'This heading has no body text; see childSections for its subsections.';
+            }
+        }
+        return response;
     }
     const hint = misplaced
         ? `Lore "${misplaced.title}" (source: ${misplaced.source}) belongs to ${otherLabel} — use ${otherAction}.`
@@ -368,7 +614,7 @@ const definitions: Record<CompendiumAction, ActionDefinition> = {
         schema: SearchSchema,
         handler: handleSearch,
         aliases: ['find', 'lookup', 'browse'],
-        description: 'Scored search across every compendium collection.',
+        description: 'Tokenized phrase & field-aware search across every compendium collection (includes snippets, lore source/section, ability keywords/flags, and supplement keywords).',
     },
     get_class: {
         schema: queryAction('get_class', 'Class name, slug, id, or indexId UUID'),
@@ -377,10 +623,10 @@ const definitions: Record<CompendiumAction, ActionDefinition> = {
         description: 'Full class record + resolved key abilities + 7-step progression summary.',
     },
     get_ability: {
-        schema: queryAction('get_ability', 'Ability name, slug, id, or indexId UUID'),
+        schema: GetAbilitySchema,
         handler: handleGetAbility,
         aliases: ['ability', 'abilities'],
-        description: 'True ability or key ability; key abilities resolve their associated true ability.',
+        description: 'True ability or key ability (optional kind: "true" | "key" to disambiguate shared names); includes resolvedKeywords and associated true ability.',
     },
     get_breakthrough: {
         schema: queryAction('get_breakthrough', 'Breakthrough name, slug, id, or indexId UUID'),
@@ -389,10 +635,10 @@ const definitions: Record<CompendiumAction, ActionDefinition> = {
         description: 'Breakthrough record + linked ability when present.',
     },
     get_keyword: {
-        schema: queryAction('get_keyword', 'Keyword name, slug, id, or indexId UUID'),
+        schema: queryAction('get_keyword', 'Keyword name, slug, id, UUID, or parameterized form (e.g. "Burning 2")'),
         handler: handleGetKeyword,
         aliases: ['keyword', 'keywords'],
-        description: 'Keyword definition (category, parameterization).',
+        description: 'Keyword definition across official catalog keywords + the 40 supplement ability keywords (supports parameterized queries).',
     },
     get_race: {
         schema: queryAction('get_race', 'Primary race or ancestry name, slug, id, or indexId UUID'),
@@ -431,25 +677,34 @@ export const CompendiumLookupTool = {
     description: `Read-only lookup into the Lyrian Chronicles v0.13.3 compendium — the pinned
 AngelsSword runtime catalog (config/lyrian-v0.13.3-runtime.json) that the
 engine treats as rules source of truth. No data is duplicated here: every
-answer comes from the catalog, and every response carries provenance
-(provider, rulesVersion, packHash).
+answer comes from the catalog (with the engine's 40-tag keyword supplement
+registry bridged into get_keyword/search/get_ability), and every response
+carries provenance (provider, rulesVersion, packHash).
 
 📚 COMPENDIUM LOOKUP:
-1. search         — scored search across every collection (classes, true/key
-                    abilities, breakthroughs, keywords, races, ancestries,
-                    items, weapon groups, armor types, lore); filter by
-                    types/limit/tier/itemType
+1. search         — tokenized, phrase- & field-aware search across every
+                    collection (including lore sections, key-ability benefits,
+                    true-ability keywords/flags, and class guides) with
+                    excerpt snippets; filter by types/limit/tier/itemType/
+                    source/keyword/flags (pass query: "" to browse by filter)
 2. get_class      — full class record + resolved key abilities + 7-step
                     progression summary (ability steps resolve to names)
-3. get_ability    — true ability OR key ability by name/slug/UUID; key
-                    abilities resolve their associated true ability
+3. get_ability    — true ability OR key ability by name/slug/UUID (pass
+                    kind: "true" | "key" to disambiguate shared names); true
+                    abilities include resolvedKeywords, key abilities link
+                    their associated true ability
 4. get_breakthrough — breakthrough record + linked ability when present
-5. get_keyword    — keyword definition (category, parameterization)
+5. get_keyword    — official keyword + 40 supplement ability keyword
+                    definitions (parameter-aware, e.g. "Burning 2")
 6. get_race       — primary race OR ancestry; ancestries resolve trait UUIDs
                     + canonical primary race
 7. get_item       — item record (cost, burden, crafting, images)
-8. get_lore       — setting lore: settings-guide, deities, cultures, regions
-9. get_rule       — rulebook sections (the mechanics text itself)
+8. get_lore       — setting lore (settings-guide, deities, cultures, regions);
+                    surfaces alternates on shared titles & relatedSections
+9. get_rule       — rulebook sections (mechanics text); supports natural
+                    language/phrases, surfaces alternates on duplicate
+                    headings, relatedSections on query fallbacks, and
+                    childSections on empty heading stubs
 
 🔎 IDENTIFIERS: every get_* action accepts name, slug, id, or indexId UUID
 (normalized — case/punctuation-insensitive). Not-found results carry the
@@ -464,10 +719,15 @@ Aliases: find/lookup/browse→search, class/classes→get_class, ability/abiliti
     inputSchema: z.object({
         action: z.string().describe(`Action: ${ACTIONS.join(', ')}`),
         query: z.string().optional(),
+        kind: z.enum(['true', 'key']).optional(),
         types: z.array(z.string()).optional(),
         limit: z.number().optional(),
         tier: z.number().optional(),
         itemType: z.string().optional(),
+        source: z.string().optional(),
+        keyword: z.string().optional(),
+        flags: z.array(z.string()).optional(),
+        includeSnippets: z.boolean().optional(),
     }),
 };
 

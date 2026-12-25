@@ -67,10 +67,9 @@ describe('character_manage consolidated tool', () => {
             );
         });
 
-        it('documents class-aware spell choices and exposes the D&D level range', () => {
+        it('documents Lyrian Mana abilities and exposes the numeric level range', () => {
+            expect(CharacterManageTool.description).toContain('Mana powers True Abilities');
             expect(CharacterManageTool.description).toContain('knownSpells');
-            expect(CharacterManageTool.description).toContain('preparedSpells');
-            expect(CharacterManageTool.description).toContain('daily preparation is not used');
             expect(CharacterManageTool.inputSchema.parse({ action: 'create', name: 'Level Seven', level: 7 }).level).toBe(7);
             expect(() => CharacterManageTool.inputSchema.parse({ action: 'create', name: 'Too Powerful', level: 21 })).toThrow();
         });

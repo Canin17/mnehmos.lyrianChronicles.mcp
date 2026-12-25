@@ -363,14 +363,14 @@ export const ItemManageTool = {
 
 🗡️ ENGINE ITEM TYPES (create/update):
 - weapon: Attack bonuses, damage dice in properties
-- armor: AC bonuses & baseAC (legacy 5e AC); Lyrian armor items carry Burden + Clim cost (guard/block come from the P8.5 armor profiles)
+- armor: Lyrian armor items carry Burden + Clim cost (guard/block come from the P8.5 armor profiles)
 - consumable: One-use items (potions, elixirs, flasks)
 - talisman: Lyrian single-use sealed items
 - quest/misc: Story items and general goods
 
 📜 LYRIAN v0.13.3 CATALOG (default source):
 - catalog_search filters: type (Alchemy, Artifice, Equipment, Mount, Talisman, Adventuring Essentials, Crafting, Astra Relic, Divine Arms) and subType (Weapon, Armor, Potion, Kit, ...)
-- materialize accepts a Lyrian slug/name/catalog id (the SRD fallback was removed in P12.4)
+- materialize accepts a Lyrian slug/name/catalog id
 
 ⚔️ WEAPON PROPERTIES EXAMPLE:
 { attackBonus: 1, damageDice: "1d8", damageType: "slashing" }

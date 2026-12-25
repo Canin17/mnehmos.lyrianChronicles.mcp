@@ -559,28 +559,13 @@ const router = createActionRouter({
 
 export const ScrollManageTool = {
     name: 'scroll_manage',
-    description: `Manage Lyrian Talismans (Lyrian Chronicles v0.13.3 — P7.5 single-use consumables) and legacy 5e spell scrolls (kept for legacy 5e content).
+    description: `Manage Lyrian Talismans (single-use consumables) and spell scroll records.
 
-🧿 LYRIAN TALISMANS (P7.5 — replace 5e spell scrolls):
+🧿 LYRIAN TALISMANS:
 1. create_talisman - catalog talisman (e.g. locking-seal) or custom (name + activationCost)
 2. inspect_talisman - activation cost (AP/RP), burden, Clim value, ability
 3. activate_talisman - pay the AP/RP activation cost, talisman is CONSUMED (single-use)
-No Arcana checks, no spell slots, no class lists — cost validation only.
-
-📜 5e SCROLL WORKFLOW (legacy 5e support):
-1. create - DM creates scroll item (spell, level, DC, attack bonus)
-2. identify - Character identifies via Arcana check or Identify spell
-3. check - Check if character can use (spell on class list?)
-4. use - Cast from scroll (consumed on use)
-
-🎲 5E SCROLL USAGE RULES (legacy):
-- Spell on your class list: Auto-success, scroll consumed
-- Spell NOT on list: Arcana check DC 10 + spell level
-- Failed check: Scroll wasted!
-
-📊 5E SCROLL STATS BY LEVEL (legacy):
-Level 0-1: DC 13, +5 attack | Level 2-3: DC 13-15, +5-7
-Level 4-5: DC 15-17, +7-9 | Level 6+: DC 17+, +9+
+Cost validation only — no spell slots or class lists.
 
 Actions: use, create, identify, get_dc, get, check, create_talisman, inspect_talisman, activate_talisman
 Aliases: cast→use, craft→create, id→identify, craft_talisman→create_talisman, use_talisman→activate_talisman`,

@@ -971,7 +971,7 @@ export const CombatMapTool = {
 
 🏔️ TERRAIN:
 - update_terrain - Add/remove obstacles, difficult terrain, water
-- place_prop - Add props (structures, cover, climbables, hazards). Lyrian cover tiers (P6.6): low (+4 Evasion), high (+6 Evasion, +1 Guard), full (blocks Line of Sight); legacy half/three_quarter still accepted.
+- place_prop - Add props (structures, cover, climbables, hazards). Lyrian cover tiers: low (+4 Evasion), high (+6 Evasion, +1 Guard), full (blocks Line of Sight).
 
 🎲 GENERATION:
 - generate_patch - Procedural terrain by biome (forest, cave, dungeon, etc.)

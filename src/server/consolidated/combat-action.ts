@@ -585,7 +585,7 @@ overchargeMana, seed. Aliases: cast_ability/ability→use_ability.
 - disengage - Move without provoking opportunity attacks
 
 🛡️ DEFENSIVE:
-- dodge - Legacy 5e: disadvantage on attacks against you, advantage on DEX saves (Lyrian: 1 RP reaction raising Evasion — see Lyrian Actions)
+- dodge - 1 RP reaction raising Evasion (see Lyrian Actions)
 - ready - Prepare an action with a trigger
 
 🆚 LYRIAN ACTIONS (P6.7 — Lyrian encounters; rulebook §Actions in combat):
@@ -597,7 +597,7 @@ overchargeMana, seed. Aliases: cast_ability/ability→use_ability.
 - Escape: escape_map (start on a map edge, spend ALL AP as your first action)
 - Downed Actions (P6.8 — while Downed, rulebook L866-876): grit (2 AP, heal 4 HP), play_dead (4 AP, feign death — ends on any other action), throw_rock (2 AP, 2 damage at a target up to 40ft, Sure Hit/Full Pierce); crawl (2 AP, 5ft while Prone) also works while Downed
 - Grunts only: retreat (1 AP), stride (1 AP, double speed) — once per turn
-- Shared names (attack/move/disengage/dodge/prepare/retreat) route by the encounter ruleset — legacy 5e encounters keep their old behaviour.
+- Shared names (attack/move/disengage/dodge/prepare/retreat) route by the encounter ruleset.
 
 Aliases: hit/strike→attack, cast/spell→cast_spell (use_ability on Lyrian encounters), cast_ability/ability→use_ability, sprint→dash, evade→dodge, guard→block, shove→push, conceal→hide, escape/flee→escape_map.`,
     actionSchemas: router.actionSchemas,
