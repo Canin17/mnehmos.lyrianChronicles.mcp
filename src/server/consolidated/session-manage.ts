@@ -55,8 +55,8 @@ const ALIASES: Record<string, SessionAction> = {
 // them: flag the JSON payload and banner the rich-text response so the
 // GM walks the player through Lyrian v0.13.3 creation first.
 const GM_CHARACTER_CREATION_DIRECTIVE =
-    'No player characters exist in this campaign. Before starting the adventure, ' +
-    'use the PROGRESSIVE Lyrian Chronicles v0.13.3 character builder — call character_manage action "creation_start" ' +
+    'No player characters exist in this campaign. Before starting the adventure, offer the player TWO ways to create their character: ' +
+    '(A) Build together right here using the PROGRESSIVE Lyrian Chronicles v0.13.3 character builder — call character_manage action "creation_start" ' +
     'and walk the player ONE STEP PER MESSAGE through the 7 canonical steps (ground truth: https://clio.angelssword.com/characterbuilder/index.html): ' +
     '1) Race (Primary Race -> Ancestry / Human +1 Main & +1 Sub / Demon House or Clan); ' +
     '2) Stats (Main Stats [5, 4, 4, 3] -> Sub Stats [5, 4, 3, 2, 1] -> Derived Stats Review & Confirm); ' +
@@ -65,13 +65,18 @@ const GM_CHARACTER_CREATION_DIRECTIVE =
     '5) Skills (10 starting skill points + Class Step 2 grants; 1 skill point = +1 skill or +2 expertise); ' +
     '6) Equipment (3,000 Clim [+3,000 Rich Parents, +300 per Job IP] watching Burden Limit); ' +
     '7) Review & Finalize (Name, full sheet preview, explicit player confirmation -> creation_commit). ' +
+    '(B) OR build on the official website at https://clio.angelssword.com/characterbuilder/index.html and export their `.aschar.json` file — ' +
+    'if they cannot find the export button, tell them to open **My Characters** (`vault.html`), **hover over their character card**, and click the **save/export icon** to download the `.aschar.json` file, then drop it into chat (import it with character_manage action "import_aschar"). ' +
+    'Players who build on the website can also keep their sheet open in their browser for Battle Mode! ' +
     'STOP after every step and wait for the player\'s reply. Do NOT rush ahead, chain steps, or one-shot character_manage "create" for a PC.';
 
 function characterCreationBanner(): string {
     return '\n'
         + '> ⛔ **STOP — NO PLAYER CHARACTERS IN THIS CAMPAIGN**\n'
         + '> Do NOT invent, assume, rush ahead, or one-shot `character_manage` `create` for a PC.\n'
-        + '> Start the **progressive builder** with `character_manage` action `creation_start` and walk\n'
+        + '> Offer the player **two options**:\n'
+        + '> • **Option A (Web Builder + Import):** Build at `https://clio.angelssword.com/characterbuilder/index.html`, export the `.aschar.json` file (**My Characters → hover over the character → click the save icon**), and drop it into chat → import with `character_manage` action `import_aschar`. (Bonus: they can keep the web sheet open in their browser for Battle Mode!)\n'
+        + '> • **Option B (Guided Builder Here):** Start the **progressive builder** with `character_manage` action `creation_start` and walk\n'
         + '> the player through **ONE step per message** (always STOP and wait for their reply!):\n'
         + '> 1. **Race** (`race` → `race_detail`) — Primary Race + Ancestry / Human (+1 Main, +1 Sub, +100 EXP) / Demon House\n'
         + '> 2. **Stats** (`main_stats` → `sub_stats` → `derived_review`) — Main `[5, 4, 4, 3]`, Sub `[5, 4, 3, 2, 1]`, confirm Derived Stats\n'

@@ -1792,8 +1792,9 @@ function buildStepGuide(step: LyrianCreationStep, state: LyrianCreationDraftStat
                     'Youkai: +1 Focus, +1 Presence; chooses from 11 Youkai Ancestries in Step 1b.',
                 ],
                 whatToExplainToPlayer: [
+                    'Mention upfront that if they prefer, they can also build their character at https://clio.angelssword.com/characterbuilder/index.html and drop their `.aschar.json` export into chat (to find the export button: go to **My Characters**, hover over the character card, and click the **save icon** — bonus: they can keep the web sheet open in their browser for Battle Mode!).',
                     'Briefly introduce the 5 Lyrian races (Human, Demon, Chimera, Fae, Youkai) with their flavor and mechanical bonuses.',
-                    'Ask the player ONLY which Primary Race they want — do NOT ask for stats, classes, or equipment yet.',
+                    'Ask the player ONLY which Primary Race they want (or if they want to import a `.aschar.json` instead) — do NOT ask for stats, classes, or equipment yet.',
                 ],
                 howToSubmit: 'Call character_manage { action: "creation_step", draftId, step: "race", primaryRace: "<human|demon|chimera|fae|youkai>", playerChoice: "<what the player said>" }.',
             };

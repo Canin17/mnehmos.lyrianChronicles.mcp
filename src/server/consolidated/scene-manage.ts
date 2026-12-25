@@ -270,7 +270,7 @@ async function handleSet(args: z.infer<typeof SetSchema>): Promise<object> {
     const pcParticipants = new CharacterRepository(db).countPlayerCharacters(args.participants);
     const onboardingHint = pcParticipants === 0 ? {
         needsCharacterCreation: true,
-        hint: 'No player characters are participating in this scene. Do not invent, rush, or auto-create PCs — start the progressive Lyrian v0.13.3 builder (character_manage action: "creation_start") and walk the player ONE step per message through creation.'
+        hint: 'No player characters are participating in this scene. Do not invent, rush, or auto-create PCs — let the player either build at https://clio.angelssword.com/characterbuilder/index.html and drop their `.aschar.json` export here (My Characters -> hover over the character -> click the save icon; import via character_manage action "import_aschar"), OR start the progressive Lyrian v0.13.3 builder (character_manage action: "creation_start") and walk them ONE step per message through creation.'
     } : undefined;
 
     return {
@@ -716,7 +716,7 @@ async function handleSeedModule(args: z.infer<typeof SeedModuleSchema>): Promise
     const needsCharacterCreation = pcCount === 0;
     const onboardingHint = needsCharacterCreation ? {
         needsCharacterCreation: true,
-        hint: 'No player characters exist in this campaign yet. Do NOT invent, rush, or auto-create PCs — start the progressive Lyrian v0.13.3 builder (character_manage action: "creation_start") and walk the player ONE step per message through creation BEFORE starting Scene 1.'
+        hint: 'No player characters exist in this campaign yet. Do NOT invent, rush, or auto-create PCs — let the player either build at https://clio.angelssword.com/characterbuilder/index.html and drop their `.aschar.json` export here (My Characters -> hover over the character -> click the save icon; import via character_manage action "import_aschar"), OR start the progressive Lyrian v0.13.3 builder (character_manage action: "creation_start") and walk them ONE step per message through creation BEFORE starting Scene 1.'
     } : undefined;
     return {
         actionType: 'seed_module',
@@ -730,7 +730,7 @@ async function handleSeedModule(args: z.infer<typeof SeedModuleSchema>): Promise
         currentScene: scene1 ? buildSceneView(scene1) : null,
         outline,
         message: needsCharacterCreation
-            ? `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). STOP: no player characters exist yet — run character_manage action "creation_start" (ONE step per message) BEFORE starting Scene 1. Once PCs exist, narrate ONLY currentScene's opening setting, then STOP and wait for the players. Do NOT call get/reveal_scene on future scenes ahead of play. Re-running seed_module is idempotent.`
+            ? `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). STOP: no player characters exist yet — offer the player either to build at https://clio.angelssword.com/characterbuilder/index.html and export their .aschar.json (My Characters -> hover over the character -> save icon -> import via character_manage action "import_aschar"), OR run character_manage action "creation_start" (ONE step per message) BEFORE starting Scene 1. Once PCs exist, narrate ONLY currentScene's opening setting, then STOP and wait for the players. Do NOT call get/reveal_scene on future scenes ahead of play. Re-running seed_module is idempotent.`
             : `Module "${premade.title}" seeded into world ${summary.worldId} (${outline.length} scenes). currentScene is the disclosed Scene 1 — narrate ONLY its opening setting, then STOP and wait for the players to act. outline is the spoiler-free roadmap; do NOT call get(includeSpoilers) or reveal_scene on future scenes ahead of play, and open sealed caches/notes only when triggered with reveal_secret. Re-running seed_module is idempotent.`
     };
 }
